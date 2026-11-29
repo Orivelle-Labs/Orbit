@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from "vue";
+import { computed, onScopeDispose, reactive, ref } from "vue";
 import { defineStore } from "pinia";
 import {
   call,
@@ -151,6 +151,9 @@ export const useOrbitStore = defineStore("orbit", () => {
   let unsubscribeErrors: (() => void) | undefined;
   let unsubscribeAuthorization: (() => void) | undefined;
   let modelGeneration = 0;
+  let modelScopeGeneration = 0;
+  let modelPriceTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
   let initPromise: Promise<void> | undefined;
   let refreshFeedback = false;
   let lastCatalogIssue: string | null = null;
@@ -170,7 +173,7 @@ export const useOrbitStore = defineStore("orbit", () => {
   );
   const scope = computed(() =>
     activeConnection.value
-      ? `${activeConnection.value.account_id}/${activeConnection.value.id}/${activeConnection.value.revision}/${activeConnection.value.credential_revision ?? ""}/${activeConnection.value.node_id ?? ""}`
+      ? `${activeConnection.value.panel_origin}/${activeConnection.value.account_id}/${activeConnection.value.id}/${activeConnection.value.revision}/${activeConnection.value.credential_revision ?? ""}/${activeConnection.value.node_id ?? ""}`
       : "none",
   );
   const imageDraftScope = computed(() =>
@@ -389,6 +392,8 @@ export const useOrbitStore = defineStore("orbit", () => {
     if (scope.value !== before) {
       imagePreviewTaskId.value = null;
       modelGeneration++;
+      modelScopeGeneration++;
+      clearModelPriceTimer();
       models.value = [];
       void loadModels({ silent: refreshFeedback });
     }
@@ -428,9 +433,106 @@ export const useOrbitStore = defineStore("orbit", () => {
     }
     return true;
   }
+  function clearModelPriceTimer() {
+    clearTimeout(modelPriceTimer);
+    modelPriceTimer = undefined;
+  }
+  function withoutCurrentPrices(model: ModelView): ModelView {
+    return {
+      ...model,
+      sales_price: null,
+      image_pricing: model.image_pricing?.map((profile) => ({
+        ...profile,
+        pricing: null,
+      })),
+    };
+  }
+  function expireCurrentPrices() {
+    models.value = models.value.map(withoutCurrentPrices);
+  }
+  function scheduleModelPriceRefresh(delay: number) {
+    clearModelPriceTimer();
+    if (disposed || !models.value.length) return;
+    const capturedScope = scope.value;
+    const epoch = modelScopeGeneration;
+    modelPriceTimer = setTimeout(
+      () => {
+        modelPriceTimer = undefined;
+        if (
+          disposed ||
+          epoch !== modelScopeGeneration ||
+          capturedScope !== scope.value
+        )
+          return;
+        // Remove old estimates before any asynchronous IPC can complete.
+        expireCurrentPrices();
+        if (state.value.session.status !== "authenticated") {
+          if (state.value.session.status === "refreshing")
+            scheduleModelPriceRefresh(1000);
+          return;
+        }
+        if (modelsLoading.value) {
+          scheduleModelPriceRefresh(1000);
+          return;
+        }
+        void loadModels({ silent: true });
+      },
+      Math.max(0, Math.min(30_000, delay)),
+    );
+  }
+  function currentModels(
+    result: ModelView[],
+    requestedAt: number,
+    cached: boolean,
+  ): ModelView[] {
+    const receivedAt = Date.now();
+    return result.map((model) => {
+      // An explicit cache read is for local configuration review. It cannot
+      // grant a new lifetime or silently authorize a network refresh.
+      if (cached) return withoutCurrentPrices(model);
+      const freshness = model.pricing_freshness;
+      const budget = freshness?.refresh_after_ms ?? 30_000;
+      const lifetime =
+        Number.isSafeInteger(budget) && budget >= 0 && budget <= 30_000
+          ? budget
+          : 0;
+      const nativeDeadline = freshness
+        ? Date.parse(freshness.expires_at)
+        : requestedAt + lifetime;
+      // Include the whole IPC time as well as native HTTP/session latency.
+      const deadline = Math.min(nativeDeadline, requestedAt + lifetime);
+      const value = {
+        ...model,
+        pricing_freshness: {
+          captured_at: freshness?.captured_at ?? null,
+          refresh_after_ms: lifetime,
+          expires_at: new Date(
+            Number.isFinite(deadline) ? deadline : requestedAt,
+          ).toISOString(),
+        },
+      };
+      return Number.isFinite(deadline) && deadline > receivedAt
+        ? value
+        : withoutCurrentPrices(value);
+    });
+  }
+  function scheduleCurrentPrices() {
+    const deadlines = models.value.map((model) =>
+      Date.parse(model.pricing_freshness?.expires_at ?? ""),
+    );
+    const deadline = Math.min(...deadlines);
+    // A late/zero-budget response stays unknown and gets a bounded fresh read.
+    scheduleModelPriceRefresh(
+      Number.isFinite(deadline) && deadline > Date.now()
+        ? deadline - Date.now()
+        : 1000,
+    );
+  }
   async function loadModels(
     options: { silent?: boolean; cached?: boolean } = {},
   ): Promise<boolean> {
+    if (disposed) return false;
+    const requestedAt = Date.now();
     const connection = activeConnection.value;
     const capturedScope = scope.value;
     const generation = ++modelGeneration;
@@ -455,15 +557,21 @@ export const useOrbitStore = defineStore("orbit", () => {
         return false;
       // Panel scopes this catalog to the authenticated account and selected node.
       // A unified key's legacy provider label does not restrict model access.
-      models.value = result;
+      models.value = currentModels(
+        result,
+        requestedAt,
+        options.cached === true,
+      );
+      if (!options.cached) scheduleCurrentPrices();
       return true;
     } catch (error) {
-      if (
-        !options.silent &&
-        generation === modelGeneration &&
-        capturedScope === scope.value
-      )
-        report(error);
+      if (generation === modelGeneration && capturedScope === scope.value) {
+        if (!options.silent) report(error);
+        if (!options.cached) {
+          expireCurrentPrices();
+          scheduleModelPriceRefresh(30_000);
+        }
+      }
       return false;
     } finally {
       if (generation === modelGeneration) modelsLoading.value = false;
@@ -583,6 +691,10 @@ export const useOrbitStore = defineStore("orbit", () => {
     return initPromise;
   }
   function dispose() {
+    disposed = true;
+    modelGeneration++;
+    modelScopeGeneration++;
+    clearModelPriceTimer();
     clearNotice();
     unsubscribe?.();
     unsubscribe = undefined;
@@ -591,6 +703,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     unsubscribeAuthorization?.();
     unsubscribeAuthorization = undefined;
   }
+  onScopeDispose(dispose);
   async function login() {
     if (!native.value || !canLogin.value || loginAttempt || loginPending.value)
       return undefined;

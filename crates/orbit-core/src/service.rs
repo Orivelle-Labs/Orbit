@@ -2075,6 +2075,9 @@ impl Service {
     }
     pub async fn list_models(&self, id: &str) -> Result<Vec<ModelView>> {
         let _operation = self.begin_mutation()?;
+        let requested_at = chrono::Utc::now();
+        let lock = self.network_lock(&format!("models/{id}"))?;
+        let _serial = lock.lock().await;
         let (record, installation, session) = self.fresh_session(id).await?;
         let node = record
             .view
@@ -2097,10 +2100,16 @@ impl Service {
             )
             .await?;
         let revision = text(&envelope.meta, "revision")?;
+        let freshness = pricing_freshness(&envelope.meta, requested_at);
         let models = envelope
             .data
             .iter()
-            .map(|v| map_model(v, &revision))
+            .map(|v| {
+                let mut model = map_model(v, &revision)?;
+                // Freshness is presentation metadata, never configuration evidence.
+                model.pricing_freshness = Some(freshness.clone());
+                Ok(model)
+            })
             .collect::<Result<Vec<_>>>()?;
         {
             let _gate = self
@@ -5106,6 +5115,37 @@ fn map_image_pricing(value: &Value) -> Result<Option<Vec<ImagePricingProfile>>> 
     }
     Ok(Some(profiles))
 }
+// Anchor the relative server budget before the entire request (including session
+// refresh). Neither response latency nor reopening a cache can renew an old quote.
+fn pricing_freshness(
+    meta: &Value,
+    requested_at: chrono::DateTime<chrono::Utc>,
+) -> PricingFreshnessView {
+    let (captured_at, lifetime) = match meta.get("pricing_freshness") {
+        None | Some(Value::Null) => (None, 30_000),
+        Some(value) => {
+            let captured = value["captured_at"].as_str().and_then(|raw| {
+                chrono::DateTime::parse_from_rfc3339(raw)
+                    .ok()
+                    .filter(|at| at.offset().local_minus_utc() == 0)
+                    .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            });
+            let lifetime = value["refresh_after_ms"]
+                .as_u64()
+                .filter(|value| *value <= 30_000)
+                .filter(|_| captured.is_some())
+                .unwrap_or(0);
+            (captured, lifetime)
+        }
+    };
+    PricingFreshnessView {
+        captured_at,
+        refresh_after_ms: lifetime,
+        expires_at: (requested_at + chrono::Duration::milliseconds(lifetime as i64))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    }
+}
+
 fn map_model(value: &Value, revision: &str) -> Result<ModelView> {
     let id = text(value, "id")?;
     let original_category = text(value, "model_category")?;
@@ -5193,6 +5233,7 @@ fn map_model(value: &Value, revision: &str) -> Result<ModelView> {
         .into(),
         image_parameters: constraints,
         sales_price: map_price(&value["sales_price"], false)?,
+        pricing_freshness: None,
         official_price: map_price(&value["reference_price"], true)?,
     })
 }
@@ -5435,6 +5476,7 @@ mod tests {
     mod macos_config_roundtrip;
     #[cfg(target_os = "macos")]
     mod panel_acceptance;
+    mod pricing_freshness;
     mod release_check;
     use crate::{
         identity::{ProofInput, canonical_proof},

@@ -497,6 +497,7 @@ mod tests {
             support_status: "unverified".into(),
             image_parameters: None,
             sales_price: None,
+            pricing_freshness: None,
             official_price: None,
         }
     }

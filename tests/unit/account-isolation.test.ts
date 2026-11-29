@@ -586,7 +586,7 @@ describe("model loading requires node selection", () => {
     await store.initialize();
     bridge.call.mockClear();
     await store.selectNode("node-a");
-    await vi.waitFor(() => expect(store.models).toEqual([imageModel()]));
+    await vi.waitFor(() => expect(store.models).toMatchObject([imageModel()]));
     expect(bridge.call.mock.calls).toEqual([
       [
         "select_node",
