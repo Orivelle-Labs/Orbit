@@ -118,6 +118,11 @@ export type ImageSizeConstraints = {
   max_pixels: number;
   max_aspect_ratio: number;
 };
+export type PricingFreshnessView = {
+  captured_at: string | null;
+  refresh_after_ms: number;
+  expires_at: string;
+};
 export type AccountView = {
   id: string;
   label: string;
@@ -125,12 +130,34 @@ export type AccountView = {
   updated_at: string | null;
   member: boolean;
   wallet: Money | null;
+  session_packages?: SessionPackageStatusView[];
+  session_package_freshness?: PricingFreshnessView | null;
+  session_package_scope?: string | null;
   budget: {
     available: Money;
     limit: Money | null;
     mode: string;
     period: string | null;
   } | null;
+};
+export type SessionPackageStatusView = {
+  api_key_id: string;
+  binding_revision: number;
+  order_id: string | null;
+  name: string | null;
+  state: string;
+  kind: "tokens" | "amount" | "rate" | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  remaining_tokens: number | null;
+  remaining_amount: Money | null;
+  reserved_tokens: number | null;
+  reserved_amount: Money | null;
+  concurrency: number | null;
+  rpm: number | null;
+  available_concurrency?: number | null;
+  remaining_rpm?: number | null;
+  reserved_generations?: number | null;
 };
 export type SessionView = {
   status:

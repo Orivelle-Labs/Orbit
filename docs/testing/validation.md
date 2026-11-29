@@ -16,6 +16,17 @@
 
 当前价格过期与恢复由 [fake-timer 状态测试](../../tests/unit/pricing-freshness.test.ts)和 [原生目录/缓存测试](../../crates/orbit-core/src/service/tests/pricing_freshness.rs)覆盖，包括活动边界、改价/下架、迟到和零预算响应、断线、作用域切换及显式只读缓存。这些测试使用合成价格，不代表真实付费上游。
 
+场次只读投影由[原生映射测试](../../crates/orbit-core/src/service_session_packages.rs)、
+[状态与组件测试](../../tests/unit/session-packages.test.ts)及[独立回归](../../tests/unit/session-package-regressions.test.ts)
+覆盖：空快照发现首次绑定、到期先失效、失败重试、跨连接旧额度、Panel/账户隔离、
+共享撤销后恢复，以及账户刷新、确认接入、Key 管理/核对的 IPC 耗时与先到状态事件。
+这些合成投影和时钟测试不代替真实桌面及付费上游执行。
+
+2026-11-29 场次改动的前端完整检查通过 221 项测试并完成生产构建；原生检查实际使用
+本机已有 Rust 1.98.0，仓库锁定仍为 1.97.1。本轮没有运行锁定的 1.97.1，也没有重新
+验收真实 Windows 应用、系统凭据或第三方客户端。下列历史 Windows 回执仅证明各自
+记录的候选，不能作为场次功能在 Windows 上已通过的证据。
+
 运行前固定完整源码、依赖锁、数据目录和实际包摘要，明确 peer、HTTP、Vault 与资金的替换组件。生产构建排除 demo/fixture；独立标识、数据库和非持久 WebView 的演示应用不证明正式数据迁移或登录链路。
 
 以下外部入口保持显式 opt-in，具体保护以当前源码为准：

@@ -29,6 +29,7 @@ pub mod network;
 pub(crate) mod policy;
 pub mod runtime_lock;
 pub mod service;
+mod service_session_packages;
 pub mod store;
 pub mod system;
 pub mod update_download;

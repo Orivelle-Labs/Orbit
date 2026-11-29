@@ -13,6 +13,7 @@ use crate::{
     images::{self, InputRecord, TaskSnapshot},
     network::{CredentialDelivery, Http, ProofSession, TokenResponse},
     store::Store,
+    service_session_packages::map_session_packages,
     system::{ClaudeConfigurationTarget, CodexConfigurationTarget, SystemPaths, detect_clients},
     vault::Vault,
 };
@@ -1794,6 +1795,7 @@ impl Service {
         self.invalidate_evidence()
     }
     async fn refresh_account_cache(&self, id: &str, activate: bool) -> Result<()> {
+        let requested_at = chrono::Utc::now();
         let _operation = self.begin_mutation()?;
         let lock = self.network_lock(&format!("account/{id}"))?;
         let _serial = lock.lock().await;
@@ -1810,6 +1812,14 @@ impl Service {
             )
             .await?;
         let mut cache = map_account_cache(&value, &record)?;
+        if value.get("session_packages").is_some() {
+            cache.account.session_package_freshness = Some(if value["meta"]["session_package_freshness"].is_object() {
+                pricing_freshness(&json!({"pricing_freshness": value["meta"]["session_package_freshness"]}), requested_at)
+            } else {
+                PricingFreshnessView { captured_at: None, refresh_after_ms: 0, expires_at: requested_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }
+            });
+            cache.account.session_package_scope = value["meta"]["session_package_freshness"]["scope"].as_str().map(str::to_owned);
+        }
         cache.account.updated_at = Some(chrono::Utc::now().to_rfc3339());
         {
             let _gate = self
@@ -5352,6 +5362,9 @@ fn map_account_cache(value: &Value, record: &ConnectionRecord) -> Result<Account
             member,
             wallet,
             budget,
+            session_packages: map_session_packages(value)?,
+            session_package_freshness: None,
+            session_package_scope: None,
         },
         nodes,
         models,

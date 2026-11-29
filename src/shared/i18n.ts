@@ -3,6 +3,19 @@ import type { Locale } from "./contracts";
 
 export const locale = ref<Locale>("zh-CN");
 const zh = {
+  "packages.title": "Key 关联套餐",
+  "packages.active": "使用中",
+  "packages.upcoming": "待生效",
+  "packages.expired": "已到期",
+  "packages.exhausted": "已用尽",
+  "packages.refunded": "已退款",
+  "packages.review": "待核对",
+  "packages.remaining": "可用权益",
+  "packages.reserved": "在途占用",
+  "packages.lanes": "路并发",
+  "packages.perMinute": "次/分钟",
+  "packages.hint":
+    "套餐状态以平台为准。当前仅适用支持的 API 请求，Codex 订阅、WebSocket 和图片调用不适用。",
   "access.confirmConnect": "确认接入",
   "access.confirmDisconnect": "确认取消接入",
   "access.confirmConnectHint": "接入后请重启应用。",
@@ -781,6 +794,19 @@ const zh = {
   "common.deleted": "本地历史已删除",
 };
 const en: Record<keyof typeof zh, string> = {
+  "packages.title": "Key packages",
+  "packages.active": "Active",
+  "packages.upcoming": "Upcoming",
+  "packages.expired": "Expired",
+  "packages.exhausted": "Exhausted",
+  "packages.refunded": "Refunded",
+  "packages.review": "Review required",
+  "packages.remaining": "Available entitlement",
+  "packages.reserved": "In-flight reservation",
+  "packages.lanes": "concurrent generations",
+  "packages.perMinute": "generations/minute",
+  "packages.hint":
+    "The platform determines eligibility. Packages currently apply to supported API requests; Codex subscriptions, WebSocket and images are excluded.",
   "access.confirmConnect": "Confirm connection",
   "access.confirmDisconnect": "Confirm disconnection",
   "access.confirmConnectHint": "Restart the app after connecting.",

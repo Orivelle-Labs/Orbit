@@ -4,6 +4,7 @@ import { t } from "../shared/i18n";
 import { formatMoney, formatUpdatedAt } from "../shared/format";
 import ClientRow from "../components/ClientRow.vue";
 import OrbitIcon from "../components/OrbitIcon.vue";
+import SessionPackageStatus from "../components/SessionPackageStatus.vue";
 const store = useOrbitStore();
 </script>
 <template>
@@ -50,6 +51,7 @@ const store = useOrbitStore();
   >
     <OrbitIcon name="shield" />{{ t("home.permissionDenied") }}
   </p>
+  <SessionPackageStatus />
   <section class="client-list">
     <ClientRow
       v-for="client in store.state.clients"
