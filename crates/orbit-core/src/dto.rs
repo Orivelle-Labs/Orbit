@@ -44,6 +44,35 @@ pub struct AccountView {
     pub member: bool,
     pub wallet: Option<Money>,
     pub budget: Option<BudgetView>,
+    #[serde(default)]
+    pub session_packages: Vec<SessionPackageStatusView>,
+    #[serde(default)]
+    pub session_package_freshness: Option<PricingFreshnessView>,
+    #[serde(default)]
+    pub session_package_scope: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionPackageStatusView {
+    pub api_key_id: String,
+    pub binding_revision: u64,
+    pub order_id: Option<String>,
+    pub name: Option<String>,
+    pub state: String,
+    pub kind: Option<String>,
+    pub starts_at: Option<String>,
+    pub ends_at: Option<String>,
+    pub remaining_tokens: Option<u64>,
+    pub remaining_amount: Option<Money>,
+    pub reserved_tokens: Option<u64>,
+    pub reserved_amount: Option<Money>,
+    pub concurrency: Option<u64>,
+    pub rpm: Option<u64>,
+    #[serde(default)]
+    pub available_concurrency: Option<u64>,
+    #[serde(default)]
+    pub remaining_rpm: Option<u64>,
+    #[serde(default)]
+    pub reserved_generations: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionView {

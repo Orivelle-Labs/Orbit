@@ -138,7 +138,7 @@ export const useApiKeysStore = defineStore("api-keys", () => {
     const actor = identity.value;
     busy.value = true;
     try {
-      const result = await call("mutate_api_key", {
+      const result = await orbit.callWithAccountFreshness("mutate_api_key", {
         ...current,
         action,
         api_key_id: key?.id ?? null,
@@ -166,7 +166,10 @@ export const useApiKeysStore = defineStore("api-keys", () => {
     const actor = identity.value;
     busy.value = true;
     try {
-      const result = await call("recover_api_key_operation", current);
+      const result = await orbit.callWithAccountFreshness(
+        "recover_api_key_operation",
+        current,
+      );
       if (actor !== identity.value) return;
       await orbit.refresh();
       await load();
