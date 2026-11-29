@@ -260,6 +260,11 @@ export type ModelView = {
   image_parameters: ImageParameterConstraints | null;
   image_api_parameters?: ImageApiParameters | null;
   sales_price: PriceView | null;
+  pricing_freshness?: {
+    captured_at: string | null;
+    refresh_after_ms: number;
+    expires_at: string;
+  } | null;
   official_price: PriceView | null;
 };
 export type ImageApiParameters = {

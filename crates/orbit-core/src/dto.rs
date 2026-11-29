@@ -302,6 +302,13 @@ pub struct SvgParameters {
     pub reasoning: Option<SvgReasoning>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PricingFreshnessView {
+    pub captured_at: Option<String>,
+    pub refresh_after_ms: u64,
+    // Local absolute deadline, persisted unchanged across explicit cache reads.
+    pub expires_at: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelView {
     pub id: String,
     pub label: String,
@@ -323,6 +330,8 @@ pub struct ModelView {
     #[serde(default)]
     pub image_api_parameters: Option<ImageApiParameters>,
     pub sales_price: Option<PriceView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing_freshness: Option<PricingFreshnessView>,
     pub official_price: Option<PriceView>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
