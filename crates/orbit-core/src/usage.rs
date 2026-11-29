@@ -164,6 +164,57 @@ pub struct UsageRecord {
     pub first_byte_duration_ms: Option<u64>,
     pub charge_state: String,
     pub charges: Vec<UsageMoney>,
+    #[serde(default)]
+    pub package_consumption: Option<PackageConsumption>,
+    #[serde(default)]
+    pub wallet_charge_amount: Option<String>,
+}
+/// Public settlement facts only. Unknown server fields (including pricing
+/// breakdowns and upstream financial evidence) are deliberately not copied.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct PackageConsumption {
+    pub state: String,
+    pub order_id: String,
+    pub kind: String,
+    pub tokens: Option<u64>,
+    pub amount: Option<String>,
+    pub currency: String,
+    pub wallet_charge: String,
+    #[serde(default)]
+    pub period_id: Option<String>,
+    #[serde(default)]
+    pub window: Option<PackageConsumptionWindow>,
+    #[serde(default)]
+    pub image_tier: Option<String>,
+    #[serde(default)]
+    pub images: Option<PackageConsumptionImages>,
+    #[serde(default)]
+    pub reserved: Option<PackageConsumptionQuantity>,
+    #[serde(default)]
+    pub released: Option<PackageConsumptionQuantity>,
+    #[serde(default)]
+    pub review: Option<PackageConsumptionQuantity>,
+}
+#[derive(Clone, Deserialize, Serialize)]
+pub struct PackageConsumptionWindow {
+    pub id: String,
+    pub index: u64,
+    pub starts_at: String,
+    pub ends_at: String,
+}
+#[derive(Clone, Deserialize, Serialize)]
+pub struct PackageConsumptionImages {
+    pub requested: u64,
+    pub delivered: u64,
+    pub failed: u64,
+    pub unknown: u64,
+}
+#[derive(Clone, Deserialize, Serialize)]
+pub struct PackageConsumptionQuantity {
+    pub tokens: u64,
+    pub amount: String,
+    #[serde(default)]
+    pub images: Option<u64>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 pub struct UsagePage {
@@ -176,6 +227,24 @@ pub struct UsagePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn package_consumption_preserves_original_windows_partial_images_exact_money_and_only_public_facts()
+     {
+        let wire = serde_json::json!({"state":"review","order_id":"original-order","kind":"images","tokens":null,"amount":"0.12345678","currency":"CNY","wallet_charge":"0.00000000",
+            "period_id":null,"window":null,"image_tier":"advanced","images":{"requested":4,"delivered":2,"failed":1,"unknown":1},
+            "reserved":{"tokens":0,"amount":"0.4","images":4},"released":{"tokens":0,"amount":"0.1","images":1},"review":{"tokens":0,"amount":"0.1","images":1},
+            "breakdown":[{"upstream_credential":"secret"}],"upstream_cost":"private","private_download_url":"private"});
+        let fact: PackageConsumption = serde_json::from_value(wire.clone()).unwrap();
+        let public = serde_json::to_value(&fact).unwrap();
+        assert_eq!(public["images"], wire["images"]);
+        assert_eq!(public["amount"], "0.12345678");
+        assert_eq!(public["wallet_charge"], "0.00000000");
+        assert!(!public.to_string().contains("private"));
+        assert!(!public.to_string().contains("secret"));
+        assert!(public.get("breakdown").is_none());
+        let old: PackageConsumption = serde_json::from_value(serde_json::json!({"state":"settled","order_id":"old-order","kind":"tokens","tokens":31,"amount":"0.1","currency":"CNY","wallet_charge":"0.00000000"})).unwrap();
+        assert!(old.reserved.is_none() && old.period_id.is_none());
+    }
     #[test]
     fn cache_lifetimes_round_trip_without_fabricating_legacy_zero() {
         let legacy = serde_json::json!({"state":"complete", "total":{"value":13000,"status":"known"}, "input":{"value":12000,"status":"known"}, "cached_input":{"value":4000,"status":"known"}, "cache_write":{"value":7000,"status":"known"}, "output":{"value":1000,"status":"known"}, "reasoning":{"value":0,"status":"known"}});

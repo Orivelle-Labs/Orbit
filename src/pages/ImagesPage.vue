@@ -24,6 +24,7 @@ import OrbitSelect from "../components/OrbitSelect.vue";
 import ImageHistoryDetails from "../components/ImageHistoryDetails.vue";
 import ImagePricingSummary from "../components/ImagePricingSummary.vue";
 import { imagePriceProfiles } from "../shared/image-pricing";
+import { packageMultiImageStreaming } from "../shared/session-packages";
 import StatusBadge from "../components/StatusBadge.vue";
 import {
   imageParameterFields,
@@ -268,6 +269,13 @@ function supportedParameters(values: ImageParameters): ImageParameters {
   return background ? { ...supported, background } : supported;
 }
 const currentParameters = computed(() => parameters.value);
+const packageStreamSupport = computed(() =>
+  packageMultiImageStreaming(
+    store.sessionPackages,
+    store.activeConnection?.api_key_id,
+    model.value?.id,
+  ),
+);
 const parameterError = computed(() =>
   model.value
     ? workbenchParameterError(
@@ -347,6 +355,12 @@ const submitReason = computed<MessageKey | null>(() => {
   if (store.modelsLoading) return "access.waitModels";
   if (!store.imageModels.length) return "images.noModels";
   if (!model.value) return "images.chooseModel";
+  if (
+    packageStreamSupport.value === false &&
+    currentParameters.value.stream === true &&
+    (currentParameters.value.n ?? 1) > 1
+  )
+    return "packages.imageStreamUnavailable";
   if (priceUnavailable.value) return "images.priceUnavailable";
   if (!prompt.value.trim()) return "images.enterPrompt";
   if (promptBytes.value > promptLimit.value) return "images.fixPrompt";
@@ -382,15 +396,17 @@ function taskLabel(task: TaskView) {
       ? "images.saveFailed"
       : task.state === "completed"
         ? "images.completed"
-        : task.state === "failed"
-          ? "images.failed"
-          : task.state === "cancelled"
-            ? "images.cancelled"
-            : task.state === "unconfirmed"
-              ? "images.unconfirmed"
-              : task.state === "saving"
-                ? "images.saving"
-                : "images.waiting",
+        : task.state === "partially_completed"
+          ? "images.partiallyCompleted"
+          : task.state === "failed"
+            ? "images.failed"
+            : task.state === "cancelled"
+              ? "images.cancelled"
+              : task.state === "unconfirmed"
+                ? "images.unconfirmed"
+                : task.state === "saving"
+                  ? "images.saving"
+                  : "images.waiting",
   );
 }
 function taskTone(task: TaskView) {
@@ -398,7 +414,9 @@ function taskTone(task: TaskView) {
     ? ("success" as const)
     : task.state === "failed" || task.state === "save_failed"
       ? ("error" as const)
-      : task.state === "unconfirmed" || task.state === "cancelled"
+      : task.state === "unconfirmed" ||
+          task.state === "partially_completed" ||
+          task.state === "cancelled"
         ? ("warning" as const)
         : ("neutral" as const);
 }
@@ -1119,6 +1137,19 @@ function copyLabel(image: HistoryImage) {
           :scenario="pricingScenario"
           :count="parameters.n ?? 1"
         />
+        <p
+          v-if="model && packageStreamSupport !== null"
+          class="field-hint"
+          data-package-stream-support
+        >
+          {{
+            t(
+              packageStreamSupport
+                ? "packages.imageStreamAttested"
+                : "packages.imageStreamDefault",
+            )
+          }}
+        </p>
         <div class="image-submit-actions">
           <p
             v-if="submitReason"
@@ -1185,6 +1216,15 @@ function copyLabel(image: HistoryImage) {
               >{{ elapsed }} {{ t("common.seconds") }}</span
             >
           </div>
+          <p
+            v-if="activeTask.state === 'partially_completed'"
+            class="field-hint"
+            data-image-partial-results
+          >
+            {{ t("images.savedCount") }} · {{ resultImages.length }}/{{
+              activeTask.parameters.n ?? 1
+            }}
+          </p>
           <p v-if="activeTask.error" class="error-text" role="alert">
             {{
               imageFailureMessage(

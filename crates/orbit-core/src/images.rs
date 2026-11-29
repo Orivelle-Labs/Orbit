@@ -810,7 +810,6 @@ fn parse_result(bytes: &[u8], maximum_results: u8, api: bool) -> Result<ImageRes
     }
     if response.data.is_empty()
         || response.data.len() > maximum_results.min(if api { 10 } else { 5 }) as usize
-        || api && response.data.len() != maximum_results as usize
     {
         return Err(fail("invalid_image_response"));
     }
@@ -894,6 +893,23 @@ pub fn generation_failure(status: u16, bytes: &[u8]) -> crate::error::PublicErro
                 | "api_key_spending_limit_exceeded"
                 | "invalid_image_response"
                 | "image_response_incomplete"
+                | "session_package_period_capacity_unavailable"
+                | "session_package_window_capacity_unavailable"
+                | "session_package_image_capacity_unavailable"
+                | "session_package_image_tier_not_covered"
+                | "session_package_image_stream_identity_unavailable"
+                | "session_package_review_required"
+                | "session_package_model_not_covered"
+                | "session_package_model_binding_changed"
+                | "session_package_not_authorized"
+                | "session_package_not_started"
+                | "session_package_expired"
+                | "session_package_exhausted"
+                | "session_package_budget_insufficient"
+                | "session_package_generation_in_flight"
+                | "session_package_rate_limited"
+                | "session_package_path_unsupported"
+                | "session_package_edge_upgrade_required"
         )
     });
     fail(safe.unwrap_or(match status {
@@ -1409,6 +1425,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let connection = ConnectionView {
+            api_key_id: None,
             id: uuid(),
             label: "fixture".into(),
             panel_origin: "https://panel.test".into(),
@@ -1538,6 +1555,7 @@ mod tests {
         settings.preview_cache_limit_bytes = 1024;
         store.put("settings", "local", "local", &settings).unwrap();
         let connection = ConnectionView {
+            api_key_id: None,
             id: uuid(),
             label: "synthetic".into(),
             panel_origin: "https://fixture.example.test".into(),
