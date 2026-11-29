@@ -54,6 +54,32 @@ impl PublicError {
                 "图片响应无效或不完整，请先核对任务状态。"
             }
             "generation_response_failed" => "图片服务未能完成请求，请核对任务状态。",
+            "session_package_period_capacity_unavailable" => {
+                "整期可用 Token 不足，请核对余量和在途占用。"
+            }
+            "session_package_window_capacity_unavailable" => {
+                "当前短窗可用 Token 不足，请查看恢复时间和在途占用。"
+            }
+            "session_package_image_capacity_unavailable" => {
+                "所选图像档位可用张数不足，请核对余量和在途占用。"
+            }
+            "session_package_image_tier_not_covered" => "当前套餐不包含所选图像档位。",
+            "session_package_image_stream_identity_unavailable" => {
+                "当前套餐模型尚不支持多张流式生成，请关闭流式或改为单张。"
+            }
+            "session_package_review_required" => "套餐有待核对用量，请在优惠活动查看处理状态。",
+            "session_package_model_not_covered" | "session_package_model_binding_changed" => {
+                "此模型或所选档位不在当前套餐可用范围内。"
+            }
+            "session_package_not_authorized" => "套餐授权已不可用，请核对共享权限或 Key 绑定。",
+            "session_package_not_started" => "套餐尚未生效，请查看生效时间。",
+            "session_package_expired" => "套餐已到期。",
+            "session_package_exhausted" => "套餐已用尽，请查看恢复或续期状态。",
+            "session_package_budget_insufficient" => "可用消费预算不足，套餐不会绕过预算限制。",
+            "session_package_generation_in_flight" => "上次生成仍有占用，请先核对执行状态。",
+            "session_package_rate_limited" => "套餐并发或频率已达上限，请查看在途占用与恢复时间。",
+            "session_package_path_unsupported" => "当前套餐不支持所选调用路径或参数。",
+            "session_package_edge_upgrade_required" => "节点需升级后才能使用此套餐，请联系管理员。",
             "invalid_image" => "图片格式或内容无效。",
             "unsafe_image_content" => "SVG 含有无法安全预览的脚本或外部资源。",
             "unsupported_image_input" => "参考图仅支持 PNG、JPEG 或 WebP；请先转换图片格式。",

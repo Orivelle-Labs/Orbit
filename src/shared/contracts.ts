@@ -141,12 +141,13 @@ export type AccountView = {
   } | null;
 };
 export type SessionPackageStatusView = {
+  contract?: "session-packages-v1" | "session-packages-v2" | null;
   api_key_id: string;
   binding_revision: number;
   order_id: string | null;
   name: string | null;
   state: string;
-  kind: "tokens" | "amount" | "rate" | null;
+  kind: "tokens" | "amount" | "rate" | "periodic_tokens" | "images" | null;
   starts_at: string | null;
   ends_at: string | null;
   remaining_tokens: number | null;
@@ -158,6 +159,52 @@ export type SessionPackageStatusView = {
   available_concurrency?: number | null;
   remaining_rpm?: number | null;
   reserved_generations?: number | null;
+  reason?: string | null;
+  next_step?: string | null;
+  retry_at?: string | null;
+  payg_fallback?: boolean | null;
+  models?: Array<{
+    id: string;
+    slug: string;
+    display_name: string;
+    image_stream_identity_contract?: "indexed-finals-v1" | null;
+  }>;
+  period?: PackagePeriodView | null;
+  window?: PackageWindowView | null;
+  images?: {
+    standard: PackageImageQuotaView | null;
+    advanced: PackageImageQuotaView | null;
+  } | null;
+  review?: { generations: number; tokens: number; images: number } | null;
+  chain?: {
+    id: string;
+    current_order_id: string;
+    pending: Array<{ order_id: string; starts_at: string; ends_at: string }>;
+  } | null;
+};
+export type PackagePeriodView = {
+  id: string;
+  index: number;
+  starts_at: string;
+  ends_at: string;
+  limit: number | null;
+  consumed: number;
+  reserved: number;
+  remaining: number | null;
+};
+export type PackageWindowView = Omit<
+  PackagePeriodView,
+  "limit" | "remaining"
+> & {
+  limit: number;
+  remaining: number;
+  next_recovery_at: string | null;
+};
+export type PackageImageQuotaView = {
+  limit: number;
+  consumed: number;
+  reserved: number;
+  remaining: number;
 };
 export type SessionView = {
   status:
@@ -185,6 +232,7 @@ export type ConnectionView = {
   provider_id: string;
   revision: number;
   credential_revision: string | null;
+  api_key_id?: string | null;
   permission_state: "allowed" | "readonly" | "unavailable";
 };
 export type NodeView = {
@@ -373,6 +421,7 @@ export type TaskView = {
     | "waiting"
     | "saving"
     | "completed"
+    | "partially_completed"
     | "save_failed"
     | "cancelled"
     | "failed"

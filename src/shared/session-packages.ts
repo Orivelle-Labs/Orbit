@@ -1,4 +1,80 @@
-import type { AccountView, SessionPackageStatusView } from "./contracts";
+import type { AccountView, Money, SessionPackageStatusView } from "./contracts";
+import { formatDecimal, formatMoney } from "./format";
+
+/** Package displays are capped at four decimals; exact ledger strings remain
+ * available separately and are never converted through binary floating point. */
+export function packageMoney(value: Money | null | undefined) {
+  if (!value || value.status !== "known" || value.amount == null)
+    return { display: formatMoney(value), exact: null, approximate: false };
+  const raw = value.amount;
+  if (raw.length > 96 || !/^-?\d+(?:\.\d+)?$/.test(raw))
+    return { display: formatMoney(null), exact: null, approximate: false };
+  const [whole = "0", fraction = ""] = raw.replace(/^-/, "").split(".");
+  const nonzero = /[1-9]/.test(whole + fraction);
+  const negative = raw.startsWith("-") && nonzero;
+  const prefix = value.currency ?? "";
+  const exact = `${prefix} ${raw}`.trim();
+  if (nonzero && !/[1-9]/.test(whole + fraction.slice(0, 4)))
+    return {
+      display: `${prefix} ${negative ? ">-0.0001" : "<0.0001"}`.trim(),
+      exact,
+      approximate: true,
+    };
+  const rounded = formatDecimal(raw, 4)!;
+  const compact = rounded
+    .replace(/(\.\d*?)0+$/, "$1")
+    .replace(/\.$/, "")
+    .replace(/^-0(?=\.0*$|$)/, "0");
+  const approximate = /[1-9]/.test(fraction.slice(4));
+  return {
+    display: `${approximate ? "≈" : ""}${prefix} ${compact}`.trim(),
+    exact,
+    approximate,
+  };
+}
+
+/** Persisted native DTOs may predate the current build. An unknown version
+ * never becomes a usable package merely because its cache is still fresh. */
+export function supportedSessionPackage(
+  row: SessionPackageStatusView,
+): boolean {
+  if (row.contract == null || row.contract === "session-packages-v1")
+    return row.kind === null || ["tokens", "amount", "rate"].includes(row.kind);
+  if (row.contract !== "session-packages-v2") return false;
+  if (row.state === "unavailable" && row.order_id === null) return true;
+  return (
+    typeof row.payg_fallback === "boolean" &&
+    Array.isArray(row.models) &&
+    !!row.review &&
+    !!row.chain &&
+    ((row.kind === "periodic_tokens" &&
+      !!row.period &&
+      row.window !== undefined) ||
+      (row.kind === "images" && !!row.images))
+  );
+}
+
+/** A display/pre-submit restriction only. A known unbound Key retains wallet
+ * image behavior; an attestation never authorizes package funding itself. */
+export function packageMultiImageStreaming(
+  rows: readonly SessionPackageStatusView[],
+  apiKeyId: string | null | undefined,
+  modelSlug: string | null | undefined,
+): boolean | null {
+  if (!apiKeyId) return rows.length ? false : null;
+  const bound = rows.find((row) => row.api_key_id === apiKeyId);
+  if (!bound) return null;
+  return (
+    bound.state !== "unknown" &&
+    bound.contract === "session-packages-v2" &&
+    bound.kind === "images" &&
+    bound.models?.some(
+      (model) =>
+        model.slug === modelSlug &&
+        model.image_stream_identity_contract === "indexed-finals-v1",
+    ) === true
+  );
+}
 
 /** Display freshness never grants execution or changes sale prices. */
 export function sessionPackageDeadline(
@@ -37,5 +113,15 @@ export function unknownSessionPackage(
     available_concurrency: null,
     remaining_rpm: null,
     reserved_generations: null,
+    reason: null,
+    next_step: null,
+    retry_at: null,
+    payg_fallback: null,
+    models: [],
+    period: null,
+    window: null,
+    images: null,
+    review: null,
+    chain: null,
   };
 }

@@ -53,6 +53,8 @@ pub struct AccountView {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionPackageStatusView {
+    #[serde(default)]
+    pub contract: Option<String>,
     pub api_key_id: String,
     pub binding_revision: u64,
     pub order_id: Option<String>,
@@ -73,6 +75,88 @@ pub struct SessionPackageStatusView {
     pub remaining_rpm: Option<u64>,
     #[serde(default)]
     pub reserved_generations: Option<u64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub next_step: Option<String>,
+    #[serde(default)]
+    pub retry_at: Option<String>,
+    #[serde(default)]
+    pub payg_fallback: Option<bool>,
+    #[serde(default)]
+    pub models: Vec<PackageModelView>,
+    #[serde(default)]
+    pub period: Option<PackagePeriodView>,
+    #[serde(default)]
+    pub window: Option<PackageWindowView>,
+    #[serde(default)]
+    pub images: Option<PackageImagesView>,
+    #[serde(default)]
+    pub review: Option<PackageReviewView>,
+    #[serde(default)]
+    pub chain: Option<PackageChainView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageModelView {
+    pub id: String,
+    pub slug: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub image_stream_identity_contract: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackagePeriodView {
+    pub id: String,
+    pub index: u64,
+    pub starts_at: String,
+    pub ends_at: String,
+    /// Explicit null means this period has no total-token constraint.
+    pub limit: Option<u64>,
+    pub consumed: u64,
+    pub reserved: u64,
+    pub remaining: Option<u64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageWindowView {
+    pub id: String,
+    pub index: u64,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub limit: u64,
+    pub consumed: u64,
+    pub reserved: u64,
+    pub remaining: u64,
+    pub next_recovery_at: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageImageQuotaView {
+    pub limit: u64,
+    pub consumed: u64,
+    pub reserved: u64,
+    pub remaining: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageImagesView {
+    pub standard: Option<PackageImageQuotaView>,
+    pub advanced: Option<PackageImageQuotaView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageReviewView {
+    pub generations: u64,
+    pub tokens: u64,
+    pub images: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackagePendingPeriodView {
+    pub order_id: String,
+    pub starts_at: String,
+    pub ends_at: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageChainView {
+    pub id: String,
+    pub current_order_id: String,
+    pub pending: Vec<PackagePendingPeriodView>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionView {
@@ -104,6 +188,9 @@ pub struct ConnectionView {
     pub provider_id: String,
     pub revision: u64,
     pub credential_revision: Option<String>,
+    /// Read-only current Key identity, never its credential material.
+    #[serde(default)]
+    pub api_key_id: Option<String>,
     pub permission_state: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

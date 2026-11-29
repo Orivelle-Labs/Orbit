@@ -63,6 +63,39 @@ export type UsageRecord = {
   first_byte_duration_ms: number | null;
   charge_state: ChargeState;
   charges: UsageMoney[];
+  package_consumption?: PackageConsumption | null;
+  wallet_charge_amount?: string | null;
+};
+export type PackageConsumption = {
+  state: "settled" | "released" | "review";
+  order_id: string;
+  kind: "tokens" | "amount" | "rate" | "periodic_tokens" | "images";
+  tokens: number | null;
+  amount: string | null;
+  currency: string;
+  wallet_charge: string;
+  period_id?: string | null;
+  window?: {
+    id: string;
+    index: number;
+    starts_at: string;
+    ends_at: string;
+  } | null;
+  image_tier?: "standard" | "advanced" | null;
+  images?: {
+    requested: number;
+    delivered: number;
+    failed: number;
+    unknown: number;
+  } | null;
+  reserved?: PackageConsumptionQuantity | null;
+  released?: PackageConsumptionQuantity | null;
+  review?: PackageConsumptionQuantity | null;
+};
+export type PackageConsumptionQuantity = {
+  tokens: number;
+  amount: string;
+  images?: number | null;
 };
 export type UsagePage = {
   data: UsageRecord[];

@@ -15,6 +15,7 @@ import {
 import OrbitIcon from "../components/OrbitIcon.vue";
 import OrbitSelect from "../components/OrbitSelect.vue";
 import StatusBadge from "../components/StatusBadge.vue";
+import UsagePackageConsumption from "../components/UsagePackageConsumption.vue";
 const store = useOrbitStore();
 const route = useRoute();
 const router = useRouter();
@@ -613,6 +614,10 @@ function duration(value: number | null) {
                       <dd>{{ quantity(item.quantity) }}</dd>
                     </div>
                   </dl>
+                  <UsagePackageConsumption
+                    v-if="record.package_consumption"
+                    :consumption="record.package_consumption"
+                  />
                   <p v-if="record.result_note" class="field-hint">
                     {{ record.result_note }}
                   </p>

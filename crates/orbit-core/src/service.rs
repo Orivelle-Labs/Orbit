@@ -12,8 +12,8 @@ use crate::{
     },
     images::{self, InputRecord, TaskSnapshot},
     network::{CredentialDelivery, Http, ProofSession, TokenResponse},
-    store::Store,
     service_session_packages::map_session_packages,
+    store::Store,
     system::{ClaudeConfigurationTarget, CodexConfigurationTarget, SystemPaths, detect_clients},
     vault::Vault,
 };
@@ -975,7 +975,13 @@ impl Service {
                 .is_some_and(|v| v == "1"),
             in_app_updates: crate::updates::compiled_trust().is_some(),
             session,
-            connections: records.into_iter().map(|r| r.view).collect(),
+            connections: records
+                .into_iter()
+                .map(|mut record| {
+                    record.view.api_key_id = record.api_key_id;
+                    record.view
+                })
+                .collect(),
             nodes,
             active_connection_id: active.map(|r| r.view.id),
             clients,
@@ -1361,6 +1367,7 @@ impl Service {
         let previous_revision = existing.as_ref().map_or(0, |r| r.view.revision);
         let mut record = ConnectionRecord {
             view: ConnectionView {
+                api_key_id: None,
                 id: id.clone(),
                 label: account_id.clone(),
                 panel_origin: installation.origin.clone(),
@@ -1813,12 +1820,24 @@ impl Service {
             .await?;
         let mut cache = map_account_cache(&value, &record)?;
         if value.get("session_packages").is_some() {
-            cache.account.session_package_freshness = Some(if value["meta"]["session_package_freshness"].is_object() {
-                pricing_freshness(&json!({"pricing_freshness": value["meta"]["session_package_freshness"]}), requested_at)
-            } else {
-                PricingFreshnessView { captured_at: None, refresh_after_ms: 0, expires_at: requested_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }
-            });
-            cache.account.session_package_scope = value["meta"]["session_package_freshness"]["scope"].as_str().map(str::to_owned);
+            cache.account.session_package_freshness =
+                Some(if value["meta"]["session_package_freshness"].is_object() {
+                    pricing_freshness(
+                        &json!({"pricing_freshness": value["meta"]["session_package_freshness"]}),
+                        requested_at,
+                    )
+                } else {
+                    PricingFreshnessView {
+                        captured_at: None,
+                        refresh_after_ms: 0,
+                        expires_at: requested_at
+                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    }
+                });
+            cache.account.session_package_scope =
+                value["meta"]["session_package_freshness"]["scope"]
+                    .as_str()
+                    .map(str::to_owned);
         }
         cache.account.updated_at = Some(chrono::Utc::now().to_rfc3339());
         {
@@ -1930,7 +1949,9 @@ impl Service {
         self.bootstrap()
     }
     pub fn connection_view(&self, id: &str) -> Result<ConnectionView> {
-        Ok(self.record(id)?.view)
+        let mut record = self.record(id)?;
+        record.view.api_key_id = record.api_key_id;
+        Ok(record.view)
     }
     pub fn read_preview_asset(&self, path: &str) -> Result<Vec<u8>> {
         self.read_preview_media_asset(path).map(|(bytes, _)| bytes)
@@ -4237,6 +4258,23 @@ impl Service {
                     "model_unavailable",
                     "insufficient_balance",
                     "api_key_spending_limit_exceeded",
+                    "session_package_period_capacity_unavailable",
+                    "session_package_window_capacity_unavailable",
+                    "session_package_image_capacity_unavailable",
+                    "session_package_image_tier_not_covered",
+                    "session_package_image_stream_identity_unavailable",
+                    "session_package_review_required",
+                    "session_package_model_not_covered",
+                    "session_package_model_binding_changed",
+                    "session_package_not_authorized",
+                    "session_package_not_started",
+                    "session_package_expired",
+                    "session_package_exhausted",
+                    "session_package_budget_insufficient",
+                    "session_package_generation_in_flight",
+                    "session_package_rate_limited",
+                    "session_package_path_unsupported",
+                    "session_package_edge_upgrade_required",
                 ]
                 .contains(&error.code.as_str())
                 {
@@ -4254,7 +4292,8 @@ impl Service {
             .cancelled
             .lock()
             .is_ok_and(|c| c.contains(&snapshot.task.id))
-            && !["completed", "cancelled"].contains(&snapshot.task.state.as_str())
+            && !["completed", "partially_completed", "cancelled"]
+                .contains(&snapshot.task.state.as_str())
         {
             snapshot.task.state = "unconfirmed".into();
             snapshot.task.error = Some(fail("result_unconfirmed"));
@@ -4435,20 +4474,46 @@ impl Service {
             snapshot.task.request_id = request_id;
             self.persist_task(snapshot)?;
         }
-        let mut response = response?;
-        if stream && (200..300).contains(&response.status) {
-            response.bytes = reader.finish()?;
-        }
-        snapshot.task.request_id = response.request_id;
+        let mut stream_unconfirmed = false;
+        let response_bytes = match response {
+            Ok(response) => {
+                snapshot.task.request_id = response.request_id;
+                if !(200..300).contains(&response.status) {
+                    return Err(if (300..400).contains(&response.status) {
+                        fail("generation_redirect_rejected")
+                    } else {
+                        images::request_failure(response.status, &response.bytes, snapshot)
+                    });
+                }
+                if stream {
+                    match reader.finish() {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            let bytes = reader.completed_result().map_err(|_| error)?;
+                            stream_unconfirmed = true;
+                            bytes
+                        }
+                    }
+                } else {
+                    response.bytes
+                }
+            }
+            Err(error) => {
+                let successful_headers = observation
+                    .lock()
+                    .map_err(|_| fail("state_unavailable"))?
+                    .as_ref()
+                    .is_some_and(|(status, _)| (200..300).contains(status));
+                if !stream || !successful_headers {
+                    return Err(error);
+                }
+                let bytes = reader.completed_result().map_err(|_| error)?;
+                stream_unconfirmed = true;
+                bytes
+            }
+        };
         snapshot.task.state = "waiting".into();
         self.persist_task(snapshot)?;
-        if !(200..300).contains(&response.status) {
-            return Err(if (300..400).contains(&response.status) {
-                fail("generation_redirect_rejected")
-            } else {
-                images::request_failure(response.status, &response.bytes, snapshot)
-            });
-        }
         let _memory_permit = self
             .image_memory_workers
             .clone()
@@ -4459,15 +4524,16 @@ impl Service {
         let maximum_results = snapshot.maximum_results;
         let result = tokio::task::spawn_blocking(move || {
             if api {
-                images::parse_api_response(&response.bytes, maximum_results)
+                images::parse_api_response(&response_bytes, maximum_results)
             } else {
-                images::parse_response(&response.bytes, maximum_results)
+                images::parse_response(&response_bytes, maximum_results)
             }
         })
         .await
         .map_err(|_| fail("invalid_image_response"))??;
         snapshot.task.result_parameters = Some(result.parameters);
         let received = result.images;
+        snapshot.task.error = stream_unconfirmed.then(|| fail("result_unconfirmed"));
         snapshot.task.state = "saving".into();
         snapshot.task.local_save_available = true;
         self.persist_task(snapshot)?;
@@ -4491,9 +4557,15 @@ impl Service {
                 .map_err(|_| fail("local_save_failed"))?
                 .map_err(|_| fail("local_save_failed"))?;
         snapshot.task.image_ids = images.into_iter().map(|i| i.id).collect();
-        snapshot.task.state = "completed".into();
+        snapshot.task.state = if stream_unconfirmed
+            || snapshot.task.image_ids.len() < snapshot.maximum_results as usize
+        {
+            "partially_completed"
+        } else {
+            "completed"
+        }
+        .into();
         snapshot.task.local_save_available = false;
-        snapshot.task.error = None;
         Ok(())
     }
     fn claim_image_send(&self, snapshot: &mut TaskSnapshot) -> Result<()> {
@@ -4617,6 +4689,7 @@ impl Service {
         let mut snapshot = self.scoped_task(id)?;
         if [
             "completed",
+            "partially_completed",
             "failed",
             "cancelled",
             "save_failed",
@@ -4669,7 +4742,18 @@ impl Service {
         }
         let images = images::finish_local_save(&self.store, &snapshot)?;
         snapshot.task.image_ids = images.into_iter().map(|i| i.id).collect();
-        snapshot.task.state = "completed".into();
+        snapshot.task.state = if snapshot.task.image_ids.len() < snapshot.maximum_results as usize
+            || snapshot
+                .task
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == "result_unconfirmed")
+        {
+            "partially_completed"
+        } else {
+            "completed"
+        }
+        .into();
         snapshot.task.local_save_available = false;
         snapshot.task.error = None;
         self.persist_task(&snapshot)?;
@@ -5487,6 +5571,7 @@ mod tests {
     mod image_workbench;
     #[cfg(target_os = "macos")]
     mod macos_config_roundtrip;
+    mod package_images;
     #[cfg(target_os = "macos")]
     mod panel_acceptance;
     mod pricing_freshness;
@@ -7910,6 +7995,7 @@ mod tests {
         let (account, session) = response.into_session(&install).unwrap();
         let record = ConnectionRecord {
             view: ConnectionView {
+                api_key_id: None,
                 id: uuid(),
                 label: "fixture".into(),
                 panel_origin: install.origin.clone(),

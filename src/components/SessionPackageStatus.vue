@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { useOrbitStore } from "../stores/orbit";
 import { t } from "../shared/i18n";
-import { formatMoney, formatUpdatedAt } from "../shared/format";
+import { formatUpdatedAt } from "../shared/format";
+import PackageMoney from "./PackageMoney.vue";
 const store = useOrbitStore();
+function tokens(value: number | null | undefined) {
+  return value == null
+    ? t("common.unknown")
+    : `${value.toLocaleString()} Token`;
+}
 function stateLabel(state: string) {
   switch (state) {
     case "active":
@@ -13,13 +19,16 @@ function stateLabel(state: string) {
       return t("packages.expired");
     case "exhausted":
       return t("packages.exhausted");
+    case "window_exhausted":
+      return t("packages.windowExhausted");
     case "refunded":
       return t("packages.refunded");
     case "review":
       return t("packages.review");
     case "unavailable":
+      return t("packages.unavailable");
     case "model_unavailable":
-      return t("common.unavailable");
+      return t("packages.modelUnavailable");
     default:
       return t("common.unknown");
   }
@@ -44,54 +53,170 @@ function stateLabel(state: string) {
           {{ stateLabel(row.state) }}</strong
         >
         <p class="field-hint">Key {{ row.api_key_id.slice(-8) }}</p>
-        <p v-if="row.kind === 'tokens'">
-          {{ t("packages.remaining") }}
-          {{
-            row.remaining_tokens === null
-              ? t("common.unknown")
-              : `${row.remaining_tokens.toLocaleString()} Token`
-          }}
-        </p>
-        <p v-else-if="row.kind === 'amount'">
-          {{ t("packages.remaining") }}
-          {{
-            row.remaining_amount
-              ? formatMoney(row.remaining_amount)
-              : t("common.unknown")
-          }}
-        </p>
-        <template v-else-if="row.kind === 'rate'">
-          <p>
+        <template v-if="row.state !== 'unknown'">
+          <p
+            v-if="row.next_step"
+            class="field-hint"
+            :data-package-reason="row.reason"
+          >
+            {{ row.next_step }}
+          </p>
+          <template v-if="row.kind === 'periodic_tokens' && row.period">
+            <p data-package-period>
+              {{ t("packages.period") }} · {{ t("packages.remaining") }}
+              {{
+                row.period.limit === null
+                  ? t("packages.notApplicable")
+                  : tokens(row.period.remaining)
+              }}
+            </p>
+            <p class="field-hint" data-package-period-holds>
+              {{ t("packages.consumed") }} {{ tokens(row.period.consumed) }} ·
+              {{ t("packages.reserved") }} {{ tokens(row.period.reserved) }}
+            </p>
+            <p data-package-window>
+              {{ t("packages.window") }} · {{ t("packages.remaining") }}
+              {{
+                row.window
+                  ? tokens(row.window.remaining)
+                  : t("packages.notApplicable")
+              }}
+            </p>
+            <p v-if="row.window" class="field-hint">
+              {{ t("packages.consumed") }} {{ tokens(row.window.consumed) }} ·
+              {{ t("packages.reserved") }} {{ tokens(row.window.reserved) }}
+            </p>
+            <p class="field-hint" data-package-recovery>
+              {{ t("packages.recovery") }} ·
+              {{
+                row.window?.next_recovery_at
+                  ? formatUpdatedAt(row.window.next_recovery_at)
+                  : t("packages.noRecovery")
+              }}
+            </p>
+            <p class="field-hint">
+              {{ t("packages.expiry") }} ·
+              {{ formatUpdatedAt(row.period.ends_at) }}
+            </p>
+          </template>
+          <template v-else-if="row.kind === 'images' && row.images">
+            <div
+              v-for="tier in ['standard', 'advanced'] as const"
+              :key="tier"
+              :data-package-image-tier="tier"
+            >
+              <p>
+                {{
+                  t(
+                    tier === "standard"
+                      ? "packages.standard"
+                      : "packages.advanced",
+                  )
+                }}
+                · {{ t("packages.remaining") }}
+                {{
+                  row.images[tier]
+                    ? `${row.images[tier]!.remaining.toLocaleString()} ${t("packages.images")}`
+                    : t("packages.notApplicable")
+                }}
+              </p>
+              <p v-if="row.images[tier]" class="field-hint">
+                {{ t("packages.consumed") }}
+                {{ row.images[tier]!.consumed.toLocaleString() }} ·
+                {{ t("packages.reserved") }}
+                {{ row.images[tier]!.reserved.toLocaleString() }}
+                {{ t("packages.images") }}
+              </p>
+            </div>
+          </template>
+          <p v-else-if="row.kind === 'tokens'">
+            {{ t("packages.remaining") }} {{ tokens(row.remaining_tokens) }}
+          </p>
+          <p v-else-if="row.kind === 'amount'">
             {{ t("packages.remaining") }}
+            <PackageMoney :value="row.remaining_amount" />
+          </p>
+          <template v-else-if="row.kind === 'rate'">
+            <p>
+              {{ t("packages.remaining") }}
+              {{
+                row.available_concurrency == null
+                  ? t("common.unknown")
+                  : `${row.available_concurrency}/${row.concurrency} ${t("packages.lanes")} · ${row.remaining_rpm}/${row.rpm} ${t("packages.perMinute")}`
+              }}
+            </p>
+            <p class="field-hint">
+              {{ t("packages.reserved") }}
+              {{
+                row.reserved_generations == null
+                  ? t("common.unknown")
+                  : `${row.reserved_generations} ${t("packages.lanes")}`
+              }}
+            </p>
+          </template>
+          <p
+            v-if="row.kind && !['periodic_tokens', 'images'].includes(row.kind)"
+            class="field-hint"
+          >
+            {{ t("packages.reserved") }} {{ tokens(row.reserved_tokens) }} ·
+            <PackageMoney :value="row.reserved_amount" />
+          </p>
+          <p
+            v-if="
+              row.review &&
+              (row.review.generations || row.review.tokens || row.review.images)
+            "
+            class="field-hint"
+            data-package-review
+          >
+            {{ t("packages.review") }} · {{ row.review.generations }} ·
+            {{ row.review.tokens.toLocaleString() }}
+            {{ t("packages.reviewTokens") }} ·
+            {{ row.review.images.toLocaleString() }}
+            {{ t("packages.reviewImages") }}
+          </p>
+          <p v-if="row.retry_at" class="field-hint">
+            {{ t("packages.recovery") }} · {{ formatUpdatedAt(row.retry_at) }}
+          </p>
+          <p
+            v-else-if="
+              [
+                'expired',
+                'exhausted',
+                'review',
+                'unavailable',
+                'model_unavailable',
+              ].includes(row.state) && !row.window?.next_recovery_at
+            "
+            class="field-hint"
+          >
+            {{ t("packages.noRecovery") }}
+          </p>
+          <p v-if="row.models?.length" class="field-hint" data-package-models>
+            {{ t("packages.models") }} ·
+            {{ row.models.map((model) => model.display_name).join("、") }}
+          </p>
+          <p class="field-hint" data-package-fallback>
+            {{ t("packages.fallback") }} ·
             {{
-              row.available_concurrency == null
-                ? t("common.unknown")
-                : `${row.available_concurrency}/${row.concurrency} ${t("packages.lanes")} · ${row.remaining_rpm}/${row.rpm} ${t("packages.perMinute")}`
+              row.payg_fallback === true
+                ? t("packages.fallbackEnabled")
+                : row.payg_fallback === false
+                  ? t("packages.fallbackDisabled")
+                  : t("common.unknown")
             }}
           </p>
-          <p class="field-hint">
-            {{ t("packages.reserved") }}
-            {{
-              row.reserved_generations == null
-                ? t("common.unknown")
-                : `${row.reserved_generations} ${t("packages.lanes")}`
-            }}
-          </p>
+          <div
+            v-for="period in row.chain?.pending ?? []"
+            :key="period.order_id"
+            class="field-hint"
+            data-package-pending
+          >
+            {{ t("packages.pending") }} ·
+            {{ formatUpdatedAt(period.starts_at) }} —
+            {{ formatUpdatedAt(period.ends_at) }}
+          </div>
         </template>
-        <p v-if="row.state !== 'unknown'" class="field-hint">
-          {{ t("packages.reserved") }}
-          {{
-            row.reserved_tokens === null
-              ? t("common.unknown")
-              : `${row.reserved_tokens.toLocaleString()} Token`
-          }}
-          ·
-          {{
-            row.reserved_amount
-              ? formatMoney(row.reserved_amount)
-              : t("common.unknown")
-          }}
-        </p>
         <p v-if="row.starts_at && row.ends_at" class="field-hint">
           {{ formatUpdatedAt(row.starts_at) }} —
           {{ formatUpdatedAt(row.ends_at) }}

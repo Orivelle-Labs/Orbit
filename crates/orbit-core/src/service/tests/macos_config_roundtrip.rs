@@ -618,6 +618,7 @@ impl NativeRun {
         };
         let connection = ConnectionRecord {
             view: ConnectionView {
+                api_key_id: None,
                 id: uuid(),
                 label: "Native component synthetic account".into(),
                 panel_origin: installation.origin.clone(),

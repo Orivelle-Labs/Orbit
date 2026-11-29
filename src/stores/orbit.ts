@@ -28,6 +28,7 @@ import type {
 } from "../shared/contracts";
 import {
   sessionPackageDeadline,
+  supportedSessionPackage,
   unknownSessionPackage,
 } from "../shared/session-packages";
 import { locale, t } from "../shared/i18n";
@@ -110,9 +111,11 @@ export const useOrbitStore = defineStore("orbit", () => {
   const packageRows = ref<SessionPackageStatusView[]>([]);
   const packagesFresh = ref(false);
   const sessionPackages = computed(() =>
-    packagesFresh.value
-      ? packageRows.value
-      : packageRows.value.map(unknownSessionPackage),
+    packageRows.value.map((row) =>
+      packagesFresh.value && supportedSessionPackage(row)
+        ? row
+        : unknownSessionPackage(row),
+    ),
   );
   let packageTimer: ReturnType<typeof setTimeout> | undefined;
   let packageGeneration = 0;
@@ -122,7 +125,15 @@ export const useOrbitStore = defineStore("orbit", () => {
   let packagesSupported = false;
   const observedPackageBindings = new Map<
     string,
-    { revision: number; order: string | null }
+    {
+      revision: number;
+      order: string | null;
+      chain: string | null;
+      period: number | null;
+      periodEnds: string | null;
+      window: number | null;
+      capture: number;
+    }
   >();
   const observedPackageSnapshots = new Map<
     string,
@@ -516,13 +527,34 @@ export const useOrbitStore = defineStore("orbit", () => {
       const prior = observedPackageBindings.get(
         `${accountStamp}/${row.api_key_id}`,
       );
+      // A server-authorized renewal advances within the same immutable chain
+      // without rebinding the Key. It can only move forward, with a newer
+      // capture and an actual next period; caches cannot rewind this identity.
+      const nextPeriod =
+        prior &&
+        row.contract === "session-packages-v2" &&
+        row.kind === "periodic_tokens" &&
+        row.period &&
+        row.chain &&
+        row.chain.id === prior.chain &&
+        row.chain.current_order_id === row.order_id &&
+        row.period.id === row.order_id &&
+        prior.period !== null &&
+        row.period.index > prior.period &&
+        capture > prior.capture &&
+        prior.periodEnds !== null &&
+        Date.parse(row.period.starts_at) >= Date.parse(prior.periodEnds);
       if (
         prior &&
         (row.binding_revision < prior.revision ||
           (row.binding_revision === prior.revision &&
             row.order_id !== null &&
             prior.order !== null &&
-            row.order_id !== prior.order))
+            ((row.order_id !== prior.order && !nextPeriod) ||
+              (row.order_id === prior.order &&
+                row.window &&
+                prior.window !== null &&
+                row.window.index < prior.window))))
       )
         stale = true;
     }
@@ -548,6 +580,27 @@ export const useOrbitStore = defineStore("orbit", () => {
           order:
             row.order_id ??
             (prior?.revision === row.binding_revision ? prior.order : null),
+          chain:
+            row.chain?.id ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.chain
+              : null),
+          period:
+            row.period?.index ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.period
+              : null),
+          periodEnds:
+            row.period?.ends_at ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.periodEnds
+              : null),
+          window:
+            row.window?.index ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.window
+              : null),
+          capture,
         });
       }
     }
