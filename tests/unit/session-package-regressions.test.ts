@@ -52,7 +52,9 @@ function snapshot(
   return value;
 }
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout", "performance"],
+  });
   vi.setSystemTime("2026-11-29T00:00:00Z");
   setActivePinia(createPinia());
   bridge.call.mockReset();
@@ -61,6 +63,64 @@ beforeEach(() => {
 afterEach(() => {
   useOrbitStore().dispose();
   vi.useRealTimers();
+});
+
+it("cannot revive an invalidated capture after wall-clock rollback or a connection cache replay", async () => {
+  const store = useOrbitStore();
+  const start = Date.now();
+  const old = snapshot(1, 1, start, 1000);
+  bridge.call.mockResolvedValue([]);
+  store.acceptState(old);
+  await vi.advanceTimersByTimeAsync(1001);
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
+  vi.setSystemTime(start - 60_000);
+  const replay = structuredClone(old);
+  replay.state_revision = 2;
+  replay.connections[0]!.id = "other-cached-connection";
+  replay.active_connection_id = replay.connections[0]!.id;
+  store.acceptState(replay);
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
+  const refreshed = snapshot(3, 1, start + 1, 1000);
+  store.acceptState(refreshed);
+  expect(store.sessionPackages[0]!.state).toBe("active");
+});
+
+it("keeps the original monotonic expiry when the clock rewinds during a live cached capture", async () => {
+  const store = useOrbitStore();
+  const start = Date.now();
+  const old = snapshot(1, 1, start, 1000);
+  bridge.call.mockImplementation(() => new Promise(() => {}));
+  store.acceptState(old);
+  await vi.advanceTimersByTimeAsync(600);
+  vi.setSystemTime(start - 60_000);
+  const replay = structuredClone(old);
+  replay.state_revision = 2;
+  store.acceptState(replay);
+  expect(store.sessionPackages[0]!.state).toBe("active");
+  await vi.advanceTimersByTimeAsync(400);
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
+});
+
+it("deducts monotonic IPC duration even when wall time rewinds before a native event and reply", async () => {
+  const store = useOrbitStore();
+  const start = Date.now();
+  let resolve!: (value: ReturnType<typeof snapshot>) => void;
+  const pending = new Promise<ReturnType<typeof snapshot>>((done) => {
+    resolve = done;
+  });
+  bridge.call.mockImplementation((command) =>
+    command === "refresh_account" ? pending : Promise.resolve([]),
+  );
+  store.acceptState(snapshot(1, 1, start, 100));
+  await vi.advanceTimersByTimeAsync(100);
+  await vi.advanceTimersByTimeAsync(1200);
+  vi.setSystemTime(start - 60_000);
+  const fresh = snapshot(2, 1, start + 101, 1000);
+  store.acceptState(fresh);
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
+  resolve(fresh);
+  await flushPromises();
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
 });
 it("does not revive an older binding from another connection cache after revision 2 was observed", async () => {
   const store = useOrbitStore();

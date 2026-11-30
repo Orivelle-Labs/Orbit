@@ -12,6 +12,7 @@ vi.mock("../../src/shared/bridge", async (original) => ({
 import { useOrbitStore } from "../../src/stores/orbit";
 import { bootstrap } from "../fixtures";
 import SessionPackageStatus from "../../src/components/SessionPackageStatus.vue";
+import ExclusiveAccountUsage from "../../src/components/ExclusiveAccountUsage.vue";
 import type {
   BootstrapView,
   ExclusiveAccountView,
@@ -102,7 +103,9 @@ function exclusiveSnapshot(
   return result;
 }
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout", "performance"],
+  });
   vi.setSystemTime("2026-11-29T00:00:00Z");
   setActivePinia(createPinia());
   bridge.call.mockReset();
@@ -113,6 +116,27 @@ afterEach(() => {
 });
 
 describe("read-only package status", () => {
+  it.each([
+    [true, "当前配号已提前交接"],
+    [false, "当前配号等待人工交接"],
+    [undefined, "当前配号交接状态暂无数据"],
+  ] as const)(
+    "uses current assignment handoff %s without inferring readiness from the original order delivery",
+    (delivered, expected) => {
+      const value = structuredClone(
+        exclusiveFixture.exclusive_projection,
+      ) as ExclusiveAccountView;
+      value.state = "reserved";
+      value.assignment_delivered = delivered;
+      expect(value.delivered_at).not.toBeNull();
+      const view = mount(ExclusiveAccountUsage, { props: { value } });
+      const handoff = view.get("[data-exclusive-assignment-handoff]").text();
+      expect(handoff).toContain(expected);
+      expect(handoff.includes("已提前交接")).toBe(delivered === true);
+      view.unmount();
+    },
+  );
+
   it("renders upstream window history independently of a zero-wallet zero-usage exclusive order and masks expired snapshots", async () => {
     bridge.call.mockImplementation(async (command) =>
       command === "list_models" ? [] : new Promise(() => {}),

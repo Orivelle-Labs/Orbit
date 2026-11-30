@@ -145,6 +145,7 @@ export type SessionPackageStatusView = {
     | "session-packages-v1"
     | "session-packages-v2"
     | "session-packages-v3"
+    | "image-count-packages-v1"
     | null;
   api_key_id: string;
   binding_revision: number;
@@ -159,6 +160,7 @@ export type SessionPackageStatusView = {
     | "images"
     | "exclusive_account"
     | null;
+  budget_basis?: "image_count_only_v1" | null;
   starts_at: string | null;
   ends_at: string | null;
   remaining_tokens: number | null;
@@ -197,6 +199,7 @@ export type SessionPackageStatusView = {
 export type ExclusiveAccountView = {
   order_revision: number;
   assignment_revision: number | null;
+  assignment_delivered?: boolean | null;
   state: string;
   delivered_at: string | null;
   starts_at: string | null;

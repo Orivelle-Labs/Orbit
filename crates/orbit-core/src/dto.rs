@@ -61,6 +61,8 @@ pub struct SessionPackageStatusView {
     pub name: Option<String>,
     pub state: String,
     pub kind: Option<String>,
+    #[serde(default)]
+    pub budget_basis: Option<String>,
     pub starts_at: Option<String>,
     pub ends_at: Option<String>,
     pub remaining_tokens: Option<u64>,
@@ -102,6 +104,8 @@ pub struct SessionPackageStatusView {
 pub struct ExclusiveAccountView {
     pub order_revision: u64,
     pub assignment_revision: Option<u64>,
+    #[serde(default)]
+    pub assignment_delivered: Option<bool>,
     pub state: String,
     pub delivered_at: Option<String>,
     pub starts_at: Option<String>,

@@ -113,6 +113,12 @@ function stateLabel(state: string) {
             </p>
           </template>
           <template v-else-if="row.kind === 'images' && row.images">
+            <p
+              v-if="row.budget_basis === 'image_count_only_v1'"
+              data-package-budget-basis
+            >
+              {{ t("packages.countOnlyBudget") }}
+            </p>
             <div
               v-for="tier in ['standard', 'advanced'] as const"
               :key="tier"
@@ -188,8 +194,10 @@ function stateLabel(state: string) {
             data-package-review
           >
             {{ t("packages.review") }} · {{ row.review.generations }} ·
-            {{ row.review.tokens.toLocaleString() }}
-            {{ t("packages.reviewTokens") }} ·
+            <template v-if="row.budget_basis !== 'image_count_only_v1'">
+              {{ row.review.tokens.toLocaleString() }}
+              {{ t("packages.reviewTokens") }} ·
+            </template>
             {{ row.review.images.toLocaleString() }}
             {{ t("packages.reviewImages") }}
           </p>
