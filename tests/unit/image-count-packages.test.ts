@@ -126,14 +126,14 @@ it("keeps the count-only contract closed and never borrows indexed image-stream 
       } as SessionPackageStatusView),
     ).toBe(false);
 });
-it("separates unknown actual Token sale value, delivered/failed/unknown slots, zero wallet and no budget debit", () => {
+it("keeps missing actual Tokens, image slots, zero wallet and no budget debit separate without inventing a sale value", () => {
   const fact: PackageConsumption = {
     state: "review",
     order_id: "original-count-order",
     kind: "images",
     budget_basis: "image_count_only_v1",
     tokens: null,
-    amount: null,
+    amount: "0.00000000",
     currency: "CNY",
     wallet_charge: "0.00000000",
     image_tier: "advanced",
@@ -144,7 +144,9 @@ it("separates unknown actual Token sale value, delivered/failed/unknown slots, z
   expect(view.get("[data-consumption-budget-basis]").text()).toContain(
     "不消耗",
   );
-  expect(view.text()).toContain("调用计价值 · 未知");
+  expect(view.text()).not.toContain("调用计价值");
+  expect(view.text()).toContain("交付成品 2");
+  expect(view.text()).toContain("交付待核对 1");
   expect(view.text()).toContain("钱包实扣 · CNY 0");
   expect(view.get("[data-consumption-phase=reserved]").text()).not.toContain(
     "CNY 0",
@@ -163,7 +165,7 @@ it.each(["settled", "review"] as const)(
       kind: "images",
       budget_basis: "image_count_only_v1",
       tokens: missing ? null : 60,
-      amount: missing ? null : "0.00030000",
+      amount: "0.00000000",
       currency: "CNY",
       wallet_charge: "0.00000000",
       image_tier: "advanced",
@@ -184,8 +186,27 @@ it.each(["settled", "review"] as const)(
       expect(text).toContain("0 张");
       expect(text).not.toContain("Token");
     }
-    expect(view.text().includes("调用计价值 · 未知")).toBe(missing);
+    expect(view.text()).not.toContain("调用计价值");
     expect(view.text()).toContain("钱包实扣 · CNY 0");
     view.unmount();
   },
 );
+
+it("retains the recorded sale value for legacy image packages without the count-only basis", () => {
+  const consumption: PackageConsumption = {
+    state: "settled",
+    order_id: "legacy-image-order",
+    kind: "images",
+    tokens: 60,
+    amount: "0.12500000",
+    currency: "CNY",
+    wallet_charge: "0.00000000",
+    image_tier: "standard",
+    images: { requested: 1, delivered: 1, failed: 0, unknown: 0 },
+  };
+  const view = mount(UsagePackageConsumption, { props: { consumption } });
+  expect(view.text()).toContain("调用计价值 · CNY 0.125");
+  expect(view.text()).toContain("钱包实扣 · CNY 0");
+  expect(view.find("[data-consumption-budget-basis]").exists()).toBe(false);
+  view.unmount();
+});

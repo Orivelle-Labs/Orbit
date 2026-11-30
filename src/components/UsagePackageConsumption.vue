@@ -25,7 +25,9 @@ const supported = computed(
         props.consumption.budget_basis === "image_count_only_v1")),
 );
 const countOnly = computed(
-  () => props.consumption.budget_basis === "image_count_only_v1",
+  () =>
+    props.consumption.kind === "images" &&
+    props.consumption.budget_basis === "image_count_only_v1",
 );
 const phases = computed(() =>
   props.consumption.kind === "exclusive_account"
@@ -132,7 +134,7 @@ function number(value: number | null | undefined) {
         </template>
         <template v-else>{{ t("common.unknown") }}</template>
       </p>
-      <p>
+      <p v-if="!countOnly">
         {{ t("packages.saleValue") }} ·
         <PackageMoney :value="money(consumption.amount)" />
       </p>
