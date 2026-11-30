@@ -15,14 +15,28 @@ test("usage shows account-wide statistics, filters and cursors without inference
   await expect(
     page.getByRole("heading", { name: "用量", exact: true }),
   ).toBeVisible();
-  await expect(page.locator(".usage-stat")).toHaveCount(4);
+  const cards = page.locator(".usage-stat");
+  await expect(cards).toHaveCount(3);
   await expect(page.locator(".usage-table tbody tr")).toHaveCount(4);
-  await expect(page.locator(".usage-stat-accent")).toContainText("USD");
+  await expect(cards.nth(2)).toContainText("USD");
+  await expect(cards.locator("p")).toHaveCount(0);
+  const cardStyles = await cards.evaluateAll((elements) =>
+    elements.map((element) => {
+      const style = getComputedStyle(element);
+      return [
+        style.background,
+        style.borderColor,
+        getComputedStyle(element.querySelector("strong")!).color,
+      ];
+    }),
+  );
+  expect(cardStyles[1]).toEqual(cardStyles[0]);
+  expect(cardStyles[2]).toEqual(cardStyles[0]);
   await page.screenshot({
     path: ".cache/usage-demo/usage-light.png",
     fullPage: true,
   });
-  await page.getByRole("button", { name: "已确认消费", exact: true }).click();
+  await page.getByRole("button", { name: "费用", exact: true }).click();
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "上一页", exact: true }),
@@ -85,7 +99,7 @@ test("usage refresh failures preserve statistics and recover on retry", async ({
   await expect(page.locator(".usage-stat-grid")).toHaveText(previous);
 });
 
-test("usage pagination changes only records without rebuilding statistics", async ({
+test("usage pagination smoothly scrolls through page size changes without rebuilding statistics", async ({
   page,
 }) => {
   const records = usagePage();
@@ -95,6 +109,7 @@ test("usage pagination changes only records without rebuilding statistics", asyn
     id: `pagination-record-${index}`,
   }));
   await fixture(page, { usageRecords: records });
+  await page.setViewportSize({ width: 1280, height: 600 });
   await page.goto("/#/usage");
   const history = page.locator(".usage-history");
   await expect(history.locator("tbody tr")).toHaveCount(4);
@@ -107,7 +122,26 @@ test("usage pagination changes only records without rebuilding statistics", asyn
   page.on("framenavigated", (frame) => navigations.push(frame.url()));
   let recordReads = await calls(page, "list_usage_records");
   for (const direction of ["下一页", "上一页"]) {
-    await history.getByRole("button", { name: direction, exact: true }).click();
+    const button = history.getByRole("button", {
+      name: direction,
+      exact: true,
+    });
+    await button.scrollIntoViewIfNeeded();
+    const scrolling = page.evaluate(
+      () =>
+        new Promise<number[]>((resolve) => {
+          const content = document.querySelector<HTMLElement>(".main-shell")!;
+          const positions = [content.scrollTop];
+          const until = performance.now() + 900;
+          function sample() {
+            positions.push(content.scrollTop);
+            if (performance.now() < until) requestAnimationFrame(sample);
+            else resolve(positions);
+          }
+          requestAnimationFrame(sample);
+        }),
+    );
+    await button.click();
     await expect(history.locator("tbody tr")).toHaveCount(
       direction === "下一页" ? 24 : 4,
     );
@@ -119,6 +153,18 @@ test("usage pagination changes only records without rebuilding statistics", asyn
     await expect(trend).toHaveText(trendText);
     await expect(statistics).toHaveAttribute("aria-busy", "false");
     await expect(trend).toHaveAttribute("aria-busy", "false");
+    const positions = await scrolling;
+    const start = positions[0]!;
+    const end = positions.at(-1)!;
+    expect(Math.abs(start - end)).toBeGreaterThan(20);
+    expect(
+      positions.filter(
+        (position) =>
+          position > Math.min(start, end) + 1 &&
+          position < Math.max(start, end) - 1,
+      ).length,
+      direction,
+    ).toBeGreaterThan(2);
   }
   expect(navigations).toEqual([]);
 });
@@ -144,9 +190,9 @@ test("usage details show both lifetime writes and preserve legacy aggregate reco
     .click();
   const detail = page.locator(".usage-detail-grid");
   await expect(detail).toContainText("30min 缓存写入");
-  await expect(detail).toContainText("3,000");
+  await expect(detail).toContainText("3k");
   await expect(detail).toContainText("12h 缓存写入");
-  await expect(detail).toContainText("4,000");
+  await expect(detail).toContainText("4k");
   await expect(detail).not.toContainText("未区分时长");
   await page
     .getByRole("button", { name: "查看详情", exact: true })
