@@ -8,9 +8,23 @@ import PackageMoney from "./PackageMoney.vue";
 const props = defineProps<{ consumption: PackageConsumption }>();
 const supported = computed(
   () =>
-    ["tokens", "amount", "rate", "periodic_tokens", "images"].includes(
-      props.consumption.kind,
-    ) && ["settled", "released", "review"].includes(props.consumption.state),
+    [
+      "tokens",
+      "amount",
+      "rate",
+      "periodic_tokens",
+      "images",
+      "exclusive_account",
+    ].includes(props.consumption.kind) &&
+    ["settled", "released", "review"].includes(props.consumption.state) &&
+    (props.consumption.kind !== "exclusive_account" ||
+      (Number.isSafeInteger(props.consumption.assignment_revision) &&
+        props.consumption.assignment_revision! > 0)),
+);
+const phases = computed(() =>
+  props.consumption.kind === "exclusive_account"
+    ? []
+    : (["reserved", "released", "review"] as const),
 );
 function money(amount: string | null): Money {
   return {
@@ -44,6 +58,13 @@ function number(value: number | null | undefined) {
       <p v-if="consumption.period_id" data-consumption-period>
         {{ t("packages.period") }} · {{ consumption.period_id }}
       </p>
+      <p
+        v-if="consumption.kind === 'exclusive_account'"
+        data-consumption-assignment
+      >
+        {{ t("exclusive.assignmentRevision") }} ·
+        {{ consumption.assignment_revision }}
+      </p>
       <p v-if="consumption.window" data-consumption-window>
         {{ t("packages.window") }} · {{ consumption.window.index + 1 }} ·
         {{ formatUpdatedAt(consumption.window.starts_at) }} —
@@ -52,7 +73,8 @@ function number(value: number | null | undefined) {
       <p
         v-if="
           consumption.kind === 'tokens' ||
-          consumption.kind === 'periodic_tokens'
+          consumption.kind === 'periodic_tokens' ||
+          consumption.kind === 'exclusive_account'
         "
       >
         {{ t("packages.consumed") }} · {{ number(consumption.tokens) }} Token
@@ -78,11 +100,7 @@ function number(value: number | null | undefined) {
           {{ number(consumption.images.unknown) }}
         </p>
       </template>
-      <p
-        v-for="phase in ['reserved', 'released', 'review'] as const"
-        :key="phase"
-        :data-consumption-phase="phase"
-      >
+      <p v-for="phase in phases" :key="phase" :data-consumption-phase="phase">
         {{
           t(
             phase === "reserved"

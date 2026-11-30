@@ -185,6 +185,7 @@ describe("read-only package status", () => {
       "授权期间历史快照",
     );
     expect(component.text()).toContain("已到期");
+    expect(component.find("[data-exclusive-remaining]").exists()).toBe(false);
     component.unmount();
   });
 

@@ -40,6 +40,7 @@ const zh = {
   "exclusive.input": "输入",
   "exclusive.output": "输出",
   "exclusive.exclusiveFallback": "独享订单不使用钱包或共享账号接续。",
+  "exclusive.days": "天",
   "exclusive.hours": "小时",
   "exclusive.minutes": "分钟",
   "exclusive.seconds": "秒",
@@ -928,6 +929,7 @@ const en: Record<keyof typeof zh, string> = {
   "exclusive.output": "Output",
   "exclusive.exclusiveFallback":
     "Exclusive orders never continue with a wallet or shared account.",
+  "exclusive.days": "days",
   "exclusive.hours": "hours",
   "exclusive.minutes": "minutes",
   "exclusive.seconds": "seconds",

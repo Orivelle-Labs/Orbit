@@ -10,6 +10,13 @@ function count(value: number | null) {
 function remaining(seconds: number) {
   return `${Math.floor(seconds / 3600)} ${t("exclusive.hours")} ${Math.floor((seconds % 3600) / 60)} ${t("exclusive.minutes")} ${seconds % 60} ${t("exclusive.seconds")}`;
 }
+function windowDuration(seconds: number) {
+  return seconds % 86400 === 0
+    ? `${seconds / 86400} ${t("exclusive.days")}`
+    : seconds % 3600 === 0
+      ? `${seconds / 3600} ${t("exclusive.hours")}`
+      : remaining(seconds);
+}
 function sourceLabel(state: string) {
   switch (state) {
     case "current":
@@ -34,7 +41,10 @@ function sourceLabel(state: string) {
     </p>
     <p v-else class="field-hint">{{ t("exclusive.waitingDelivery") }}</p>
     <p
-      v-if="value.remaining_seconds !== null"
+      v-if="
+        value.remaining_seconds !== null &&
+        ['active', 'reserved', 'awaiting_acceptance'].includes(value.state)
+      "
       class="field-hint"
       data-exclusive-remaining
     >
@@ -50,7 +60,11 @@ function sourceLabel(state: string) {
         </p>
         <div v-for="window in value.upstream_usage.windows" :key="window.id">
           <p>
-            {{ window.label }} ·
+            {{ window.label
+            }}<template v-if="window.window_seconds !== null">
+              ({{ windowDuration(window.window_seconds) }})</template
+            >
+            ·
             {{
               window.used_percent === null
                 ? t("exclusive.noData")
