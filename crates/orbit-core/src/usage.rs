@@ -176,6 +176,10 @@ pub struct PackageConsumption {
     pub state: String,
     pub order_id: String,
     pub kind: String,
+    #[serde(default)]
+    pub budget_basis: Option<String>,
+    #[serde(default)]
+    pub assignment_revision: Option<u64>,
     pub tokens: Option<u64>,
     pub amount: Option<String>,
     pub currency: String,
@@ -269,6 +273,22 @@ mod tests {
         let quantity = missing.cache_write_12h.unwrap();
         assert!(quantity.value.is_none());
         assert_eq!(quantity.status, "unknown");
+    }
+    #[test]
+    fn package_exclusive_assignment_and_count_only_basis_survive_native_usage_projection() {
+        let common = serde_json::json!({"state":"settled","order_id":"order","kind":"images","budget_basis":"image_count_only_v1","tokens":null,"amount":"0.00000000","currency":"USD","wallet_charge":"0.00000000"});
+        let images: PackageConsumption = serde_json::from_value(common.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(images).unwrap()["budget_basis"],
+            "image_count_only_v1"
+        );
+        let mut exclusive = common;
+        exclusive.as_object_mut().unwrap().remove("budget_basis");
+        exclusive["kind"] = serde_json::json!("exclusive_account");
+        exclusive["assignment_revision"] = serde_json::json!(2);
+        let parsed: PackageConsumption = serde_json::from_value(exclusive).unwrap();
+        assert_eq!(parsed.assignment_revision, Some(2));
+        assert!(parsed.budget_basis.is_none());
     }
     #[test]
     fn bounded_query_encodes_signed_cursors_without_changing_their_value() {

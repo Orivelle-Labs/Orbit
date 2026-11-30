@@ -3,6 +3,7 @@ import { useOrbitStore } from "../stores/orbit";
 import { t } from "../shared/i18n";
 import { formatUpdatedAt } from "../shared/format";
 import PackageMoney from "./PackageMoney.vue";
+import ExclusivePackageStatus from "./ExclusivePackageStatus.vue";
 const store = useOrbitStore();
 function tokens(value: number | null | undefined) {
   return value == null
@@ -29,6 +30,14 @@ function stateLabel(state: string) {
       return t("packages.unavailable");
     case "model_unavailable":
       return t("packages.modelUnavailable");
+    case "awaiting_assignment":
+      return t("exclusive.waiting");
+    case "reserved":
+      return t("exclusive.reserved");
+    case "awaiting_acceptance":
+      return t("exclusive.acceptance");
+    case "closing":
+      return t("exclusive.closing");
     default:
       return t("common.unknown");
   }
@@ -47,10 +56,14 @@ function stateLabel(state: string) {
       :key="`${row.api_key_id}/${row.binding_revision}`"
       class="info-box"
     >
-      <div>
+      <div class="package-content">
         <strong
           >{{ row.name ?? t("packages.title") }} ·
-          {{ stateLabel(row.state) }}</strong
+          {{
+            row.state === "reserved" && row.exclusive?.assignment_delivered
+              ? t("exclusive.deliveredUpcoming")
+              : stateLabel(row.state)
+          }}</strong
         >
         <p class="field-hint">Key {{ row.api_key_id.slice(-8) }}</p>
         <template v-if="row.state !== 'unknown'">
@@ -61,7 +74,11 @@ function stateLabel(state: string) {
           >
             {{ row.next_step }}
           </p>
-          <template v-if="row.kind === 'periodic_tokens' && row.period">
+          <ExclusivePackageStatus
+            v-if="row.kind === 'exclusive_account' && row.exclusive"
+            :value="row.exclusive"
+          />
+          <template v-else-if="row.kind === 'periodic_tokens' && row.period">
             <p data-package-period>
               {{ t("packages.period") }} · {{ t("packages.remaining") }}
               {{
@@ -100,6 +117,13 @@ function stateLabel(state: string) {
             </p>
           </template>
           <template v-else-if="row.kind === 'images' && row.images">
+            <p
+              v-if="row.budget_basis === 'image_count_only_v1'"
+              class="field-hint"
+              data-image-count-only
+            >
+              {{ t("packages.countOnly") }}
+            </p>
             <div
               v-for="tier in ['standard', 'advanced'] as const"
               :key="tier"
@@ -155,7 +179,12 @@ function stateLabel(state: string) {
             </p>
           </template>
           <p
-            v-if="row.kind && !['periodic_tokens', 'images'].includes(row.kind)"
+            v-if="
+              row.kind &&
+              !['periodic_tokens', 'images', 'exclusive_account'].includes(
+                row.kind,
+              )
+            "
             class="field-hint"
           >
             {{ t("packages.reserved") }} {{ tokens(row.reserved_tokens) }} ·
@@ -196,7 +225,11 @@ function stateLabel(state: string) {
             {{ t("packages.models") }} ·
             {{ row.models.map((model) => model.display_name).join("、") }}
           </p>
-          <p class="field-hint" data-package-fallback>
+          <p
+            v-if="row.kind !== 'exclusive_account'"
+            class="field-hint"
+            data-package-fallback
+          >
             {{ t("packages.fallback") }} ·
             {{
               row.payg_fallback === true
@@ -226,3 +259,10 @@ function stateLabel(state: string) {
     <p class="field-hint">{{ t("packages.hint") }}</p>
   </section>
 </template>
+
+<style scoped>
+.package-content {
+  min-width: 0;
+  width: 100%;
+}
+</style>

@@ -141,13 +141,25 @@ export type AccountView = {
   } | null;
 };
 export type SessionPackageStatusView = {
-  contract?: "session-packages-v1" | "session-packages-v2" | null;
+  contract?:
+    | "session-packages-v1"
+    | "session-packages-v2"
+    | "session-packages-v3"
+    | "image-count-packages-v1"
+    | null;
   api_key_id: string;
   binding_revision: number;
   order_id: string | null;
   name: string | null;
   state: string;
-  kind: "tokens" | "amount" | "rate" | "periodic_tokens" | "images" | null;
+  kind:
+    | "tokens"
+    | "amount"
+    | "rate"
+    | "periodic_tokens"
+    | "images"
+    | "exclusive_account"
+    | null;
   starts_at: string | null;
   ends_at: string | null;
   remaining_tokens: number | null;
@@ -163,6 +175,8 @@ export type SessionPackageStatusView = {
   next_step?: string | null;
   retry_at?: string | null;
   payg_fallback?: boolean | null;
+  budget_basis?: "image_count_only_v1" | null;
+  exclusive?: ExclusivePackageView | null;
   models?: Array<{
     id: string;
     slug: string;
@@ -181,6 +195,43 @@ export type SessionPackageStatusView = {
     current_order_id: string;
     pending: Array<{ order_id: string; starts_at: string; ends_at: string }>;
   } | null;
+};
+export type ExclusivePackageView = {
+  contract: "exclusive-account-v1";
+  order_revision: number;
+  assignment_revision: number | null;
+  assignment_delivered: boolean;
+  state: string;
+  delivered_at: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  remaining_seconds: number | null;
+  upstream_usage: {
+    status: "current" | "stale" | "failed" | "unavailable" | "historical";
+    read_at: string | null;
+    updated_at: string | null;
+    windows: Array<{
+      id: string;
+      label: string;
+      used_percent: number | null;
+      resets_at: string | null;
+      window_seconds: number | null;
+    }>;
+  };
+  order_usage: {
+    requests: number;
+    tokens: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    unknown_requests: number;
+  };
+  segments: Array<{
+    assignment_revision: number;
+    starts_at: string;
+    ends_at: string | null;
+    requests: number;
+    tokens: number | null;
+  }>;
 };
 export type PackagePeriodView = {
   id: string;

@@ -80,6 +80,24 @@ impl PublicError {
             "session_package_rate_limited" => "套餐并发或频率已达上限，请查看在途占用与恢复时间。",
             "session_package_path_unsupported" => "当前套餐不支持所选调用路径或参数。",
             "session_package_edge_upgrade_required" => "节点需升级后才能使用此套餐，请联系管理员。",
+            "exclusive_account_unavailable" => {
+                "独享订单尚未交付、未生效或已结束，请核对订单状态；不会切换共享账号或钱包。"
+            }
+            "exclusive_account_member_forbidden" => {
+                "仅本单指定会员和绑定本单的 Key 可使用独享账号。"
+            }
+            "exclusive_account_assignment_changed"
+            | "exclusive_account_handover_incomplete"
+            | "exclusive_account_final_binding_changed" => {
+                "配号或交接状态已改变，请刷新并联系平台核对；不会自动换号。"
+            }
+            "exclusive_account_image_stream_identity_unavailable"
+            | "exclusive_image_stream_unavailable" => {
+                "本单尚未确认多图流式能力，请改用完整响应或单张流式。"
+            }
+            "exclusive_account_edge_upgrade_required" => {
+                "节点需升级后才能执行独享账号隔离，请联系平台。"
+            }
             "invalid_image" => "图片格式或内容无效。",
             "unsafe_image_content" => "SVG 含有无法安全预览的脚本或外部资源。",
             "unsupported_image_input" => "参考图仅支持 PNG、JPEG 或 WebP；请先转换图片格式。",
