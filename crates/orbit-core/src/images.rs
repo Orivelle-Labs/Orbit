@@ -910,7 +910,7 @@ pub fn generation_failure(status: u16, bytes: &[u8]) -> crate::error::PublicErro
                 | "session_package_rate_limited"
                 | "session_package_path_unsupported"
                 | "session_package_edge_upgrade_required"
-        )
+        ) || matches!(status, 400 | 401 | 403 | 409 | 422 | 426) && exclusive_preflight_code(code)
     });
     fail(safe.unwrap_or(match status {
         400 | 413 | 415 | 422 => "invalid_image_request",
@@ -919,6 +919,22 @@ pub fn generation_failure(status: u16, bytes: &[u8]) -> crate::error::PublicErro
         426 => "image_parameters_upgrade_required",
         _ => "generation_response_failed",
     }))
+}
+/// Only the authenticated Edge's initial non-success JSON response can prove
+/// these pre-send rejections. SSE error frames use status 502 and do not enter
+/// this branch, so a sent/unknown generation remains unconfirmed.
+pub(crate) fn exclusive_preflight_code(code: &str) -> bool {
+    matches!(
+        code,
+        "exclusive_account_unavailable"
+            | "exclusive_account_member_forbidden"
+            | "exclusive_account_assignment_changed"
+            | "exclusive_account_handover_incomplete"
+            | "exclusive_account_final_binding_changed"
+            | "exclusive_account_image_stream_identity_unavailable"
+            | "exclusive_image_stream_unavailable"
+            | "exclusive_account_edge_upgrade_required"
+    )
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingImage {
@@ -1419,6 +1435,19 @@ mod tests {
             generation_failure(429, br#"{"error":{"code":"unknown_private_code"}}"#).code,
             "image_rate_limited"
         );
+        let rejection = br#"{"error":{"code":"exclusive_account_assignment_changed","message":"PRIVATE_ACCOUNT_PROVIDER_TEXT"}}"#;
+        let denied = generation_failure(409, rejection);
+        assert_eq!(denied.code, "exclusive_account_assignment_changed");
+        assert!(!denied.message.contains("PRIVATE_ACCOUNT"));
+        // SSE error frames use 502: an exclusive-looking code after a send
+        // cannot falsely turn an unknown generation into a pre-send failure.
+        assert_eq!(
+            generation_failure(502, rejection).code,
+            "generation_response_failed"
+        );
+        assert!(!exclusive_preflight_code(
+            "exclusive_account_sensitive_evidence"
+        ));
     }
     #[test]
     fn full_request_includes_base64_and_utf8_prompt_bytes() {

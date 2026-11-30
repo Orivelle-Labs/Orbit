@@ -1,6 +1,7 @@
 use crate::dto::{
-    Money, PackageChainView, PackageImageQuotaView, PackageImagesView, PackageModelView,
-    PackagePeriodView, PackageReviewView, PackageWindowView, SessionPackageStatusView,
+    ExclusivePackageView, Money, PackageChainView, PackageImageQuotaView, PackageImagesView,
+    PackageModelView, PackagePeriodView, PackageReviewView, PackageWindowView,
+    SessionPackageStatusView,
 };
 use crate::error::{Result, fail};
 use serde_json::Value;
@@ -28,6 +29,12 @@ fn nullable_utc(row: &Value, field: &str) -> Option<Option<String>> {
         Some(None)
     } else {
         utc(value).map(Some)
+    }
+}
+fn optional_utc(value: &Option<String>) -> Option<Option<String>> {
+    match value {
+        None => Some(None),
+        Some(value) => utc(&Value::String(value.clone())).map(Some),
     }
 }
 fn unknown(id: &str, revision: u64) -> SessionPackageStatusView {
@@ -60,8 +67,123 @@ fn unknown(id: &str, revision: u64) -> SessionPackageStatusView {
         images: None,
         review: None,
         chain: None,
+        budget_basis: None,
+        exclusive: None,
     }
 }
+fn map_exclusive(row: &Value, result: &mut SessionPackageStatusView) -> Option<()> {
+    let wire = row.get("exclusive")?;
+    let mut value: ExclusivePackageView = serde_json::from_value(wire.clone()).ok()?;
+    if value.contract != "exclusive-account-v1"
+        || value.order_revision == 0
+        || value.order_revision > MAX_SAFE_COUNT
+        || value
+            .assignment_revision
+            .is_some_and(|n| n == 0 || n > MAX_SAFE_COUNT)
+        || !matches!(
+            value.state.as_str(),
+            "awaiting_assignment"
+                | "reserved"
+                | "awaiting_acceptance"
+                | "active"
+                | "closing"
+                | "expired"
+                | "refunded"
+                | "review"
+        )
+        || (!matches!(result.state.as_str(), "model_unavailable" | "unavailable")
+            && value.state != result.state)
+        || row["payg_fallback"].as_bool() != Some(false)
+    {
+        return None;
+    }
+    value.delivered_at = nullable_utc(wire, "delivered_at")?;
+    value.starts_at = nullable_utc(wire, "starts_at")?;
+    value.ends_at = nullable_utc(wire, "ends_at")?;
+    if value.starts_at != result.starts_at
+        || value.ends_at != result.ends_at
+        || value.remaining_seconds.is_some_and(|n| n > MAX_SAFE_COUNT)
+        || value.assignment_delivered
+            && (value.assignment_revision.is_none() || value.delivered_at.is_none())
+        || value.state == "active" && (!value.assignment_delivered || value.starts_at.is_none())
+    {
+        return None;
+    }
+    let upstream = &mut value.upstream_usage;
+    if !matches!(
+        upstream.status.as_str(),
+        "current" | "stale" | "failed" | "unavailable" | "historical"
+    ) || upstream.windows.len() > 32
+    {
+        return None;
+    }
+    upstream.read_at = nullable_utc(&wire["upstream_usage"], "read_at")?;
+    upstream.updated_at = nullable_utc(&wire["upstream_usage"], "updated_at")?;
+    if (matches!(
+        value.state.as_str(),
+        "awaiting_assignment" | "reserved" | "awaiting_acceptance"
+    ) || value.delivered_at.is_none())
+        && (!upstream.windows.is_empty()
+            || upstream.read_at.is_some()
+            || upstream.updated_at.is_some())
+        || value.state != "active"
+            && !upstream.windows.is_empty()
+            && upstream.status != "historical"
+    {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    for window in &mut upstream.windows {
+        if text(&Value::String(window.id.clone()), 128).is_none()
+            || !seen.insert(window.id.clone())
+            || text(&Value::String(window.label.clone()), 200).is_none()
+            || window
+                .used_percent
+                .is_some_and(|n| !n.is_finite() || n < 0.0)
+            || window
+                .window_seconds
+                .is_some_and(|n| n == 0 || n > MAX_SAFE_COUNT)
+        {
+            return None;
+        }
+        window.resets_at = optional_utc(&window.resets_at)?;
+    }
+    let usage = &value.order_usage;
+    if [usage.requests, usage.unknown_requests]
+        .iter()
+        .any(|n| *n > MAX_SAFE_COUNT)
+        || usage.unknown_requests > usage.requests
+        || [usage.tokens, usage.input_tokens, usage.output_tokens]
+            .iter()
+            .any(|n| n.is_some_and(|n| n > MAX_SAFE_COUNT))
+        || match (usage.tokens, usage.input_tokens, usage.output_tokens) {
+            (Some(total), Some(input), Some(output)) => {
+                usage.unknown_requests != 0 || input.checked_add(output) != Some(total)
+            }
+            (None, None, None) => usage.unknown_requests == 0,
+            _ => true,
+        }
+        || value.segments.len() > 1000
+    {
+        return None;
+    }
+    let mut previous_revision = 0;
+    for segment in &mut value.segments {
+        if segment.assignment_revision <= previous_revision
+            || segment.assignment_revision > MAX_SAFE_COUNT
+            || segment.requests > MAX_SAFE_COUNT
+            || segment.tokens.is_some_and(|n| n > MAX_SAFE_COUNT)
+        {
+            return None;
+        }
+        previous_revision = segment.assignment_revision;
+        segment.starts_at = utc(&Value::String(segment.starts_at.clone()))?;
+        segment.ends_at = optional_utc(&segment.ends_at)?;
+    }
+    result.exclusive = Some(value);
+    Some(())
+}
+
 fn valid_quota(q: &PackageImageQuotaView) -> bool {
     q.limit > 0
         && [q.limit, q.consumed, q.reserved, q.remaining]
@@ -175,9 +297,15 @@ fn map_new_kind(row: &Value, result: &mut SessionPackageStatusView) -> Option<()
 }
 fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusView> {
     let mut result = unknown(id, revision);
-    let contract = row["contract"]
-        .as_str()
-        .filter(|s| matches!(*s, "session-packages-v1" | "session-packages-v2"))?;
+    let contract = row["contract"].as_str().filter(|s| {
+        matches!(
+            *s,
+            "session-packages-v1"
+                | "session-packages-v2"
+                | "session-packages-v3"
+                | "image-count-packages-v1"
+        )
+    })?;
     count(&row["binding_revision"])?;
     let state = row["state"].as_str().filter(|s| {
         matches!(
@@ -191,8 +319,20 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
                 | "review"
                 | "unavailable"
                 | "model_unavailable"
+                | "awaiting_assignment"
+                | "reserved"
+                | "awaiting_acceptance"
+                | "closing"
         )
     })?;
+    if contract != "session-packages-v3"
+        && matches!(
+            state,
+            "awaiting_assignment" | "reserved" | "awaiting_acceptance" | "closing"
+        )
+    {
+        return None;
+    }
     result.contract = Some(contract.into());
     result.state = state.into();
     result.reason = text(&row["reason"], 128)
@@ -208,6 +348,8 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
         (contract, kind),
         ("session-packages-v1", "tokens" | "amount" | "rate")
             | ("session-packages-v2", "periodic_tokens" | "images")
+            | ("session-packages-v3", "exclusive_account")
+            | ("image-count-packages-v1", "images")
     ) {
         return None;
     }
@@ -215,7 +357,9 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
         .as_array()
         .filter(|a| !a.is_empty() && a.len() <= 3)?;
     if !sources.iter().all(|v| {
-        if kind == "images" {
+        if kind == "exclusive_account" {
+            matches!(v.as_str(), Some("openai_subscription" | "codex_images"))
+        } else if kind == "images" {
             matches!(v.as_str(), Some("codex_images" | "sub2api_images"))
         } else {
             matches!(
@@ -226,9 +370,12 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
     }) {
         return None;
     }
-    result.starts_at = Some(utc(&row["starts_at"])?);
-    result.ends_at = Some(utc(&row["ends_at"])?);
-    if result.starts_at >= result.ends_at {
+    result.starts_at = nullable_utc(row, "starts_at")?;
+    result.ends_at = nullable_utc(row, "ends_at")?;
+    if result.starts_at.is_none() != result.ends_at.is_none()
+        || (result.starts_at.is_some() && result.starts_at >= result.ends_at)
+        || (kind != "exclusive_account" && result.starts_at.is_none())
+    {
         return None;
     }
     let currency = row["currency"]
@@ -305,13 +452,23 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
     {
         return None;
     }
-    if contract == "session-packages-v2" {
+    if contract != "session-packages-v1" {
         result.reason.as_ref()?;
         result.next_step.as_ref()?;
         result.payg_fallback?;
         row.get("models")?;
         row.get("retry_at")?;
-        map_new_kind(row, &mut result)?;
+        if contract == "session-packages-v3" {
+            map_exclusive(row, &mut result)?;
+        } else {
+            if contract == "image-count-packages-v1" {
+                if row["budget_basis"].as_str() != Some("image_count_only_v1") {
+                    return None;
+                }
+                result.budget_basis = Some("image_count_only_v1".into());
+            }
+            map_new_kind(row, &mut result)?;
+        }
     }
     Some(result)
 }
@@ -351,6 +508,95 @@ pub(crate) fn map_session_packages(value: &Value) -> Result<Vec<SessionPackageSt
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn v3_captured() -> Value {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/package-status-v3.json"
+        )))
+        .unwrap()
+    }
+    #[test]
+    fn package_v3_real_panel_cases_and_image_count_contract_preserve_authorized_facts() {
+        let captured = v3_captured();
+        let mut mapped = serde_json::Map::new();
+        for (name, wire) in captured.as_object().unwrap() {
+            let rows = map_session_packages(wire).unwrap();
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_ne!(row.state, "unknown", "case={name}");
+            if name == "image_count_only" {
+                assert_eq!(row.contract.as_deref(), Some("image-count-packages-v1"));
+                assert_eq!(row.budget_basis.as_deref(), Some("image_count_only_v1"));
+                assert!(row.images.is_some());
+            } else {
+                assert_eq!(row.kind.as_deref(), Some("exclusive_account"));
+                assert_eq!(row.payg_fallback, Some(false));
+                let exclusive = row.exclusive.as_ref().unwrap();
+                assert_eq!(exclusive.order_usage.tokens, Some(0));
+                if name == "active" {
+                    assert_eq!(exclusive.upstream_usage.windows[1].used_percent, Some(35.0));
+                }
+                if name == "awaiting_assignment" {
+                    assert!(row.starts_at.is_none() && exclusive.delivered_at.is_none());
+                }
+                if name == "expired" {
+                    assert_eq!(exclusive.upstream_usage.status, "historical");
+                }
+                if name == "future_handover" {
+                    assert_eq!(row.state, "reserved");
+                    assert!(exclusive.assignment_delivered);
+                }
+            }
+            mapped.insert(name.clone(), serde_json::to_value(rows).unwrap());
+        }
+        if let Ok(output) = std::env::var("ORIVELLE_MAPPED_PACKAGE_FIXTURE") {
+            std::fs::write(output, serde_json::to_string_pretty(&mapped).unwrap()).unwrap();
+        }
+    }
+    #[test]
+    fn package_v3_invalid_contracts_and_fallback_do_not_reveal_or_grant_exclusive_status() {
+        let cases = v3_captured();
+        for (path, value) in [
+            ("/payg_fallback", json!(true)),
+            ("/exclusive/contract", json!("unknown-v9")),
+            ("/exclusive/order_revision", json!(0)),
+            ("/exclusive/assignment_revision", json!(9007199254740992u64)),
+            (
+                "/exclusive/upstream_usage/windows/0/used_percent",
+                json!("35"),
+            ),
+            ("/exclusive/order_usage/tokens", json!(500)),
+        ] {
+            let mut wire = cases["active"].clone();
+            *wire["session_packages"][0].pointer_mut(path).unwrap() = value;
+            let row = map_session_packages(&wire).unwrap().remove(0);
+            assert_eq!(row.state, "unknown", "path={path}");
+            assert!(row.exclusive.is_none());
+        }
+        let mut wire = cases["active"].clone();
+        wire["session_packages"][0]["exclusive"]["credential"] = json!("private-never-export");
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["internal_identity"] =
+            json!("private-never-export");
+        assert!(
+            !serde_json::to_string(&map_session_packages(&wire).unwrap())
+                .unwrap()
+                .contains("private-never-export")
+        );
+        let mut count_only = cases["image_count_only"].clone();
+        count_only["session_packages"][0]["budget_basis"] = json!("future_unknown_basis");
+        assert_eq!(
+            map_session_packages(&count_only).unwrap()[0].state,
+            "unknown"
+        );
+        let mut pre_delivery = cases["awaiting_assignment"].clone();
+        pre_delivery["session_packages"][0]["exclusive"]["upstream_usage"] =
+            cases["active"]["session_packages"][0]["exclusive"]["upstream_usage"].clone();
+        assert_eq!(
+            map_session_packages(&pre_delivery).unwrap()[0].state,
+            "unknown"
+        );
+    }
 
     #[test]
     fn real_panel_projection_covers_every_period_and_image_spec_without_dto_loss() {

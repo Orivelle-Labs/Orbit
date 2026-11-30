@@ -40,8 +40,32 @@ export function supportedSessionPackage(
 ): boolean {
   if (row.contract == null || row.contract === "session-packages-v1")
     return row.kind === null || ["tokens", "amount", "rate"].includes(row.kind);
-  if (row.contract !== "session-packages-v2") return false;
+  if (
+    ![
+      "session-packages-v2",
+      "session-packages-v3",
+      "image-count-packages-v1",
+    ].includes(row.contract)
+  )
+    return false;
   if (row.state === "unavailable" && row.order_id === null) return true;
+  if (row.contract === "session-packages-v3")
+    return (
+      row.kind === "exclusive_account" &&
+      row.payg_fallback === false &&
+      row.exclusive?.contract === "exclusive-account-v1" &&
+      Number.isSafeInteger(row.exclusive.order_revision) &&
+      row.exclusive.order_revision > 0
+    );
+  if (
+    row.contract === "image-count-packages-v1" &&
+    (row.kind !== "images" || row.budget_basis !== "image_count_only_v1")
+  )
+    return false;
+  if (
+    !["session-packages-v2", "image-count-packages-v1"].includes(row.contract)
+  )
+    return false;
   return (
     typeof row.payg_fallback === "boolean" &&
     Array.isArray(row.models) &&
@@ -64,9 +88,19 @@ export function packageMultiImageStreaming(
   if (!apiKeyId) return rows.length ? false : null;
   const bound = rows.find((row) => row.api_key_id === apiKeyId);
   if (!bound) return null;
+  // Exclusive funding does not consume image-count entitlements. Ordinary
+  // model capability checks and server-exclusive fences remain authoritative.
+  if (
+    bound.state !== "unknown" &&
+    supportedSessionPackage(bound) &&
+    bound.kind === "exclusive_account"
+  )
+    return null;
   return (
     bound.state !== "unknown" &&
-    bound.contract === "session-packages-v2" &&
+    ["session-packages-v2", "image-count-packages-v1"].includes(
+      bound.contract ?? "",
+    ) &&
     bound.kind === "images" &&
     bound.models?.some(
       (model) =>
@@ -123,5 +157,7 @@ export function unknownSessionPackage(
     images: null,
     review: null,
     chain: null,
+    budget_basis: null,
+    exclusive: null,
   };
 }

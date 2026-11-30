@@ -8,9 +8,23 @@ import PackageMoney from "./PackageMoney.vue";
 const props = defineProps<{ consumption: PackageConsumption }>();
 const supported = computed(
   () =>
-    ["tokens", "amount", "rate", "periodic_tokens", "images"].includes(
-      props.consumption.kind,
-    ) && ["settled", "released", "review"].includes(props.consumption.state),
+    [
+      "tokens",
+      "amount",
+      "rate",
+      "periodic_tokens",
+      "images",
+      "exclusive_account",
+    ].includes(props.consumption.kind) &&
+    ["settled", "released", "review"].includes(props.consumption.state) &&
+    (!props.consumption.budget_basis ||
+      (props.consumption.kind === "images" &&
+        props.consumption.budget_basis === "image_count_only_v1")),
+);
+const countOnly = computed(
+  () =>
+    props.consumption.kind === "images" &&
+    props.consumption.budget_basis === "image_count_only_v1",
 );
 function money(amount: string | null): Money {
   return {
@@ -44,6 +58,16 @@ function number(value: number | null | undefined) {
       <p v-if="consumption.period_id" data-consumption-period>
         {{ t("packages.period") }} · {{ consumption.period_id }}
       </p>
+      <p
+        v-if="consumption.kind === 'exclusive_account'"
+        data-consumption-exclusive
+      >
+        {{ t("exclusive.order") }} · {{ t("exclusive.assignment") }}
+        {{ number(consumption.assignment_revision) }}
+      </p>
+      <p v-if="countOnly" data-consumption-count-only>
+        {{ t("packages.countOnly") }}
+      </p>
       <p v-if="consumption.window" data-consumption-window>
         {{ t("packages.window") }} · {{ consumption.window.index + 1 }} ·
         {{ formatUpdatedAt(consumption.window.starts_at) }} —
@@ -52,7 +76,8 @@ function number(value: number | null | undefined) {
       <p
         v-if="
           consumption.kind === 'tokens' ||
-          consumption.kind === 'periodic_tokens'
+          consumption.kind === 'periodic_tokens' ||
+          consumption.kind === 'exclusive_account'
         "
       >
         {{ t("packages.consumed") }} · {{ number(consumption.tokens) }} Token
@@ -79,7 +104,9 @@ function number(value: number | null | undefined) {
         </p>
       </template>
       <p
-        v-for="phase in ['reserved', 'released', 'review'] as const"
+        v-for="phase in consumption.kind === 'exclusive_account'
+          ? []
+          : (['reserved', 'released', 'review'] as const)"
         :key="phase"
         :data-consumption-phase="phase"
       >
@@ -99,12 +126,14 @@ function number(value: number | null | undefined) {
               ? `${number(consumption[phase]!.images)} ${t("packages.images")}`
               : `${number(consumption[phase]!.tokens)} Token`
           }}
-          · <PackageMoney :value="money(consumption[phase]!.amount)" />
+          <template v-if="!countOnly">
+            · <PackageMoney :value="money(consumption[phase]!.amount)"
+          /></template>
         </template>
         <template v-else>{{ t("common.unknown") }}</template>
       </p>
       <p>
-        {{ t("packages.saleValue") }} ·
+        {{ t(countOnly ? "packages.budgetCharge" : "packages.saleValue") }} ·
         <PackageMoney :value="money(consumption.amount)" />
       </p>
       <p>

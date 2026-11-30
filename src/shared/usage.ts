@@ -69,7 +69,15 @@ export type UsageRecord = {
 export type PackageConsumption = {
   state: "settled" | "released" | "review";
   order_id: string;
-  kind: "tokens" | "amount" | "rate" | "periodic_tokens" | "images";
+  kind:
+    | "tokens"
+    | "amount"
+    | "rate"
+    | "periodic_tokens"
+    | "images"
+    | "exclusive_account";
+  budget_basis?: "image_count_only_v1" | null;
+  assignment_revision?: number | null;
   tokens: number | null;
   amount: string | null;
   currency: string;

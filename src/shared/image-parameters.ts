@@ -255,6 +255,15 @@ export function imageFailureMessage(
       : t("images.apiUnavailable");
   }
   const keys: Partial<Record<string, MessageKey>> = {
+    exclusive_account_unavailable: "exclusive.unavailableError",
+    exclusive_account_member_forbidden: "exclusive.memberError",
+    exclusive_account_assignment_changed: "exclusive.assignmentError",
+    exclusive_account_handover_incomplete: "exclusive.assignmentError",
+    exclusive_account_final_binding_changed: "exclusive.assignmentError",
+    exclusive_account_image_stream_identity_unavailable:
+      "exclusive.streamError",
+    exclusive_image_stream_unavailable: "exclusive.streamError",
+    exclusive_account_edge_upgrade_required: "packages.upgradeRequired",
     session_package_period_capacity_unavailable: "packages.periodCapacity",
     session_package_window_capacity_unavailable: "packages.windowCapacity",
     session_package_image_capacity_unavailable: "packages.imageCapacity",

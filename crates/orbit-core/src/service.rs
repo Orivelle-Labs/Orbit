@@ -4277,6 +4277,7 @@ impl Service {
                     "session_package_edge_upgrade_required",
                 ]
                 .contains(&error.code.as_str())
+                    || crate::images::exclusive_preflight_code(&error.code)
                 {
                     "failed"
                 } else {
