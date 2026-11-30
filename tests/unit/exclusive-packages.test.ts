@@ -154,6 +154,13 @@ it("recognizes only the exact image-count budget basis and preserves the histori
       exclusive.api_key_id,
       "covered-image",
     ),
+  ).toBe(false);
+  expect(
+    packageMultiImageStreaming(
+      [exclusive],
+      "unbound-wallet-key",
+      "covered-image",
+    ),
   ).toBeNull();
   current.models![0]!.image_stream_identity_contract = "indexed-finals-v1";
   expect(
