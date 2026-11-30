@@ -91,7 +91,7 @@ describe("platform usage", () => {
     const cards = wrapper!.findAll(".usage-stat");
     expect(cards[0]!.get("strong").text()).toBe("1k");
     expect(cards[0]!.get("strong").attributes("title")).toBe("1,000");
-    expect(cards[1]!.get("strong").text()).toBe("1.23m");
+    expect(cards[1]!.get("strong").text()).toBe("1.23M");
     const card = cards[2]!;
     expect(card.findAll("strong")).toHaveLength(2);
     expect(card.text()).toContain("EUR 2.0000");
@@ -118,7 +118,7 @@ describe("platform usage", () => {
     const cards = wrapper!.findAll(".usage-stat");
     expect(cards).toHaveLength(3);
     expect(cards[0]!.get("strong").text()).toBe("12.35k");
-    expect(cards[1]!.get("strong").text()).toBe("1.23b");
+    expect(cards[1]!.get("strong").text()).toBe("1.23B");
     expect(cards[1]!.get("strong").attributes("title")).toBe("1,234,567,890");
     expect(wrapper!.text()).toContain("当前账户 · 全部平台入口");
     expect(wrapper!.get(".usage-stat-grid").text()).not.toContain("费用待确认");

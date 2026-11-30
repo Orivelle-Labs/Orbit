@@ -76,7 +76,7 @@ async function changeRecordsPage(cursor: string | null | undefined) {
 }
 function number(value: number | undefined) {
   if (value === undefined) return "—";
-  const units = ["", "k", "m", "b"];
+  const units = ["", "k", "M", "B"];
   let unit = 0;
   while (
     unit < units.length - 1 &&
@@ -158,7 +158,7 @@ const labels = computed(() =>
 function axis(value: number) {
   if (mode.value === "requests") return number(value);
   return value >= 1000000
-    ? `${(value / 1000000).toFixed(1)}m`
+    ? `${(value / 1000000).toFixed(1)}M`
     : value >= 1000
       ? `${(value / 1000).toFixed(1)}k`
       : value.toLocaleString(locale.value, { maximumFractionDigits: 3 });
