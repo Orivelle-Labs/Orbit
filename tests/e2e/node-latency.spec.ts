@@ -48,7 +48,8 @@ test("node latency updates in the selector without disturbing a configuration pr
   await expect.poll(() => calls(page, "probe_nodes")).toBe(3);
   await expect(confirm).toBeEnabled();
   expect(await calls(page, "refresh_account")).toBe(accountReads);
-  expect(await calls(page, "list_models")).toBe(modelReads);
+  // Price freshness independently refreshes the catalog once at thirty seconds.
+  await expect.poll(() => calls(page, "list_models")).toBe(modelReads + 1);
   expect(await calls(page, "select_node")).toBe(0);
   expect(await calls(page, "apply_client_config")).toBe(0);
   await page.keyboard.press("Escape");
