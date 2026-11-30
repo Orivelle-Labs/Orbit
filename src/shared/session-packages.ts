@@ -88,14 +88,15 @@ export function packageMultiImageStreaming(
   if (!apiKeyId) return rows.length ? false : null;
   const bound = rows.find((row) => row.api_key_id === apiKeyId);
   if (!bound) return null;
-  // Exclusive funding does not consume image-count entitlements. Ordinary
-  // model capability checks and server-exclusive fences remain authoritative.
+  // exclusive-account-v1 rejects multi-image SSE before sending upstream.
+  // Do not treat an assigned order as an unbound wallet Key or inherit the
+  // image-count contract's optional indexed-finals capability.
   if (
     bound.state !== "unknown" &&
     supportedSessionPackage(bound) &&
     bound.kind === "exclusive_account"
   )
-    return null;
+    return false;
   return (
     bound.state !== "unknown" &&
     ["session-packages-v2", "image-count-packages-v1"].includes(
