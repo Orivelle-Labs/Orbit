@@ -42,6 +42,11 @@ fn package_stream_bootstrap_projects_the_current_key_identity_instead_of_an_old_
             .is_none()
     );
     for code in [
+        "exclusive_account_unavailable",
+        "exclusive_account_draining",
+        "exclusive_account_assignment_changed",
+        "exclusive_account_health_unavailable",
+        "exclusive_account_member_forbidden",
         "session_package_image_tier_not_covered",
         "session_package_image_stream_identity_unavailable",
     ] {

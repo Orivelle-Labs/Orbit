@@ -12,7 +12,11 @@ vi.mock("../../src/shared/bridge", async (original) => ({
 import { useOrbitStore } from "../../src/stores/orbit";
 import { bootstrap } from "../fixtures";
 import SessionPackageStatus from "../../src/components/SessionPackageStatus.vue";
-import type { BootstrapView } from "../../src/shared/contracts";
+import type {
+  BootstrapView,
+  ExclusiveAccountView,
+} from "../../src/shared/contracts";
+import exclusiveFixture from "../contracts/exclusive-accounts.json";
 
 function snapshot(
   revision = 1,
@@ -66,6 +70,37 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+function exclusiveSnapshot(
+  revision = 1,
+  orderRevision = 3,
+  assignment = 1,
+  state = "active",
+): BootstrapView {
+  const result = snapshot(revision, 1, 30_000);
+  const row = result.session.account!.session_packages![0]!;
+  const exclusive = structuredClone(
+    exclusiveFixture.exclusive_projection,
+  ) as ExclusiveAccountView;
+  Object.assign(exclusive, {
+    order_revision: orderRevision,
+    assignment_revision: assignment,
+    state,
+  });
+  Object.assign(row, {
+    contract: "session-packages-v3",
+    order_id: "exclusive-order",
+    kind: "exclusive_account",
+    state,
+    starts_at: exclusive.starts_at,
+    ends_at: exclusive.ends_at,
+    payg_fallback: false,
+    models: [
+      { id: "model-one", slug: "model", display_name: "Controlled model" },
+    ],
+    exclusive,
+  });
+  return result;
+}
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   vi.setSystemTime("2026-11-29T00:00:00Z");
@@ -78,6 +113,82 @@ afterEach(() => {
 });
 
 describe("read-only package status", () => {
+  it("renders upstream window history independently of a zero-wallet zero-usage exclusive order and masks expired snapshots", async () => {
+    bridge.call.mockImplementation(async (command) =>
+      command === "list_models" ? [] : new Promise(() => {}),
+    );
+    const store = useOrbitStore();
+    store.acceptState(exclusiveSnapshot());
+    const component = mount(SessionPackageStatus);
+    expect(component.find("[data-exclusive-upstream-usage]").text()).toContain(
+      "35%",
+    );
+    expect(component.find("[data-exclusive-order-usage]").text()).toContain(
+      "0 次请求",
+    );
+    expect(component.find("[data-exclusive-order-usage]").text()).toContain(
+      "0 Token",
+    );
+    expect(component.text()).toContain("不使用钱包");
+    expect(store.account!.wallet!.amount).toBe("0.00000000");
+    expect(store.ready).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(component.find("[data-exclusive-upstream-usage]").exists()).toBe(
+      false,
+    );
+    expect(store.sessionPackages[0]!.exclusive).toBeNull();
+    component.unmount();
+  });
+
+  it("rejects late assignment and order revision responses even when their capture time and outer state revision are newer", () => {
+    bridge.call.mockImplementation(async () => []);
+    const store = useOrbitStore();
+    store.acceptState(exclusiveSnapshot(1, 3, 1));
+    vi.setSystemTime(Date.now() + 10);
+    store.acceptState(exclusiveSnapshot(2, 5, 2));
+    expect(store.sessionPackages[0]!.exclusive!.assignment_revision).toBe(2);
+    vi.setSystemTime(Date.now() + 10);
+    store.acceptState(exclusiveSnapshot(3, 4, 1));
+    expect(store.sessionPackages[0]!.state).toBe("unknown");
+    expect(store.sessionPackages[0]!.exclusive).toBeNull();
+  });
+
+  it("keeps missing upstream fields unknown, explicit zero real, and expired orders as historical snapshots", async () => {
+    bridge.call.mockImplementation(async () => []);
+    const store = useOrbitStore();
+    const view = exclusiveSnapshot();
+    const exclusive = view.session.account!.session_packages![0]!.exclusive!;
+    exclusive.upstream_usage.windows[0]!.used_percent = null;
+    exclusive.upstream_usage.updated_at = null;
+    exclusive.upstream_usage.windows.push({
+      id: "five-hour",
+      label: "五小时",
+      used_percent: 0,
+      resets_at: null,
+      window_seconds: 18000,
+    });
+    store.acceptState(view);
+    const component = mount(SessionPackageStatus);
+    expect(component.find("[data-exclusive-upstream-usage]").text()).toContain(
+      "暂无数据",
+    );
+    expect(component.find("[data-exclusive-upstream-usage]").text()).toContain(
+      "0%",
+    );
+    vi.setSystemTime(Date.now() + 10);
+    const history = exclusiveSnapshot(2, 6, 1, "expired");
+    history.session.account!.session_packages![0]!.exclusive!.upstream_usage.status =
+      "historical";
+    store.acceptState(history);
+    await flushPromises();
+    expect(component.find("[data-exclusive-upstream-usage]").text()).toContain(
+      "授权期间历史快照",
+    );
+    expect(component.text()).toContain("已到期");
+    expect(component.find("[data-exclusive-remaining]").exists()).toBe(false);
+    component.unmount();
+  });
+
   it("keeps zero-wallet inference readiness and hides old entitlement before a failed refresh and paced retry", async () => {
     const pending = deferred<BootstrapView>();
     let reads = 0;

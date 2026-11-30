@@ -69,6 +69,34 @@ function consumption(): PackageConsumption {
   };
 }
 describe("actual package usage component", () => {
+  it("shows exclusive original-order and assignment facts with actual value and separate zero wallet without inventing quota reservations", () => {
+    const fact: PackageConsumption = {
+      state: "settled",
+      order_id: "original-exclusive-order",
+      kind: "exclusive_account",
+      assignment_revision: 2,
+      tokens: 150,
+      amount: "0.15000000",
+      currency: "USD",
+      wallet_charge: "0.00000000",
+    };
+    const card = mount(UsagePackageConsumption, {
+      props: { consumption: fact },
+    });
+    expect(card.text()).toContain("original-exclusive-order");
+    expect(card.get("[data-consumption-assignment]").text()).toContain("2");
+    expect(card.text()).toContain("150 Token");
+    expect(card.text()).toContain("USD 0.15");
+    expect(card.text()).toContain("钱包实扣 · USD 0");
+    expect(card.find("[data-consumption-phase]").exists()).toBe(false);
+    card.unmount();
+    const unverified = mount(UsagePackageConsumption, {
+      props: { consumption: { ...fact, assignment_revision: undefined } },
+    });
+    expect(unverified.text()).not.toContain("original-exclusive-order");
+    expect(unverified.text()).toContain("未知");
+    unverified.unmount();
+  });
   it("shows the original period and window with actual usage once and independent zero wallet charge", () => {
     const card = mount(UsagePackageConsumption, {
       props: { consumption: consumption() },

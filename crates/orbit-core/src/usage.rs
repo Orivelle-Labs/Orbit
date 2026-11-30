@@ -181,6 +181,8 @@ pub struct PackageConsumption {
     pub currency: String,
     pub wallet_charge: String,
     #[serde(default)]
+    pub assignment_revision: Option<u64>,
+    #[serde(default)]
     pub period_id: Option<String>,
     #[serde(default)]
     pub window: Option<PackageConsumptionWindow>,
@@ -227,6 +229,23 @@ pub struct UsagePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exclusive_consumption_keeps_original_assignment_actual_value_and_zero_wallet_without_private_account_fields()
+     {
+        let wire = serde_json::json!({"state":"settled","order_id":"original-exclusive-order","kind":"exclusive_account","assignment_revision":2,
+            "tokens":150,"amount":"0.15000000","currency":"USD","wallet_charge":"0.00000000",
+            "account_identity":"private-account","upstream_credential":"private-credential","upstream_cost":"private-cost"});
+        let fact: PackageConsumption = serde_json::from_value(wire).unwrap();
+        let public = serde_json::to_value(&fact).unwrap();
+        assert_eq!(public["order_id"], "original-exclusive-order");
+        assert_eq!(public["kind"], "exclusive_account");
+        assert_eq!(public["assignment_revision"], 2);
+        assert_eq!(public["tokens"], 150);
+        assert_eq!(public["amount"], "0.15000000");
+        assert_eq!(public["wallet_charge"], "0.00000000");
+        assert!(!public.to_string().contains("private"));
+        assert!(fact.reserved.is_none() && fact.images.is_none());
+    }
     #[test]
     fn package_consumption_preserves_original_windows_partial_images_exact_money_and_only_public_facts()
      {

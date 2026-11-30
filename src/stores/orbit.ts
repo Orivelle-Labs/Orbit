@@ -132,6 +132,8 @@ export const useOrbitStore = defineStore("orbit", () => {
       period: number | null;
       periodEnds: string | null;
       window: number | null;
+      exclusiveRevision: number | null;
+      assignmentRevision: number | null;
       capture: number;
     }
   >();
@@ -552,9 +554,16 @@ export const useOrbitStore = defineStore("orbit", () => {
             prior.order !== null &&
             ((row.order_id !== prior.order && !nextPeriod) ||
               (row.order_id === prior.order &&
-                row.window &&
-                prior.window !== null &&
-                row.window.index < prior.window))))
+                ((row.window &&
+                  prior.window !== null &&
+                  row.window.index < prior.window) ||
+                  (row.exclusive &&
+                    ((prior.exclusiveRevision !== null &&
+                      row.exclusive.order_revision < prior.exclusiveRevision) ||
+                      (prior.assignmentRevision !== null &&
+                        row.exclusive.assignment_revision !== null &&
+                        row.exclusive.assignment_revision <
+                          prior.assignmentRevision))))))))
       )
         stale = true;
     }
@@ -599,6 +608,17 @@ export const useOrbitStore = defineStore("orbit", () => {
             row.window?.index ??
             (row.order_id === null && prior?.revision === row.binding_revision
               ? prior.window
+              : null),
+          exclusiveRevision:
+            row.exclusive?.order_revision ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.exclusiveRevision
+              : null),
+          assignmentRevision:
+            row.exclusive?.assignment_revision ??
+            (prior?.revision === row.binding_revision &&
+            (row.order_id === null || row.order_id === prior.order)
+              ? prior.assignmentRevision
               : null),
           capture,
         });

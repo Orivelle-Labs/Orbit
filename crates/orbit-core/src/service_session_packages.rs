@@ -1,6 +1,7 @@
 use crate::dto::{
-    Money, PackageChainView, PackageImageQuotaView, PackageImagesView, PackageModelView,
-    PackagePeriodView, PackageReviewView, PackageWindowView, SessionPackageStatusView,
+    AccountView, ExclusiveAccountView, Money, PackageChainView, PackageImageQuotaView,
+    PackageImagesView, PackageModelView, PackagePeriodView, PackageReviewView, PackageWindowView,
+    SessionPackageStatusView,
 };
 use crate::error::{Result, fail};
 use serde_json::Value;
@@ -60,7 +61,264 @@ fn unknown(id: &str, revision: u64) -> SessionPackageStatusView {
         images: None,
         review: None,
         chain: None,
+        exclusive: None,
     }
+}
+
+fn optional_count(row: &Value, field: &str) -> Option<Option<u64>> {
+    let value = row.get(field)?;
+    if value.is_null() {
+        Some(None)
+    } else {
+        count(value).map(Some)
+    }
+}
+
+fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusView> {
+    let mut result = unknown(id, revision);
+    result.contract = Some("session-packages-v3".into());
+    result.state = text(&row["state"], 64)?;
+    result.reason = text(&row["reason"], 128);
+    result.next_step = text(&row["next_step"], 2000);
+    if result.state == "unavailable" && row["order_id"].is_null() {
+        return Some(result);
+    }
+    if row["kind"].as_str()? != "exclusive_account" || row["payg_fallback"] != false {
+        return None;
+    }
+    let sources = row["sources"]
+        .as_array()
+        .filter(|v| !v.is_empty() && v.len() <= 6)?;
+    if !sources.iter().all(|v| {
+        matches!(
+            v.as_str(),
+            Some(
+                "openai_api"
+                    | "deepseek_api"
+                    | "messages_api"
+                    | "openai_subscription"
+                    | "codex_images"
+                    | "sub2api_images"
+            )
+        )
+    }) {
+        return None;
+    }
+    let wire = row.get("exclusive")?;
+    let mut exclusive: ExclusiveAccountView = serde_json::from_value(wire.clone()).ok()?;
+    if !matches!(
+        exclusive.state.as_str(),
+        "awaiting_assignment"
+            | "reserved"
+            | "awaiting_acceptance"
+            | "active"
+            | "closing"
+            | "expired"
+            | "refunded"
+            | "review"
+    ) || result.state != exclusive.state
+        || count(&wire["order_revision"]).is_none_or(|v| v == 0)
+    {
+        return None;
+    }
+    exclusive.assignment_revision = optional_count(wire, "assignment_revision")?;
+    if exclusive.assignment_revision == Some(0) {
+        return None;
+    }
+    exclusive.delivered_at = nullable_utc(wire, "delivered_at")?;
+    exclusive.starts_at = nullable_utc(wire, "starts_at")?;
+    exclusive.ends_at = nullable_utc(wire, "ends_at")?;
+    exclusive.remaining_seconds = optional_count(wire, "remaining_seconds")?;
+    if exclusive.starts_at.is_some() != exclusive.ends_at.is_some()
+        || exclusive
+            .starts_at
+            .as_ref()
+            .zip(exclusive.ends_at.as_ref())
+            .is_some_and(|(start, end)| start >= end)
+    {
+        return None;
+    }
+    // Deserialization above only keeps the public DTO. Explicit null fields
+    // remain mandatory so old/partial caches cannot invent zero readings.
+    let usage_wire = wire.get("upstream_usage")?;
+    let usage = &mut exclusive.upstream_usage;
+    if !matches!(
+        usage.status.as_str(),
+        "current" | "stale" | "unavailable" | "historical" | "failed"
+    ) || usage.windows.len() > 16
+    {
+        return None;
+    }
+    usage.read_at = nullable_utc(usage_wire, "read_at")?;
+    usage.updated_at = nullable_utc(usage_wire, "updated_at")?;
+    if exclusive.state != "active" && matches!(usage.status.as_str(), "current" | "stale") {
+        return None;
+    }
+    if exclusive.delivered_at.is_none() && !usage.windows.is_empty() {
+        return None;
+    }
+    let windows = usage_wire["windows"].as_array()?;
+    let mut seen = HashSet::new();
+    for (window, window_wire) in usage.windows.iter_mut().zip(windows) {
+        if text(&Value::String(window.id.clone()), 128).is_none()
+            || text(&Value::String(window.label.clone()), 200).is_none()
+            || !seen.insert(window.id.clone())
+            || window
+                .used_percent
+                .is_some_and(|v| !v.is_finite() || v < 0.0)
+        {
+            return None;
+        }
+        window_wire.get("used_percent")?;
+        window.resets_at = nullable_utc(window_wire, "resets_at")?;
+        window.window_seconds = optional_count(window_wire, "window_seconds")?;
+        if window.window_seconds == Some(0) {
+            return None;
+        }
+    }
+    let order_usage = &exclusive.order_usage;
+    if [
+        Some(order_usage.requests),
+        order_usage.tokens,
+        order_usage.input_tokens,
+        order_usage.output_tokens,
+        Some(order_usage.unknown_requests),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|n| n > MAX_SAFE_COUNT)
+    {
+        return None;
+    }
+    for field in ["tokens", "input_tokens", "output_tokens"] {
+        wire["order_usage"].get(field)?;
+    }
+    if exclusive.segments.len() > 1000 {
+        return None;
+    }
+    let segment_wires = wire["segments"].as_array()?;
+    let mut prior = 0;
+    for (segment, segment_wire) in exclusive.segments.iter_mut().zip(segment_wires) {
+        if segment.assignment_revision <= prior
+            || segment.assignment_revision > MAX_SAFE_COUNT
+            || segment.requests > MAX_SAFE_COUNT
+            || segment.tokens.is_some_and(|n| n > MAX_SAFE_COUNT)
+        {
+            return None;
+        }
+        prior = segment.assignment_revision;
+        segment.starts_at = utc(&Value::String(segment.starts_at.clone()))?;
+        segment.ends_at = nullable_utc(segment_wire, "ends_at")?;
+        segment_wire.get("tokens")?;
+        if segment
+            .ends_at
+            .as_ref()
+            .is_some_and(|end| end < &segment.starts_at)
+        {
+            return None;
+        }
+    }
+    result.order_id = Some(text(&row["order_id"], 128)?);
+    result.name = text(&row["name"], 400);
+    result.kind = Some("exclusive_account".into());
+    result.starts_at = nullable_utc(row, "starts_at")?;
+    result.ends_at = nullable_utc(row, "ends_at")?;
+    if result.starts_at != exclusive.starts_at || result.ends_at != exclusive.ends_at {
+        return None;
+    }
+    result.payg_fallback = Some(false);
+    let models: Vec<PackageModelView> = serde_json::from_value(row.get("models")?.clone()).ok()?;
+    let ids = row["model_ids"].as_array()?;
+    if models.is_empty() || models.len() > 100 || ids.len() != models.len() {
+        return None;
+    }
+    let mut model_ids = HashSet::new();
+    for model in &models {
+        if text(&Value::String(model.id.clone()), 128).is_none()
+            || text(&Value::String(model.slug.clone()), 255).is_none()
+            || text(&Value::String(model.display_name.clone()), 400).is_none()
+            || !model_ids.insert(model.id.clone())
+            || !ids.iter().any(|v| v.as_str() == Some(model.id.as_str()))
+        {
+            return None;
+        }
+    }
+    result.models = models;
+    result.exclusive = Some(exclusive);
+    Some(result)
+}
+
+/// The persisted account cache is also the revision frontier after a restart.
+/// Reject lagging Panel replicas instead of persisting an earlier assignment.
+pub(crate) fn validate_package_progress(previous: &AccountView, next: &AccountView) -> Result<()> {
+    for row in &next.session_packages {
+        let Some(prior) = previous
+            .session_packages
+            .iter()
+            .find(|p| p.api_key_id == row.api_key_id)
+        else {
+            continue;
+        };
+        if prior.exclusive.is_none() && row.exclusive.is_none() {
+            continue;
+        }
+        if row.binding_revision < prior.binding_revision {
+            return Err(fail("connection_conflict"));
+        }
+        if row.binding_revision != prior.binding_revision || row.order_id.is_none() {
+            continue;
+        }
+        if prior.order_id.is_some() && row.order_id != prior.order_id {
+            return Err(fail("connection_conflict"));
+        }
+        if prior.exclusive.is_some() && row.exclusive.is_none() {
+            return Err(fail("connection_conflict"));
+        }
+        if let (Some(prior), Some(current)) = (&prior.exclusive, &row.exclusive) {
+            if current.order_revision < prior.order_revision
+                || prior
+                    .assignment_revision
+                    .zip(current.assignment_revision)
+                    .is_some_and(|(a, b)| b < a)
+            {
+                return Err(fail("connection_conflict"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Keep the revision frontier private when the current public projection is
+/// redacted. A restart after revocation must not permit an old assignment to
+/// become current again. These DTOs are already sanitized by the mapper.
+pub(crate) fn advance_package_frontier(
+    previous: &[SessionPackageStatusView],
+    latest: &AccountView,
+    next: &AccountView,
+) -> Result<Vec<SessionPackageStatusView>> {
+    let mut frontier = previous.to_vec();
+    for row in &latest.session_packages {
+        if row.exclusive.is_some() && !frontier.iter().any(|p| p.api_key_id == row.api_key_id) {
+            frontier.push(row.clone());
+        }
+    }
+    let mut historic = latest.clone();
+    historic.session_packages = frontier.clone();
+    validate_package_progress(&historic, next)?;
+    for row in &next.session_packages {
+        if let Some(index) = frontier.iter().position(|p| p.api_key_id == row.api_key_id) {
+            if row.binding_revision == frontier[index].binding_revision && row.order_id.is_none() {
+                continue;
+            }
+            frontier[index] = row.clone();
+        } else if row.exclusive.is_some() {
+            frontier.push(row.clone());
+        }
+    }
+    if frontier.len() > 10_000 {
+        return Err(fail("invalid_panel_response"));
+    }
+    Ok(frontier)
 }
 fn valid_quota(q: &PackageImageQuotaView) -> bool {
     q.limit > 0
@@ -174,6 +432,9 @@ fn map_new_kind(row: &Value, result: &mut SessionPackageStatusView) -> Option<()
     Some(())
 }
 fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusView> {
+    if row["contract"].as_str() == Some("session-packages-v3") {
+        return map_exclusive(row, id, revision);
+    }
     let mut result = unknown(id, revision);
     let contract = row["contract"]
         .as_str()
@@ -351,6 +612,164 @@ pub(crate) fn map_session_packages(value: &Value) -> Result<Vec<SessionPackageSt
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn exclusive_wire() -> Value {
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/exclusive-accounts.json"
+        )))
+        .unwrap();
+        let exclusive = fixture["exclusive_projection"].clone();
+        json!({"inference_keys":[{"api_key_id":"key-1"}],"session_packages":[{
+            "contract":"session-packages-v3","api_key_id":"key-1","binding_revision":1,
+            "order_id":"order-1","name":"Controlled exclusive order","kind":"exclusive_account",
+            "state":"active","starts_at":exclusive["starts_at"],"ends_at":exclusive["ends_at"],
+            "payg_fallback":false,"sources":["openai_subscription"],"model_ids":["model-1"],
+            "models":[{"id":"model-1","slug":"controlled-model","display_name":"Controlled model"}],
+            "exclusive":exclusive
+        }]})
+    }
+
+    #[test]
+    fn exclusive_projection_preserves_real_windows_and_independent_zero_order_usage() {
+        let mut wire = exclusive_wire();
+        wire["session_packages"][0]["exclusive"]["credential"] = json!("must-be-discarded");
+        let rows = map_session_packages(&wire).unwrap();
+        assert_eq!(rows[0].state, "active");
+        let exclusive = rows[0].exclusive.as_ref().unwrap();
+        assert_eq!(exclusive.upstream_usage.windows[0].used_percent, Some(35.0));
+        assert_eq!(exclusive.order_usage.requests, 0);
+        assert_eq!(exclusive.order_usage.tokens, Some(0));
+        assert_eq!(rows[0].payg_fallback, Some(false));
+        assert!(
+            !serde_json::to_string(&rows)
+                .unwrap()
+                .contains("must-be-discarded")
+        );
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"][0]["used_percent"] =
+            Value::Null;
+        let partial = map_session_packages(&wire).unwrap();
+        assert!(
+            partial[0]
+                .exclusive
+                .as_ref()
+                .unwrap()
+                .upstream_usage
+                .windows[0]
+                .used_percent
+                .is_none()
+        );
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"][0]["used_percent"] =
+            json!(0);
+        assert_eq!(
+            map_session_packages(&wire).unwrap()[0]
+                .exclusive
+                .as_ref()
+                .unwrap()
+                .upstream_usage
+                .windows[0]
+                .used_percent,
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn exclusive_pending_times_stay_null_and_historical_reads_cannot_be_current() {
+        let mut wire = exclusive_wire();
+        let row = &mut wire["session_packages"][0];
+        row["state"] = json!("awaiting_assignment");
+        row["starts_at"] = Value::Null;
+        row["ends_at"] = Value::Null;
+        row["exclusive"]["state"] = row["state"].clone();
+        for field in [
+            "starts_at",
+            "ends_at",
+            "delivered_at",
+            "remaining_seconds",
+            "assignment_revision",
+        ] {
+            row["exclusive"][field] = Value::Null;
+        }
+        row["exclusive"]["segments"] = json!([]);
+        row["exclusive"]["upstream_usage"] =
+            json!({"status":"unavailable","read_at":null,"updated_at":null,"windows":[]});
+        let pending = map_session_packages(&wire).unwrap();
+        assert_eq!(pending[0].state, "awaiting_assignment");
+        assert!(pending[0].starts_at.is_none());
+        assert!(pending[0].ends_at.is_none());
+        let mut wire = exclusive_wire();
+        wire["session_packages"][0]["state"] = json!("expired");
+        wire["session_packages"][0]["exclusive"]["state"] = json!("expired");
+        assert_eq!(map_session_packages(&wire).unwrap()[0].state, "unknown");
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["status"] = json!("historical");
+        assert_eq!(map_session_packages(&wire).unwrap()[0].state, "expired");
+    }
+
+    #[test]
+    fn exclusive_unknown_contract_or_incomplete_usage_never_restores_cached_values() {
+        for field in [
+            "assignment_revision",
+            "delivered_at",
+            "remaining_seconds",
+            "upstream_usage",
+            "order_usage",
+            "segments",
+        ] {
+            let mut wire = exclusive_wire();
+            wire["session_packages"][0]["exclusive"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            let row = map_session_packages(&wire).unwrap().remove(0);
+            assert_eq!(row.state, "unknown", "missing {field}");
+            assert!(row.exclusive.is_none());
+        }
+        let mut wire = exclusive_wire();
+        wire["session_packages"][0]["payg_fallback"] = json!(true);
+        assert_eq!(map_session_packages(&wire).unwrap()[0].state, "unknown");
+    }
+
+    #[test]
+    fn persisted_native_revision_frontier_rejects_late_old_assignments() {
+        let rows = map_session_packages(&exclusive_wire()).unwrap();
+        let account = |rows| {
+            serde_json::from_value::<AccountView>(
+                json!({"id":"account-1","label":"Member","member":true,"session_packages":rows}),
+            )
+            .unwrap()
+        };
+        let previous = account(rows.clone());
+        let mut next = previous.clone();
+        next.session_packages[0]
+            .exclusive
+            .as_mut()
+            .unwrap()
+            .order_revision += 1;
+        next.session_packages[0]
+            .exclusive
+            .as_mut()
+            .unwrap()
+            .assignment_revision = Some(2);
+        assert!(validate_package_progress(&previous, &next).is_ok());
+        assert_eq!(
+            validate_package_progress(&next, &previous)
+                .unwrap_err()
+                .code,
+            "connection_conflict"
+        );
+        // JSON persistence uses the same DTO as the cache/IPC, including both revisions.
+        let restored: AccountView =
+            serde_json::from_str(&serde_json::to_string(&next).unwrap()).unwrap();
+        assert!(validate_package_progress(&restored, &previous).is_err());
+        let frontier = advance_package_frontier(&[], &restored, &restored).unwrap();
+        let mut redacted = restored.clone();
+        redacted.session_packages[0] = unknown("key-1", 1);
+        redacted.session_packages[0].state = "unavailable".into();
+        let retained = advance_package_frontier(&frontier, &restored, &redacted).unwrap();
+        let persisted: Vec<SessionPackageStatusView> =
+            serde_json::from_str(&serde_json::to_string(&retained).unwrap()).unwrap();
+        assert!(advance_package_frontier(&persisted, &redacted, &previous).is_err());
+    }
 
     #[test]
     fn real_panel_projection_covers_every_period_and_image_spec_without_dto_loss() {
