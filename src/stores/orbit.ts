@@ -27,10 +27,11 @@ import type {
   UpdateProgress,
 } from "../shared/contracts";
 import {
-  sessionPackageDeadline,
+  sessionPackageMonotonicDeadline,
   supportedSessionPackage,
   unknownSessionPackage,
 } from "../shared/session-packages";
+import type { PackageReadStart } from "../shared/session-packages";
 import { locale, t } from "../shared/i18n";
 import { configPolicyMessage } from "../shared/format";
 import { updateFailureMessage } from "../shared/updates";
@@ -139,14 +140,19 @@ export const useOrbitStore = defineStore("orbit", () => {
   >();
   const observedPackageSnapshots = new Map<
     string,
-    { capture: number; scope: string }
+    { capture: number; scope: string; deadline: number }
   >();
+  const invalidatedPackageCaptures = new Map<string, number>();
   const seenPackageScopes = new Map<string, Set<string>>();
   const pendingPackageReads = new Map<
     number,
-    { account: string; started: number }
+    { account: string | null; started: PackageReadStart }
   >();
-  const packageReplyStarts = new WeakMap<object, number>();
+  const packageReplyStarts = new WeakMap<object, PackageReadStart>();
+  const packageReadStart = (): PackageReadStart => ({
+    wall: Date.now(),
+    monotonic: performance.now(),
+  });
   let packageReadSequence = 0;
   // Workbench selection lasts for this app session, independently of saved history.
   const imagePreviewTaskId = ref<string | null>(null);
@@ -399,7 +405,10 @@ export const useOrbitStore = defineStore("orbit", () => {
     else if (event.state === "failed") report(publicFailure(event.error));
     else notify(t("login.cancelled"));
   }
-  function acceptState(next: BootstrapView, requestedAt = Date.now()): boolean {
+  function acceptState(
+    next: BootstrapView,
+    requestedAt = packageReadStart(),
+  ): boolean {
     if (
       next.schema_version !== 1 ||
       !Number.isSafeInteger(next.state_revision) ||
@@ -479,18 +488,20 @@ export const useOrbitStore = defineStore("orbit", () => {
     }
     const packageAccount = `${next.session.panel_origin ?? ""}/${next.session.account?.id ?? ""}`;
     const pendingStarts = [...pendingPackageReads.values()]
-      .filter((read) => read.account === packageAccount)
+      .filter(
+        (read) => read.account === null || read.account === packageAccount,
+      )
       .map((read) => read.started);
     acceptPackageSnapshot(
-      Math.min(
-        requestedAt,
-        packageReplyStarts.get(next) ?? Infinity,
-        ...pendingStarts,
-      ),
+      [requestedAt, packageReplyStarts.get(next), ...pendingStarts]
+        .filter((value): value is PackageReadStart => value !== undefined)
+        .reduce((first, value) =>
+          value.monotonic < first.monotonic ? value : first,
+        ),
     );
     return true;
   }
-  function acceptPackageSnapshot(requestedAt: number) {
+  function acceptPackageSnapshot(requestedAt: PackageReadStart) {
     const current = account.value;
     const accountStamp = `${state.value.session.panel_origin ?? ""}/${current?.id ?? ""}`;
     const stamp = `${scope.value}/${current?.id ?? ""}/${current?.session_package_scope ?? ""}`;
@@ -515,16 +526,19 @@ export const useOrbitStore = defineStore("orbit", () => {
     const capture = Date.parse(
       current.session_package_freshness?.captured_at ?? "",
     );
-    const candidate = sessionPackageDeadline(current, requestedAt);
+    let candidate = sessionPackageMonotonicDeadline(current, requestedAt);
     const observed = observedPackageSnapshots.get(accountStamp);
+    if (observed?.capture === capture)
+      candidate = Math.min(candidate, observed.deadline);
     const quoteScope = current.session_package_scope ?? "";
     const seen = seenPackageScopes.get(accountStamp) ?? new Set<string>();
     let stale =
-      !!observed &&
-      (capture < observed.capture ||
-        (capture === observed.capture &&
-          quoteScope !== observed.scope &&
-          seen.has(quoteScope)));
+      capture <= (invalidatedPackageCaptures.get(accountStamp) ?? -Infinity) ||
+      (!!observed &&
+        (capture < observed.capture ||
+          (capture === observed.capture &&
+            quoteScope !== observed.scope &&
+            seen.has(quoteScope))));
     for (const row of packageRows.value) {
       const prior = observedPackageBindings.get(
         `${accountStamp}/${row.api_key_id}`,
@@ -576,6 +590,7 @@ export const useOrbitStore = defineStore("orbit", () => {
       observedPackageSnapshots.set(accountStamp, {
         capture,
         scope: quoteScope,
+        deadline: candidate,
       });
       seen.add(quoteScope);
       seenPackageScopes.set(accountStamp, seen);
@@ -629,10 +644,18 @@ export const useOrbitStore = defineStore("orbit", () => {
         ? Math.min(packageDeadline, candidate)
         : candidate;
     packageCapture = capture;
-    packagesFresh.value = packageDeadline > Date.now();
+    packagesFresh.value = packageDeadline > performance.now();
+    if (!packagesFresh.value && Number.isFinite(capture))
+      invalidatedPackageCaptures.set(
+        accountStamp,
+        Math.max(
+          capture,
+          invalidatedPackageCaptures.get(accountStamp) ?? -Infinity,
+        ),
+      );
     schedulePackages(
       packagesFresh.value
-        ? packageDeadline - Date.now()
+        ? packageDeadline - performance.now()
         : Number.isFinite(capture) && current.session_package_scope
           ? 1000
           : 30_000,
@@ -659,6 +682,15 @@ export const useOrbitStore = defineStore("orbit", () => {
     );
   }
   async function refreshPackages() {
+    const accountStamp = `${state.value.session.panel_origin ?? ""}/${account.value?.id ?? ""}`;
+    if (Number.isFinite(packageCapture))
+      invalidatedPackageCaptures.set(
+        accountStamp,
+        Math.max(
+          packageCapture,
+          invalidatedPackageCaptures.get(accountStamp) ?? -Infinity,
+        ),
+      );
     packagesFresh.value = false;
     clearTimeout(packageTimer);
     const current = account.value;
@@ -682,7 +714,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     const captured = scope.value;
     const actor = current.id;
     const generation = ++packageGeneration;
-    const requestedAt = Date.now();
+    const requestedAt = packageReadStart();
     const updated = await perform(
       `package-status:${captured}`,
       "refresh_account",
@@ -874,6 +906,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     // These native operations refresh account data and can emit self.changed()
     // before invoke resolves. Track their whole IPC lifetime at every call site.
     const readsAccount = [
+      "bootstrap",
       "refresh_account",
       "apply_client_config",
       "mutate_api_key",
@@ -883,11 +916,13 @@ export const useOrbitStore = defineStore("orbit", () => {
     const connection = id
       ? state.value.connections.find((row) => row.id === id)
       : activeConnection.value;
-    const read = readsAccount && connection ? ++packageReadSequence : undefined;
-    if (read !== undefined && connection)
+    const read = readsAccount ? ++packageReadSequence : undefined;
+    if (read !== undefined)
       pendingPackageReads.set(read, {
-        account: `${connection.panel_origin}/${connection.account_id}`,
-        started: Date.now(),
+        account: connection
+          ? `${connection.panel_origin}/${connection.account_id}`
+          : null,
+        started: packageReadStart(),
       });
     try {
       const result = await call(command, request);

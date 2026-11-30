@@ -40,6 +40,7 @@ fn unknown(id: &str, revision: u64) -> SessionPackageStatusView {
         name: None,
         state: "unknown".into(),
         kind: None,
+        budget_basis: None,
         starts_at: None,
         ends_at: None,
         remaining_tokens: None,
@@ -432,13 +433,28 @@ fn map_new_kind(row: &Value, result: &mut SessionPackageStatusView) -> Option<()
     Some(())
 }
 fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusView> {
+    let count_only = row["contract"] == "image-count-packages-v1";
+    if count_only {
+        if row["kind"] != "images" || row["budget_basis"] != "image_count_only_v1" {
+            return None;
+        }
+    } else if row.get("budget_basis").is_some_and(|v| !v.is_null()) {
+        // New budget semantics cannot be smuggled into a legacy contract.
+        return None;
+    }
     if row["contract"].as_str() == Some("session-packages-v3") {
         return map_exclusive(row, id, revision);
     }
     let mut result = unknown(id, revision);
-    let contract = row["contract"]
-        .as_str()
-        .filter(|s| matches!(*s, "session-packages-v1" | "session-packages-v2"))?;
+    let contract = row["contract"].as_str().filter(|s| {
+        matches!(
+            *s,
+            "session-packages-v1" | "session-packages-v2" | "image-count-packages-v1"
+        )
+    })?;
+    if count_only {
+        result.budget_basis = Some("image_count_only_v1".into());
+    }
     count(&row["binding_revision"])?;
     let state = row["state"].as_str().filter(|s| {
         matches!(
@@ -469,6 +485,7 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
         (contract, kind),
         ("session-packages-v1", "tokens" | "amount" | "rate")
             | ("session-packages-v2", "periodic_tokens" | "images")
+            | ("image-count-packages-v1", "images")
     ) {
         return None;
     }
@@ -566,13 +583,25 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
     {
         return None;
     }
-    if contract == "session-packages-v2" {
+    if contract == "session-packages-v2" || count_only {
         result.reason.as_ref()?;
         result.next_step.as_ref()?;
         result.payg_fallback?;
         row.get("models")?;
         row.get("retry_at")?;
         map_new_kind(row, &mut result)?;
+    }
+    if count_only
+        && (!row["remaining"]["amount"].is_null()
+            || !row["remaining"]["tokens"].is_null()
+            || result
+                .reserved_amount
+                .as_ref()
+                .and_then(|m| m.amount.as_deref())
+                .is_none_or(|v| v != "0.00000000")
+            || result.reserved_tokens != Some(0))
+    {
+        return None;
     }
     Some(result)
 }
@@ -611,6 +640,42 @@ pub(crate) fn map_session_packages(value: &Value) -> Result<Vec<SessionPackageSt
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_count_contract_keeps_budget_semantics_closed_without_changing_legacy_images() {
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/image-count-packages.json"
+        )))
+        .unwrap();
+        let row = fixture["projection"].clone();
+        let wire = |row: Value| json!({"inference_keys":[{"api_key_id":row["api_key_id"]}],"session_packages":[row]});
+        let mapped = map_session_packages(&wire(row.clone())).unwrap().remove(0);
+        assert_eq!(mapped.kind.as_deref(), Some("images"));
+        assert_eq!(mapped.budget_basis.as_deref(), Some("image_count_only_v1"));
+        assert!(mapped.remaining_amount.is_none() && mapped.remaining_tokens.is_none());
+        assert_eq!(mapped.images.unwrap().advanced.unwrap().remaining, 5);
+        for (field, value) in [
+            ("kind", json!("tokens")),
+            ("budget_basis", Value::Null),
+            ("budget_basis", json!("future_basis")),
+            ("contract", json!("session-packages-v2")),
+            ("contract", json!("image-count-packages-v2")),
+        ] {
+            let mut bad = row.clone();
+            bad[field] = value;
+            assert_eq!(
+                map_session_packages(&wire(bad)).unwrap()[0].state,
+                "unknown",
+                "{field}"
+            );
+        }
+        let mut legacy = row;
+        legacy["contract"] = json!("session-packages-v2");
+        legacy.as_object_mut().unwrap().remove("budget_basis");
+        let old = map_session_packages(&wire(legacy)).unwrap().remove(0);
+        assert_eq!(old.kind.as_deref(), Some("images"));
+        assert!(old.budget_basis.is_none());
+    }
     use serde_json::json;
 
     fn exclusive_wire() -> Value {
@@ -703,6 +768,33 @@ mod tests {
         assert_eq!(map_session_packages(&wire).unwrap()[0].state, "unknown");
         wire["session_packages"][0]["exclusive"]["upstream_usage"]["status"] = json!("historical");
         assert_eq!(map_session_packages(&wire).unwrap()[0].state, "expired");
+    }
+
+    #[test]
+    fn exclusive_assignment_handoff_is_optional_bool_and_never_inferred_from_order_delivery() {
+        for delivered in [Some(true), Some(false), None] {
+            let mut wire = exclusive_wire();
+            let exclusive = wire["session_packages"][0]["exclusive"]
+                .as_object_mut()
+                .unwrap();
+            if let Some(value) = delivered {
+                exclusive.insert("assignment_delivered".into(), json!(value));
+            } else {
+                exclusive.remove("assignment_delivered");
+            }
+            let row = map_session_packages(&wire).unwrap().remove(0);
+            let mapped = row.exclusive.unwrap();
+            assert!(mapped.delivered_at.is_some());
+            assert_eq!(mapped.assignment_delivered, delivered);
+            let restored: ExclusiveAccountView =
+                serde_json::from_str(&serde_json::to_string(&mapped).unwrap()).unwrap();
+            assert_eq!(restored.assignment_delivered, delivered);
+        }
+        for value in [json!("true"), json!(1), json!({})] {
+            let mut wire = exclusive_wire();
+            wire["session_packages"][0]["exclusive"]["assignment_delivered"] = value;
+            assert_eq!(map_session_packages(&wire).unwrap()[0].state, "unknown");
+        }
     }
 
     #[test]

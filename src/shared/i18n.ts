@@ -3,6 +3,8 @@ import type { Locale } from "./contracts";
 
 export const locale = ref<Locale>("zh-CN");
 const zh = {
+  "packages.countOnlyBudget":
+    "包内仅扣已交付图片次数，不消耗 Key 或子账户金额预算。",
   "exclusive.unavailable":
     "独享订单尚未交付、未生效或已结束，请查看已购套餐并联系平台。",
   "exclusive.assignmentChanged":
@@ -29,6 +31,9 @@ const zh = {
   "exclusive.readingUpdated": "读数更新",
   "exclusive.resetAt": "重置时间",
   "exclusive.deliveredAt": "实际交付",
+  "exclusive.assignmentPrepared": "当前配号已提前交接，等待预约时段生效。",
+  "exclusive.assignmentPending": "当前配号等待人工交接。",
+  "exclusive.assignmentUnknown": "当前配号交接状态暂无数据，请刷新并联系平台。",
   "exclusive.remainingTime": "剩余时间",
   "exclusive.waitingDelivery": "等待人工配号和交付，等待期间不占连续时长。",
   "exclusive.requests": "次请求",
@@ -889,6 +894,8 @@ const zh = {
   "common.deleted": "本地历史已删除",
 };
 const en: Record<keyof typeof zh, string> = {
+  "packages.countOnlyBudget":
+    "Package calls consume delivered image counts only, without spending Key or subaccount monetary budgets.",
   "exclusive.unavailable":
     "The exclusive order is awaiting delivery, scheduled or ended. Check Purchased packages and contact the platform.",
   "exclusive.assignmentChanged":
@@ -916,6 +923,11 @@ const en: Record<keyof typeof zh, string> = {
   "exclusive.readingUpdated": "Reading updated",
   "exclusive.resetAt": "Resets at",
   "exclusive.deliveredAt": "Delivered at",
+  "exclusive.assignmentPrepared":
+    "The current assignment is handed over and waiting for its scheduled start.",
+  "exclusive.assignmentPending": "The current assignment is awaiting handoff.",
+  "exclusive.assignmentUnknown":
+    "The current assignment handoff status is unavailable. Refresh and contact the platform.",
   "exclusive.remainingTime": "Time remaining",
   "exclusive.waitingDelivery":
     "Waiting for manual assignment and delivery. Continuous duration starts on delivery.",

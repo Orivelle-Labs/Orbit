@@ -77,6 +77,7 @@ export type PackageConsumption = {
     | "images"
     | "exclusive_account";
   assignment_revision?: number | null;
+  budget_basis?: "image_count_only_v1" | null;
   tokens: number | null;
   amount: string | null;
   currency: string;

@@ -38,6 +38,11 @@ export function packageMoney(value: Money | null | undefined) {
 export function supportedSessionPackage(
   row: SessionPackageStatusView,
 ): boolean {
+  const countOnly = row.contract === "image-count-packages-v1";
+  if (countOnly) {
+    if (row.kind !== "images" || row.budget_basis !== "image_count_only_v1")
+      return false;
+  } else if (row.budget_basis != null) return false;
   if (row.contract == null || row.contract === "session-packages-v1")
     return row.kind === null || ["tokens", "amount", "rate"].includes(row.kind);
   if (row.contract === "session-packages-v3") {
@@ -70,7 +75,7 @@ export function supportedSessionPackage(
       Array.isArray(exclusive.segments)
     );
   }
-  if (row.contract !== "session-packages-v2") return false;
+  if (row.contract !== "session-packages-v2" && !countOnly) return false;
   if (row.state === "unavailable" && row.order_id === null) return true;
   return (
     typeof row.payg_fallback === "boolean" &&
@@ -96,7 +101,10 @@ export function packageMultiImageStreaming(
   if (!bound) return null;
   return (
     bound.state !== "unknown" &&
-    bound.contract === "session-packages-v2" &&
+    supportedSessionPackage(bound) &&
+    ["session-packages-v2", "image-count-packages-v1"].includes(
+      bound.contract ?? "",
+    ) &&
     bound.kind === "images" &&
     bound.models?.some(
       (model) =>
@@ -128,6 +136,20 @@ export function sessionPackageDeadline(
   return Number.isFinite(deadline) ? deadline : -Infinity;
 }
 
+export type PackageReadStart = { wall: number; monotonic: number };
+
+/** Native UTC expiry clips the original IPC budget. Once translated, elapsed
+ * time uses the monotonic clock, so a wall-clock adjustment cannot renew it. */
+export function sessionPackageMonotonicDeadline(
+  account: AccountView,
+  started: PackageReadStart,
+): number {
+  const deadline = sessionPackageDeadline(account, started.wall);
+  return Number.isFinite(deadline)
+    ? started.monotonic + Math.max(0, deadline - started.wall)
+    : -Infinity;
+}
+
 export function unknownSessionPackage(
   row: SessionPackageStatusView,
 ): SessionPackageStatusView {
@@ -154,5 +176,6 @@ export function unknownSessionPackage(
     review: null,
     chain: null,
     exclusive: null,
+    budget_basis: null,
   };
 }

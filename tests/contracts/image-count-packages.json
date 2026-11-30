@@ -1,0 +1,166 @@
+{
+  "capability": "image-count-packages-v1",
+  "funding_contract": "image-count-packages-v1",
+  "usage_contract": "image-count-package-usage-v1",
+  "projection_contract": "image-count-packages-v1",
+  "budget_basis": "image_count_only_v1",
+  "kind": "images",
+  "sales_billing_modes": ["image_count", "image_tokens_v1"],
+  "product_spec": {
+    "kind": "images",
+    "activation": "payment_success",
+    "validity_seconds": 3600,
+    "advanced_limit": 8,
+    "budget_basis": "image_count_only_v1"
+  },
+  "funding": {
+    "contract": "image-count-packages-v1",
+    "kind": "session",
+    "order_id": "00000000000000000000000001",
+    "version_id": "00000000000000000000000002",
+    "binding_revision": 1
+  },
+  "image_policy": {
+    "contract": "image-count-packages-v1",
+    "order_id": "00000000000000000000000001",
+    "version_id": "00000000000000000000000002",
+    "model_id": "00000000000000000000000003",
+    "kind": "images",
+    "image_count_upper": 4,
+    "image_tier": "advanced",
+    "sources": ["codex_images", "sub2api_images"]
+  },
+  "image_intent": {
+    "contract": "image-count-packages-v1",
+    "order_id": "00000000000000000000000001",
+    "image_count": 4,
+    "image_tier": "advanced"
+  },
+  "image_reservation": {
+    "contract": "image-count-packages-v1",
+    "order_id": "00000000000000000000000001",
+    "reservation_id": "11111111-1111-4111-8111-111111111111",
+    "image_count": 4,
+    "image_tier": "advanced",
+    "amount_upper": "0.00000000",
+    "currency": "CNY",
+    "token_upper": 0
+  },
+  "image_usage": {
+    "contract": "image-count-package-usage-v1",
+    "order_id": "00000000000000000000000001",
+    "reservation_ids": ["11111111-1111-4111-8111-111111111111"],
+    "delivery": "uncertain",
+    "image_deliveries": [
+      {
+        "id": "11111111-1111-4111-8111-111111111111:0",
+        "index": 0,
+        "state": "delivered",
+        "proof": "edge_http_json_write_v1"
+      },
+      {
+        "id": "11111111-1111-4111-8111-111111111111:1",
+        "index": 1,
+        "state": "delivered",
+        "proof": "edge_http_json_write_v1"
+      },
+      {
+        "id": "11111111-1111-4111-8111-111111111111:2",
+        "index": 2,
+        "state": "failed",
+        "proof": "upstream_no_final_v1"
+      },
+      {
+        "id": "11111111-1111-4111-8111-111111111111:3",
+        "index": 3,
+        "state": "unknown",
+        "proof": "delivery_unknown_v1"
+      }
+    ]
+  },
+  "projection": {
+    "contract": "image-count-packages-v1",
+    "api_key_id": "00000000000000000000000004",
+    "binding_revision": 1,
+    "review": {
+      "generations": 1,
+      "tokens": 0,
+      "images": 1
+    },
+    "chain": {
+      "id": "00000000000000000000000001",
+      "current_order_id": "00000000000000000000000001",
+      "pending": []
+    },
+    "images": {
+      "standard": null,
+      "advanced": {
+        "limit": 8,
+        "consumed": 2,
+        "reserved": 1,
+        "remaining": 5
+      }
+    },
+    "reason": "active",
+    "next_step": "使用当前套餐；可在优惠活动管理绑定。",
+    "retry_at": null,
+    "order_id": "00000000000000000000000001",
+    "version_id": "00000000000000000000000002",
+    "name": "Controlled image-count entitlement",
+    "state": "active",
+    "kind": "images",
+    "currency": "USD",
+    "starts_at": "2026-11-30T00:00:00.000000Z",
+    "ends_at": "2026-11-30T01:00:00.000000Z",
+    "remaining": {
+      "tokens": null,
+      "amount": null,
+      "concurrency": null,
+      "rpm": null
+    },
+    "reserved": {
+      "tokens": 0,
+      "amount": "0.00000000",
+      "generations": 1
+    },
+    "concurrency": null,
+    "rpm": null,
+    "max_input_tokens": null,
+    "max_output_tokens": null,
+    "sources": ["codex_images"],
+    "model_ids": ["00000000000000000000000003"],
+    "models": [
+      {
+        "id": "00000000000000000000000003",
+        "slug": "controlled-image-model",
+        "display_name": "Controlled image model"
+      }
+    ],
+    "payg_fallback": false,
+    "budget_basis": "image_count_only_v1"
+  },
+  "missing_token_observation": {
+    "contract": "openai-images-token-usage-v1",
+    "source": "codex-images-json-v1",
+    "status": "missing",
+    "cache_status": "not_applicable",
+    "quantities": {
+      "text_input_tokens": null,
+      "cached_text_input_tokens": null,
+      "image_input_tokens": null,
+      "cached_image_input_tokens": null,
+      "image_output_tokens": null
+    },
+    "raw": {},
+    "issues": ["usage_missing"],
+    "observed_model": null
+  },
+  "invariants": [
+    "Only successfully delivered final image slots consume package counts.",
+    "Unknown final delivery holds its original image slots; no count-to-token conversion.",
+    "The explicit receipt token_upper=0 and amount_upper=0 describe no monetary/token entitlement reservation, never observed zero usage.",
+    "Key/member monetary budget debit and wallet invocation charge are zero for this exact new contract; permissions and concurrency remain.",
+    "Original model sales prices and actual token/procurement observations remain separate.",
+    "Snapshots without the exact new budget basis retain their original legacy accounting."
+  ]
+}

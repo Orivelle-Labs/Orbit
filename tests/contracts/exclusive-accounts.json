@@ -54,6 +54,7 @@
     "contract": "exclusive-account-v1",
     "order_revision": 3,
     "assignment_revision": 1,
+    "assignment_delivered": true,
     "state": "active",
     "delivered_at": "2026-11-30T00:00:00.000000Z",
     "starts_at": "2026-11-30T00:00:00.000000Z",

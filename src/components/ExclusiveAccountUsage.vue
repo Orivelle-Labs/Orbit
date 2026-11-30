@@ -35,6 +35,21 @@ function sourceLabel(state: string) {
 
 <template>
   <div class="exclusive-usage" data-exclusive-account>
+    <p
+      v-if="value.state === 'reserved'"
+      class="field-hint"
+      data-exclusive-assignment-handoff
+    >
+      {{
+        t(
+          value.assignment_delivered === true
+            ? "exclusive.assignmentPrepared"
+            : value.assignment_delivered === false
+              ? "exclusive.assignmentPending"
+              : "exclusive.assignmentUnknown",
+        )
+      }}
+    </p>
     <p v-if="value.delivered_at" class="field-hint">
       {{ t("exclusive.deliveredAt") }} ·
       {{ formatUpdatedAt(value.delivered_at) }}

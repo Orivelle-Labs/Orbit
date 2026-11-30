@@ -164,7 +164,7 @@ pub struct UsageRecord {
     pub first_byte_duration_ms: Option<u64>,
     pub charge_state: String,
     pub charges: Vec<UsageMoney>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "decode_package_consumption")]
     pub package_consumption: Option<PackageConsumption>,
     #[serde(default)]
     pub wallet_charge_amount: Option<String>,
@@ -176,6 +176,8 @@ pub struct PackageConsumption {
     pub state: String,
     pub order_id: String,
     pub kind: String,
+    #[serde(default)]
+    pub budget_basis: Option<String>,
     pub tokens: Option<u64>,
     pub amount: Option<String>,
     pub currency: String,
@@ -196,6 +198,19 @@ pub struct PackageConsumption {
     pub released: Option<PackageConsumptionQuantity>,
     #[serde(default)]
     pub review: Option<PackageConsumptionQuantity>,
+}
+fn decode_package_consumption<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> std::result::Result<Option<PackageConsumption>, D::Error> {
+    let value = Option::<PackageConsumption>::deserialize(decoder)?;
+    if value.as_ref().is_some_and(|row| {
+        row.budget_basis
+            .as_deref()
+            .is_some_and(|basis| basis != "image_count_only_v1" || row.kind != "images")
+    }) {
+        return Err(serde::de::Error::custom("unsupported package budget basis"));
+    }
+    Ok(value)
 }
 #[derive(Clone, Deserialize, Serialize)]
 pub struct PackageConsumptionWindow {
@@ -229,6 +244,43 @@ pub struct UsagePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_count_usage_keeps_unknown_token_value_and_zero_cash_separate_from_budget_basis() {
+        let mut page = serde_json::from_str::<serde_json::Value>(include_str!(
+            "../tests/fixtures/public-wire.json"
+        ))
+        .unwrap()["usage_page_reply"]
+            .clone();
+        let fact = serde_json::json!({"state":"review","order_id":"original-count-order","kind":"images","budget_basis":"image_count_only_v1", "tokens":null,"amount":null,"currency":"CNY","wallet_charge":"0.00000000","image_tier":"advanced", "images":{"requested":4,"delivered":2,"failed":1,"unknown":1}});
+        page["data"][0]["package_consumption"] = fact.clone();
+        let decoded: UsagePage = serde_json::from_value(page.clone()).unwrap();
+        let row = decoded.data[0].package_consumption.as_ref().unwrap();
+        assert_eq!(row.budget_basis.as_deref(), Some("image_count_only_v1"));
+        assert!(row.tokens.is_none() && row.amount.is_none());
+        assert_eq!(row.wallet_charge, "0.00000000");
+        assert_eq!(row.images.as_ref().unwrap().unknown, 1);
+        for (field, value) in [
+            ("kind", serde_json::json!("tokens")),
+            ("budget_basis", serde_json::json!("unknown")),
+        ] {
+            page["data"][0]["package_consumption"] = fact.clone();
+            page["data"][0]["package_consumption"][field] = value;
+            assert!(serde_json::from_value::<UsagePage>(page.clone()).is_err());
+        }
+        page["data"][0]["package_consumption"] = fact;
+        page["data"][0]["package_consumption"]
+            .as_object_mut()
+            .unwrap()
+            .remove("budget_basis");
+        assert!(
+            serde_json::from_value::<UsagePage>(page).unwrap().data[0]
+                .package_consumption
+                .as_ref()
+                .unwrap()
+                .budget_basis
+                .is_none()
+        );
+    }
     #[test]
     fn exclusive_consumption_keeps_original_assignment_actual_value_and_zero_wallet_without_private_account_fields()
      {

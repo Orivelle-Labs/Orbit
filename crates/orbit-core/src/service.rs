@@ -5590,6 +5590,8 @@ fn apply_server_fact(task: &mut TaskView, fact: &Value) -> Result<()> {
 mod tests {
     use super::*;
     mod authorization_callback;
+    #[cfg(not(windows))]
+    mod exclusive_native;
     mod image_live_demo;
     mod image_pricing;
     mod image_workbench;

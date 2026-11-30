@@ -19,7 +19,15 @@ const supported = computed(
     ["settled", "released", "review"].includes(props.consumption.state) &&
     (props.consumption.kind !== "exclusive_account" ||
       (Number.isSafeInteger(props.consumption.assignment_revision) &&
-        props.consumption.assignment_revision! > 0)),
+        props.consumption.assignment_revision! > 0)) &&
+    (props.consumption.budget_basis == null ||
+      (props.consumption.kind === "images" &&
+        props.consumption.budget_basis === "image_count_only_v1")),
+);
+const countOnly = computed(
+  () =>
+    props.consumption.kind === "images" &&
+    props.consumption.budget_basis === "image_count_only_v1",
 );
 const phases = computed(() =>
   props.consumption.kind === "exclusive_account"
@@ -80,6 +88,9 @@ function number(value: number | null | undefined) {
         {{ t("packages.consumed") }} · {{ number(consumption.tokens) }} Token
       </p>
       <template v-if="consumption.kind === 'images'">
+        <p v-if="countOnly" data-consumption-budget-basis>
+          {{ t("packages.countOnlyBudget") }}
+        </p>
         <p data-consumption-tier>
           {{
             consumption.image_tier === "standard"
@@ -117,11 +128,13 @@ function number(value: number | null | undefined) {
               ? `${number(consumption[phase]!.images)} ${t("packages.images")}`
               : `${number(consumption[phase]!.tokens)} Token`
           }}
-          · <PackageMoney :value="money(consumption[phase]!.amount)" />
+          <template v-if="!countOnly">
+            · <PackageMoney :value="money(consumption[phase]!.amount)"
+          /></template>
         </template>
         <template v-else>{{ t("common.unknown") }}</template>
       </p>
-      <p>
+      <p v-if="!countOnly">
         {{ t("packages.saleValue") }} ·
         <PackageMoney :value="money(consumption.amount)" />
       </p>
