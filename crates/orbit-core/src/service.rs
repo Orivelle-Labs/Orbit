@@ -12,7 +12,7 @@ use crate::{
     },
     images::{self, InputRecord, TaskSnapshot},
     network::{CredentialDelivery, Http, ProofSession, TokenResponse},
-    service_session_packages::map_session_packages,
+    service_session_packages::{advance_package_frontier, map_session_packages},
     store::Store,
     system::{ClaudeConfigurationTarget, CodexConfigurationTarget, SystemPaths, detect_clients},
     vault::Vault,
@@ -89,6 +89,8 @@ struct AccountCache {
     claude_endpoints: HashMap<String, String>,
     #[serde(default)]
     api_keys_supported: bool,
+    #[serde(default)]
+    package_revision_frontier: Vec<SessionPackageStatusView>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct KeyMetadata {
@@ -1864,6 +1866,16 @@ impl Service {
             }
             .into();
             let old_cache = self.account_cache(&current).ok();
+            if let Some(previous) = &old_cache {
+                cache.package_revision_frontier = advance_package_frontier(
+                    &previous.package_revision_frontier,
+                    &previous.account,
+                    &cache.account,
+                )?;
+            } else {
+                cache.package_revision_frontier =
+                    advance_package_frontier(&[], &cache.account, &cache.account)?;
+            }
             let mut invalidate = false;
             if let Some(node_id) = &current.view.node_id {
                 if let Some(node) = cache.nodes.iter().find(|n| &n.id == node_id) {
@@ -4258,6 +4270,17 @@ impl Service {
                     "model_unavailable",
                     "insufficient_balance",
                     "api_key_spending_limit_exceeded",
+                    "exclusive_account_unavailable",
+                    "exclusive_account_reserved",
+                    "exclusive_account_draining",
+                    "exclusive_account_assignment_changed",
+                    "exclusive_account_final_binding_changed",
+                    "exclusive_account_identity_changed",
+                    "exclusive_account_model_unavailable",
+                    "exclusive_account_health_unavailable",
+                    "exclusive_account_edge_upgrade_required",
+                    "exclusive_account_member_forbidden",
+                    "exclusive_account_source_conflict",
                     "session_package_period_capacity_unavailable",
                     "session_package_window_capacity_unavailable",
                     "session_package_image_capacity_unavailable",
@@ -5438,6 +5461,7 @@ fn map_account_cache(value: &Value, record: &ConnectionRecord) -> Result<Account
         .map(|v| map_model(v, &revision))
         .collect::<Result<Vec<_>>>()?;
     Ok(AccountCache {
+        package_revision_frontier: vec![],
         account: AccountView {
             id: record.view.account_id.clone(),
             label: text(account, "name")?,

@@ -80,6 +80,27 @@ impl PublicError {
             "session_package_rate_limited" => "套餐并发或频率已达上限，请查看在途占用与恢复时间。",
             "session_package_path_unsupported" => "当前套餐不支持所选调用路径或参数。",
             "session_package_edge_upgrade_required" => "节点需升级后才能使用此套餐，请联系管理员。",
+            "exclusive_account_unavailable" | "exclusive_account_reserved" => {
+                "独享订单尚未交付、未生效或已结束，请在已购套餐查看状态并联系平台；不会切换钱包或共享账号。"
+            }
+            "exclusive_account_draining" => "独享账号正在收尾，须由平台确认交接后才能开始新生成。",
+            "exclusive_account_assignment_changed"
+            | "exclusive_account_final_binding_changed"
+            | "exclusive_account_identity_changed" => {
+                "独享账号配号或认证身份已变化，请刷新本单状态并联系平台核验。"
+            }
+            "exclusive_account_health_unavailable" => {
+                "本单账号当前不可用，请联系平台人工处理；不会使用其他账号接续。"
+            }
+            "exclusive_account_model_unavailable" => {
+                "当前模型不在本单账号可交付范围内，请查看订单模型范围。"
+            }
+            "exclusive_account_member_forbidden" | "exclusive_account_source_conflict" => {
+                "此 Key 或会员不符合本单独享授权，请检查当前 Key 与订单绑定。"
+            }
+            "exclusive_account_edge_upgrade_required" => {
+                "节点需升级后才能使用独享账号，请联系平台。"
+            }
             "invalid_image" => "图片格式或内容无效。",
             "unsafe_image_content" => "SVG 含有无法安全预览的脚本或外部资源。",
             "unsupported_image_input" => "参考图仅支持 PNG、JPEG 或 WebP；请先转换图片格式。",

@@ -3,6 +3,46 @@ import type { Locale } from "./contracts";
 
 export const locale = ref<Locale>("zh-CN");
 const zh = {
+  "exclusive.unavailable":
+    "独享订单尚未交付、未生效或已结束，请查看已购套餐并联系平台。",
+  "exclusive.assignmentChanged":
+    "配号或认证身份已变化，请刷新本单状态并联系平台核验。",
+  "exclusive.healthUnavailable":
+    "本单账号当前不可用，请联系平台人工处理；不会使用其他账号接续。",
+  "exclusive.memberForbidden":
+    "当前会员或 Key 不符合本单独享授权，请核对订单绑定。",
+  "exclusive.modelUnavailable":
+    "当前模型不在本单账号可交付范围内，请查看订单模型范围。",
+  "exclusive.draining": "本单账号正在收尾，等待平台人工确认交接。",
+  "exclusive.awaitingAssignment": "待配号",
+  "exclusive.reserved": "待生效",
+  "exclusive.awaitingAcceptance": "待确认剩余时长",
+  "exclusive.closing": "收尾中",
+  "exclusive.upstreamUsage": "上游账号用量",
+  "exclusive.orderUsage": "本单使用量",
+  "exclusive.noData": "暂无数据",
+  "exclusive.sourceCurrent": "上游最新读数",
+  "exclusive.sourceStale": "读数已陈旧",
+  "exclusive.sourceHistorical": "授权期间历史快照",
+  "exclusive.sourceFailed": "读取失败",
+  "exclusive.readAt": "读取时间",
+  "exclusive.readingUpdated": "读数更新",
+  "exclusive.resetAt": "重置时间",
+  "exclusive.deliveredAt": "实际交付",
+  "exclusive.remainingTime": "剩余时间",
+  "exclusive.waitingDelivery": "等待人工配号和交付，等待期间不占连续时长。",
+  "exclusive.requests": "次请求",
+  "exclusive.unknownRequests": "次计量待确认",
+  "exclusive.orderUsageHint":
+    "从实际交付开始累计；上游窗口中的历史使用量不计入本单。",
+  "exclusive.segments": "交接段使用记录",
+  "exclusive.assignmentRevision": "配号修订",
+  "exclusive.input": "输入",
+  "exclusive.output": "输出",
+  "exclusive.exclusiveFallback": "独享订单不使用钱包或共享账号接续。",
+  "exclusive.hours": "小时",
+  "exclusive.minutes": "分钟",
+  "exclusive.seconds": "秒",
   "packages.title": "Key 关联套餐",
   "packages.active": "使用中",
   "packages.upcoming": "待生效",
@@ -67,7 +107,7 @@ const zh = {
   "packages.lanes": "路并发",
   "packages.perMinute": "次/分钟",
   "packages.hint":
-    "套餐状态以平台授权为准。周期 Token 适用于支持的文本 API；图像次数包仅适用于支持的图像生成和编辑。Codex 订阅与 WebSocket 不适用。",
+    "套餐状态以平台授权为准。周期 Token 适用于支持的文本 API；图像次数包仅适用于支持的图像生成和编辑。固定场次与周期 Token 不适用 Codex 订阅及 WebSocket；独享订单按平台冻结的模型与执行范围使用。",
   "access.confirmConnect": "确认接入",
   "access.confirmDisconnect": "确认取消接入",
   "access.confirmConnectHint": "接入后请重启应用。",
@@ -848,6 +888,49 @@ const zh = {
   "common.deleted": "本地历史已删除",
 };
 const en: Record<keyof typeof zh, string> = {
+  "exclusive.unavailable":
+    "The exclusive order is awaiting delivery, scheduled or ended. Check Purchased packages and contact the platform.",
+  "exclusive.assignmentChanged":
+    "The assignment or credential identity changed. Refresh this order and contact the platform.",
+  "exclusive.healthUnavailable":
+    "This order account is unavailable. Contact the platform for manual handling. Another account will not be substituted.",
+  "exclusive.memberForbidden":
+    "This member or Key is outside this exclusive order authorization. Check the order binding.",
+  "exclusive.modelUnavailable":
+    "The selected model is outside this account order scope.",
+  "exclusive.draining":
+    "This account is finishing earlier work. Wait for the platform to confirm handoff.",
+  "exclusive.awaitingAssignment": "Awaiting assignment",
+  "exclusive.reserved": "Scheduled",
+  "exclusive.awaitingAcceptance": "Accept remaining time",
+  "exclusive.closing": "Finishing active work",
+  "exclusive.upstreamUsage": "Upstream account usage",
+  "exclusive.orderUsage": "This order usage",
+  "exclusive.noData": "No data",
+  "exclusive.sourceCurrent": "Latest upstream reading",
+  "exclusive.sourceStale": "Reading is stale",
+  "exclusive.sourceHistorical": "Snapshot from the authorized period",
+  "exclusive.sourceFailed": "Reading failed",
+  "exclusive.readAt": "Retrieved at",
+  "exclusive.readingUpdated": "Reading updated",
+  "exclusive.resetAt": "Resets at",
+  "exclusive.deliveredAt": "Delivered at",
+  "exclusive.remainingTime": "Time remaining",
+  "exclusive.waitingDelivery":
+    "Waiting for manual assignment and delivery. Continuous duration starts on delivery.",
+  "exclusive.requests": "requests",
+  "exclusive.unknownRequests": "requests awaiting metering confirmation",
+  "exclusive.orderUsageHint":
+    "Counted from actual delivery. Previous upstream window usage is excluded.",
+  "exclusive.segments": "Assignment segment usage",
+  "exclusive.assignmentRevision": "Assignment revision",
+  "exclusive.input": "Input",
+  "exclusive.output": "Output",
+  "exclusive.exclusiveFallback":
+    "Exclusive orders never continue with a wallet or shared account.",
+  "exclusive.hours": "hours",
+  "exclusive.minutes": "minutes",
+  "exclusive.seconds": "seconds",
   "packages.title": "Key packages",
   "packages.active": "Active",
   "packages.upcoming": "Upcoming",
@@ -924,7 +1007,7 @@ const en: Record<keyof typeof zh, string> = {
   "packages.lanes": "concurrent generations",
   "packages.perMinute": "generations/minute",
   "packages.hint":
-    "The platform authorizes package use. Period tokens apply to supported text APIs; image packages apply to supported image generation and edits. Codex subscriptions and WebSocket are excluded.",
+    "The platform authorizes package use. Period tokens apply to supported text APIs; image packages apply to supported image generation and edits. Fixed sessions and period tokens exclude Codex subscriptions and WebSocket. Exclusive orders use their platform-authorized model and execution scope.",
   "access.confirmConnect": "Confirm connection",
   "access.confirmDisconnect": "Confirm disconnection",
   "access.confirmConnectHint": "Restart the app after connecting.",

@@ -141,13 +141,24 @@ export type AccountView = {
   } | null;
 };
 export type SessionPackageStatusView = {
-  contract?: "session-packages-v1" | "session-packages-v2" | null;
+  contract?:
+    | "session-packages-v1"
+    | "session-packages-v2"
+    | "session-packages-v3"
+    | null;
   api_key_id: string;
   binding_revision: number;
   order_id: string | null;
   name: string | null;
   state: string;
-  kind: "tokens" | "amount" | "rate" | "periodic_tokens" | "images" | null;
+  kind:
+    | "tokens"
+    | "amount"
+    | "rate"
+    | "periodic_tokens"
+    | "images"
+    | "exclusive_account"
+    | null;
   starts_at: string | null;
   ends_at: string | null;
   remaining_tokens: number | null;
@@ -181,6 +192,42 @@ export type SessionPackageStatusView = {
     current_order_id: string;
     pending: Array<{ order_id: string; starts_at: string; ends_at: string }>;
   } | null;
+  exclusive?: ExclusiveAccountView | null;
+};
+export type ExclusiveAccountView = {
+  order_revision: number;
+  assignment_revision: number | null;
+  state: string;
+  delivered_at: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  remaining_seconds: number | null;
+  upstream_usage: {
+    status: "current" | "stale" | "unavailable" | "historical" | "failed";
+    read_at: string | null;
+    updated_at: string | null;
+    windows: Array<{
+      id: string;
+      label: string;
+      used_percent: number | null;
+      resets_at: string | null;
+      window_seconds: number | null;
+    }>;
+  };
+  order_usage: {
+    requests: number;
+    tokens: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    unknown_requests: number;
+  };
+  segments: Array<{
+    assignment_revision: number;
+    starts_at: string;
+    ends_at: string | null;
+    requests: number;
+    tokens: number | null;
+  }>;
 };
 export type PackagePeriodView = {
   id: string;

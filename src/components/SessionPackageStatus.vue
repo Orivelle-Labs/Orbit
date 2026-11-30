@@ -3,6 +3,7 @@ import { useOrbitStore } from "../stores/orbit";
 import { t } from "../shared/i18n";
 import { formatUpdatedAt } from "../shared/format";
 import PackageMoney from "./PackageMoney.vue";
+import ExclusiveAccountUsage from "./ExclusiveAccountUsage.vue";
 const store = useOrbitStore();
 function tokens(value: number | null | undefined) {
   return value == null
@@ -11,6 +12,14 @@ function tokens(value: number | null | undefined) {
 }
 function stateLabel(state: string) {
   switch (state) {
+    case "awaiting_assignment":
+      return t("exclusive.awaitingAssignment");
+    case "reserved":
+      return t("exclusive.reserved");
+    case "awaiting_acceptance":
+      return t("exclusive.awaitingAcceptance");
+    case "closing":
+      return t("exclusive.closing");
     case "active":
       return t("packages.active");
     case "upcoming":
@@ -44,7 +53,7 @@ function stateLabel(state: string) {
     <h2>{{ t("packages.title") }}</h2>
     <article
       v-for="row in store.sessionPackages"
-      :key="`${row.api_key_id}/${row.binding_revision}`"
+      :key="`${row.api_key_id}/${row.binding_revision}/${row.order_id}/${row.exclusive?.assignment_revision ?? ''}`"
       class="info-box"
     >
       <div>
@@ -61,7 +70,11 @@ function stateLabel(state: string) {
           >
             {{ row.next_step }}
           </p>
-          <template v-if="row.kind === 'periodic_tokens' && row.period">
+          <ExclusiveAccountUsage
+            v-if="row.kind === 'exclusive_account' && row.exclusive"
+            :value="row.exclusive"
+          />
+          <template v-else-if="row.kind === 'periodic_tokens' && row.period">
             <p data-package-period>
               {{ t("packages.period") }} · {{ t("packages.remaining") }}
               {{
@@ -155,7 +168,12 @@ function stateLabel(state: string) {
             </p>
           </template>
           <p
-            v-if="row.kind && !['periodic_tokens', 'images'].includes(row.kind)"
+            v-if="
+              row.kind &&
+              !['periodic_tokens', 'images', 'exclusive_account'].includes(
+                row.kind,
+              )
+            "
             class="field-hint"
           >
             {{ t("packages.reserved") }} {{ tokens(row.reserved_tokens) }} ·
@@ -197,14 +215,19 @@ function stateLabel(state: string) {
             {{ row.models.map((model) => model.display_name).join("、") }}
           </p>
           <p class="field-hint" data-package-fallback>
-            {{ t("packages.fallback") }} ·
-            {{
-              row.payg_fallback === true
-                ? t("packages.fallbackEnabled")
-                : row.payg_fallback === false
-                  ? t("packages.fallbackDisabled")
-                  : t("common.unknown")
-            }}
+            <template v-if="row.kind === 'exclusive_account'">{{
+              t("exclusive.exclusiveFallback")
+            }}</template>
+            <template v-else
+              >{{ t("packages.fallback") }} ·
+              {{
+                row.payg_fallback === true
+                  ? t("packages.fallbackEnabled")
+                  : row.payg_fallback === false
+                    ? t("packages.fallbackDisabled")
+                    : t("common.unknown")
+              }}</template
+            >
           </p>
           <div
             v-for="period in row.chain?.pending ?? []"

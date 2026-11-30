@@ -95,6 +95,52 @@ pub struct SessionPackageStatusView {
     pub review: Option<PackageReviewView>,
     #[serde(default)]
     pub chain: Option<PackageChainView>,
+    #[serde(default)]
+    pub exclusive: Option<ExclusiveAccountView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveAccountView {
+    pub order_revision: u64,
+    pub assignment_revision: Option<u64>,
+    pub state: String,
+    pub delivered_at: Option<String>,
+    pub starts_at: Option<String>,
+    pub ends_at: Option<String>,
+    pub remaining_seconds: Option<u64>,
+    pub upstream_usage: ExclusiveUpstreamUsageView,
+    pub order_usage: ExclusiveOrderUsageView,
+    pub segments: Vec<ExclusiveUsageSegmentView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveUpstreamUsageView {
+    pub status: String,
+    pub read_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub windows: Vec<ExclusiveUpstreamWindowView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveUpstreamWindowView {
+    pub id: String,
+    pub label: String,
+    pub used_percent: Option<f64>,
+    pub resets_at: Option<String>,
+    pub window_seconds: Option<u64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveOrderUsageView {
+    pub requests: u64,
+    pub tokens: Option<u64>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub unknown_requests: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveUsageSegmentView {
+    pub assignment_revision: u64,
+    pub starts_at: String,
+    pub ends_at: Option<String>,
+    pub requests: u64,
+    pub tokens: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PackageModelView {
