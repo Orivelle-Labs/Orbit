@@ -3,6 +3,13 @@ import type { Locale } from "./contracts";
 
 export const locale = ref<Locale>("zh-CN");
 const zh = {
+  "exclusive.deliveredUpcoming": "已交付，待生效",
+  "exclusive.unavailableError":
+    "独享订单尚未交付、未生效或已结束，请核对订单状态；不会切换共享账号或钱包。",
+  "exclusive.assignmentError":
+    "配号或交接状态已改变，请刷新并联系平台核对；不会自动换号。",
+  "exclusive.streamError":
+    "本单尚未确认多图流式能力，请改用完整响应或单张流式。",
   "packages.countOnlyBudget":
     "包内仅扣已交付图片次数，不消耗 Key 或子账户金额预算。",
   "exclusive.unavailable":
@@ -884,6 +891,13 @@ const zh = {
   "common.deleted": "本地历史已删除",
 };
 const en: Record<keyof typeof zh, string> = {
+  "exclusive.deliveredUpcoming": "Delivered, awaiting start",
+  "exclusive.unavailableError":
+    "The exclusive order is not delivered, not started, or ended. Check the order; it never falls back to shared accounts or wallet billing.",
+  "exclusive.assignmentError":
+    "The assignment or handover changed. Refresh and contact the platform; the account is never switched automatically.",
+  "exclusive.streamError":
+    "Multi-image streaming has not been verified for this order. Use a complete response or single-image streaming.",
   "packages.countOnlyBudget":
     "Package calls consume delivered image counts only, without spending Key or subaccount monetary budgets.",
   "exclusive.unavailable":

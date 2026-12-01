@@ -577,6 +577,12 @@ export const useOrbitStore = defineStore("orbit", () => {
                       (prior.assignmentRevision !== null &&
                         row.exclusive.assignment_revision !== null &&
                         row.exclusive.assignment_revision <
+                          prior.assignmentRevision) ||
+                      (row.exclusive.order_revision ===
+                        prior.exclusiveRevision &&
+                        prior.assignmentRevision !== null &&
+                        row.exclusive.assignment_revision !== null &&
+                        row.exclusive.assignment_revision !==
                           prior.assignmentRevision))))))))
       )
         stale = true;

@@ -1,0 +1,514 @@
+{
+  "awaiting_assignment": {
+    "inference_keys": [
+      {
+        "api_key_id": "01m8p68mw56j91xrrjhqyqzvw7"
+      }
+    ],
+    "session_packages": [
+      {
+        "contract": "session-packages-v3",
+        "api_key_id": "01m8p68mw56j91xrrjhqyqzvw7",
+        "binding_revision": 1,
+        "reason": "awaiting_assignment",
+        "next_step": "等待平台人工配号；连续使用时长从实际交付开始。",
+        "retry_at": null,
+        "order_id": "01m8p68mwpc89w5hvj5knf8xdb",
+        "version_id": "01m8p68mwg6x1qh0c4pgwtretx",
+        "name": "Controlled exclusive account",
+        "state": "awaiting_assignment",
+        "kind": "exclusive_account",
+        "currency": "USD",
+        "starts_at": null,
+        "ends_at": null,
+        "remaining": {
+          "tokens": null,
+          "amount": null,
+          "concurrency": null,
+          "rpm": null
+        },
+        "reserved": {
+          "tokens": 0,
+          "amount": "0.00000000",
+          "generations": 0
+        },
+        "concurrency": null,
+        "rpm": null,
+        "max_input_tokens": null,
+        "max_output_tokens": null,
+        "sources": ["openai_subscription"],
+        "model_ids": ["01m8p68mrbxhz0b9vpqfcp591c"],
+        "models": [
+          {
+            "id": "01m8p68mrbxhz0b9vpqfcp591c",
+            "slug": "subaccount-billing-01m8p68mqxm5an4hq61d3bcdk0",
+            "display_name": "Synthetic billing model"
+          }
+        ],
+        "payg_fallback": false,
+        "exclusive": {
+          "contract": "exclusive-account-v1",
+          "order_revision": 1,
+          "assignment_revision": null,
+          "assignment_delivered": false,
+          "state": "awaiting_assignment",
+          "delivered_at": null,
+          "starts_at": null,
+          "ends_at": null,
+          "remaining_seconds": null,
+          "upstream_usage": {
+            "status": "unavailable",
+            "read_at": null,
+            "updated_at": null,
+            "windows": []
+          },
+          "order_usage": {
+            "requests": 0,
+            "tokens": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "unknown_requests": 0
+          },
+          "segments": []
+        }
+      }
+    ]
+  },
+  "active": {
+    "inference_keys": [
+      {
+        "api_key_id": "01m8p68mywmhjfv6y2dmfhzatm"
+      }
+    ],
+    "session_packages": [
+      {
+        "contract": "session-packages-v3",
+        "api_key_id": "01m8p68mywmhjfv6y2dmfhzatm",
+        "binding_revision": 1,
+        "reason": "active",
+        "next_step": "使用当前套餐；可在优惠活动管理绑定。",
+        "retry_at": null,
+        "order_id": "01m8p68mz2m1b9hc1415bfyyts",
+        "version_id": "01m8p68myzq43430nec98zbveg",
+        "name": "Controlled exclusive account",
+        "state": "active",
+        "kind": "exclusive_account",
+        "currency": "USD",
+        "starts_at": "2026-11-30T08:00:06.000000Z",
+        "ends_at": "2026-11-30T13:00:06.000000Z",
+        "remaining": {
+          "tokens": null,
+          "amount": null,
+          "concurrency": null,
+          "rpm": null
+        },
+        "reserved": {
+          "tokens": 0,
+          "amount": "0.00000000",
+          "generations": 0
+        },
+        "concurrency": null,
+        "rpm": null,
+        "max_input_tokens": null,
+        "max_output_tokens": null,
+        "sources": ["openai_subscription"],
+        "model_ids": ["01m8p68myg51fxyz1epj45npx6"],
+        "models": [
+          {
+            "id": "01m8p68myg51fxyz1epj45npx6",
+            "slug": "subaccount-billing-01m8p68myeqs9ctdevyxsb9yhk",
+            "display_name": "Synthetic billing model"
+          }
+        ],
+        "payg_fallback": false,
+        "exclusive": {
+          "contract": "exclusive-account-v1",
+          "order_revision": 3,
+          "assignment_revision": 1,
+          "assignment_delivered": true,
+          "state": "active",
+          "delivered_at": "2026-11-30T08:00:06.000000Z",
+          "starts_at": "2026-11-30T08:00:06.000000Z",
+          "ends_at": "2026-11-30T13:00:06.000000Z",
+          "remaining_seconds": 18000,
+          "upstream_usage": {
+            "status": "current",
+            "read_at": "2026-11-30T08:00:00.000000Z",
+            "updated_at": "2026-11-30T08:00:00.000000Z",
+            "windows": [
+              {
+                "id": "primary_window",
+                "label": "主要窗口",
+                "used_percent": 12,
+                "resets_at": "2026-11-30T13:00:00.000000Z",
+                "window_seconds": 18000
+              },
+              {
+                "id": "secondary_window",
+                "label": "次要窗口",
+                "used_percent": 35,
+                "resets_at": "2026-12-07T08:00:00.000000Z",
+                "window_seconds": 604800
+              }
+            ]
+          },
+          "order_usage": {
+            "requests": 0,
+            "tokens": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "unknown_requests": 0
+          },
+          "segments": [
+            {
+              "assignment_revision": 1,
+              "starts_at": "2026-11-30T08:00:06.000000Z",
+              "ends_at": "2026-11-30T13:00:06.000000Z",
+              "requests": 0,
+              "tokens": 0
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "future_handover": {
+    "inference_keys": [
+      {
+        "api_key_id": "01m8p68n1npk281p6c4nhe815x"
+      }
+    ],
+    "session_packages": [
+      {
+        "contract": "session-packages-v3",
+        "api_key_id": "01m8p68n1npk281p6c4nhe815x",
+        "binding_revision": 1,
+        "reason": "reserved",
+        "next_step": "已完成账号交接，等待预约生效。",
+        "retry_at": "2026-11-30T09:00:00.000000Z",
+        "order_id": "01m8p68n1v2cac7vvgc5dz2xx7",
+        "version_id": "01m8p68n1sc75m2966scw8kb3f",
+        "name": "Controlled exclusive account",
+        "state": "reserved",
+        "kind": "exclusive_account",
+        "currency": "USD",
+        "starts_at": "2026-11-30T09:00:00.000000Z",
+        "ends_at": "2026-11-30T11:00:00.000000Z",
+        "remaining": {
+          "tokens": null,
+          "amount": null,
+          "concurrency": null,
+          "rpm": null
+        },
+        "reserved": {
+          "tokens": 0,
+          "amount": "0.00000000",
+          "generations": 0
+        },
+        "concurrency": null,
+        "rpm": null,
+        "max_input_tokens": null,
+        "max_output_tokens": null,
+        "sources": ["openai_subscription"],
+        "model_ids": ["01m8p68n176qv9q9yps081zwpn"],
+        "models": [
+          {
+            "id": "01m8p68n176qv9q9yps081zwpn",
+            "slug": "subaccount-billing-01m8p68n15fkeqj788y62cqpy0",
+            "display_name": "Synthetic billing model"
+          }
+        ],
+        "payg_fallback": false,
+        "exclusive": {
+          "contract": "exclusive-account-v1",
+          "order_revision": 3,
+          "assignment_revision": 1,
+          "assignment_delivered": true,
+          "state": "reserved",
+          "delivered_at": "2026-11-30T08:00:06.000000Z",
+          "starts_at": "2026-11-30T09:00:00.000000Z",
+          "ends_at": "2026-11-30T11:00:00.000000Z",
+          "remaining_seconds": 7200,
+          "upstream_usage": {
+            "status": "unavailable",
+            "read_at": null,
+            "updated_at": null,
+            "windows": []
+          },
+          "order_usage": {
+            "requests": 0,
+            "tokens": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "unknown_requests": 0
+          },
+          "segments": [
+            {
+              "assignment_revision": 1,
+              "starts_at": "2026-11-30T08:00:06.000000Z",
+              "ends_at": "2026-11-30T11:00:00.000000Z",
+              "requests": 0,
+              "tokens": 0
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "awaiting_acceptance": {
+    "inference_keys": [
+      {
+        "api_key_id": "01m8p68n45rq2xas2v1974ct1v"
+      }
+    ],
+    "session_packages": [
+      {
+        "contract": "session-packages-v3",
+        "api_key_id": "01m8p68n45rq2xas2v1974ct1v",
+        "binding_revision": 1,
+        "reason": "awaiting_acceptance",
+        "next_step": "原预约已经开始，请在订单内选择接受剩余时长或全额退款。",
+        "retry_at": null,
+        "order_id": "01m8p68n4dzy8vfk08yv0ey884",
+        "version_id": "01m8p68n4a72pzmacnq14y48d7",
+        "name": "Controlled exclusive account",
+        "state": "awaiting_acceptance",
+        "kind": "exclusive_account",
+        "currency": "USD",
+        "starts_at": "2026-11-30T07:59:00.000000Z",
+        "ends_at": "2026-11-30T10:00:00.000000Z",
+        "remaining": {
+          "tokens": null,
+          "amount": null,
+          "concurrency": null,
+          "rpm": null
+        },
+        "reserved": {
+          "tokens": 0,
+          "amount": "0.00000000",
+          "generations": 0
+        },
+        "concurrency": null,
+        "rpm": null,
+        "max_input_tokens": null,
+        "max_output_tokens": null,
+        "sources": ["openai_subscription"],
+        "model_ids": ["01m8p68n3syw7bznxrb53y4gcp"],
+        "models": [
+          {
+            "id": "01m8p68n3syw7bznxrb53y4gcp",
+            "slug": "subaccount-billing-01m8p68n3qanepd23sf4r4nwz7",
+            "display_name": "Synthetic billing model"
+          }
+        ],
+        "payg_fallback": false,
+        "exclusive": {
+          "contract": "exclusive-account-v1",
+          "order_revision": 3,
+          "assignment_revision": 1,
+          "assignment_delivered": false,
+          "state": "awaiting_acceptance",
+          "delivered_at": null,
+          "starts_at": "2026-11-30T07:59:00.000000Z",
+          "ends_at": "2026-11-30T10:00:00.000000Z",
+          "remaining_seconds": 7194,
+          "upstream_usage": {
+            "status": "unavailable",
+            "read_at": null,
+            "updated_at": null,
+            "windows": []
+          },
+          "order_usage": {
+            "requests": 0,
+            "tokens": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "unknown_requests": 0
+          },
+          "segments": [
+            {
+              "assignment_revision": 1,
+              "starts_at": "2026-11-30T07:59:00.000000Z",
+              "ends_at": "2026-11-30T10:00:00.000000Z",
+              "requests": 0,
+              "tokens": 0
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "expired": {
+    "inference_keys": [
+      {
+        "api_key_id": "01m8p68n6nw6t1ymz4m1vcjj1y"
+      }
+    ],
+    "session_packages": [
+      {
+        "contract": "session-packages-v3",
+        "api_key_id": "01m8p68n6nw6t1ymz4m1vcjj1y",
+        "binding_revision": 1,
+        "reason": "expired",
+        "next_step": "独享订单已到期，仅可查看本单历史；不会切换钱包或共享账号。",
+        "retry_at": null,
+        "order_id": "01m8p68n6wyp780wgws7198sgz",
+        "version_id": "01m8p68n6s850h3wzbyrqme51s",
+        "name": "Controlled exclusive account",
+        "state": "expired",
+        "kind": "exclusive_account",
+        "currency": "USD",
+        "starts_at": "2026-11-30T08:00:06.000000Z",
+        "ends_at": "2026-11-30T13:00:06.000000Z",
+        "remaining": {
+          "tokens": null,
+          "amount": null,
+          "concurrency": null,
+          "rpm": null
+        },
+        "reserved": {
+          "tokens": 0,
+          "amount": "0.00000000",
+          "generations": 0
+        },
+        "concurrency": null,
+        "rpm": null,
+        "max_input_tokens": null,
+        "max_output_tokens": null,
+        "sources": ["openai_subscription"],
+        "model_ids": ["01m8p68n6are4bdv34vxz0eqz0"],
+        "models": [
+          {
+            "id": "01m8p68n6are4bdv34vxz0eqz0",
+            "slug": "subaccount-billing-01m8p68n6718v6gz6negxmf172",
+            "display_name": "Synthetic billing model"
+          }
+        ],
+        "payg_fallback": false,
+        "exclusive": {
+          "contract": "exclusive-account-v1",
+          "order_revision": 3,
+          "assignment_revision": 1,
+          "assignment_delivered": true,
+          "state": "expired",
+          "delivered_at": "2026-11-30T08:00:06.000000Z",
+          "starts_at": "2026-11-30T08:00:06.000000Z",
+          "ends_at": "2026-11-30T13:00:06.000000Z",
+          "remaining_seconds": 0,
+          "upstream_usage": {
+            "status": "historical",
+            "read_at": "2026-11-30T08:00:00.000000Z",
+            "updated_at": "2026-11-30T08:00:00.000000Z",
+            "windows": [
+              {
+                "id": "primary_window",
+                "label": "主要窗口",
+                "used_percent": 12,
+                "resets_at": "2026-11-30T13:00:00.000000Z",
+                "window_seconds": 18000
+              },
+              {
+                "id": "secondary_window",
+                "label": "次要窗口",
+                "used_percent": 35,
+                "resets_at": "2026-12-07T08:00:00.000000Z",
+                "window_seconds": 604800
+              }
+            ]
+          },
+          "order_usage": {
+            "requests": 0,
+            "tokens": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "unknown_requests": 0
+          },
+          "segments": [
+            {
+              "assignment_revision": 1,
+              "starts_at": "2026-11-30T08:00:06.000000Z",
+              "ends_at": "2026-11-30T13:00:06.000000Z",
+              "requests": 0,
+              "tokens": 0
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "image_count_only": {
+    "inference_keys": [
+      {
+        "api_key_id": "01m8p68n92pq5cmqqfqdgpsqnz"
+      }
+    ],
+    "session_packages": [
+      {
+        "contract": "image-count-packages-v1",
+        "api_key_id": "01m8p68n92pq5cmqqfqdgpsqnz",
+        "binding_revision": 1,
+        "budget_basis": "image_count_only_v1",
+        "review": {
+          "generations": 0,
+          "tokens": 0,
+          "images": 0
+        },
+        "chain": {
+          "id": "01m8p68n9xnvc4nx8jwjcv9njr",
+          "current_order_id": "01m8p68n9xnvc4nx8jwjcv9njr",
+          "pending": []
+        },
+        "images": {
+          "standard": {
+            "limit": 8,
+            "consumed": 0,
+            "reserved": 0,
+            "remaining": 8
+          },
+          "advanced": {
+            "limit": 8,
+            "consumed": 0,
+            "reserved": 0,
+            "remaining": 8
+          }
+        },
+        "reason": "active",
+        "next_step": "使用当前套餐；可在优惠活动管理绑定。",
+        "retry_at": null,
+        "order_id": "01m8p68n9xnvc4nx8jwjcv9njr",
+        "version_id": "01m8p68n9t697fsx8kzq2sd0f8",
+        "name": "Synthetic fixed session",
+        "state": "active",
+        "kind": "images",
+        "currency": "USD",
+        "starts_at": "2026-11-30T08:00:00.000000Z",
+        "ends_at": "2026-11-30T09:00:00.000000Z",
+        "remaining": {
+          "tokens": null,
+          "amount": null,
+          "concurrency": null,
+          "rpm": null
+        },
+        "reserved": {
+          "tokens": 0,
+          "amount": "0.00000000",
+          "generations": 0
+        },
+        "concurrency": null,
+        "rpm": null,
+        "max_input_tokens": null,
+        "max_output_tokens": null,
+        "sources": ["codex_images"],
+        "model_ids": ["01m8p68n8xyswfqgkykeg9gme7"],
+        "models": [
+          {
+            "id": "01m8p68n8xyswfqgkykeg9gme7",
+            "slug": "subaccount-billing-01m8p68n8vdg5bmbmn0965554n",
+            "display_name": "Synthetic billing model"
+          }
+        ],
+        "payg_fallback": false
+      }
+    ]
+  }
+}

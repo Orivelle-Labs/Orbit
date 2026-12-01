@@ -197,6 +197,7 @@ export type SessionPackageStatusView = {
   exclusive?: ExclusiveAccountView | null;
 };
 export type ExclusiveAccountView = {
+  contract: "exclusive-account-v1";
   order_revision: number;
   assignment_revision: number | null;
   assignment_delivered?: boolean | null;

@@ -102,6 +102,8 @@ pub struct SessionPackageStatusView {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExclusiveAccountView {
+    #[serde(default)]
+    pub contract: String,
     pub order_revision: u64,
     pub assignment_revision: Option<u64>,
     #[serde(default)]

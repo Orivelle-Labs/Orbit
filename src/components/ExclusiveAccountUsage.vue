@@ -73,7 +73,11 @@ function sourceLabel(state: string) {
         <p v-if="!value.upstream_usage.windows.length">
           {{ t("exclusive.noData") }}
         </p>
-        <div v-for="window in value.upstream_usage.windows" :key="window.id">
+        <div
+          v-for="window in value.upstream_usage.windows"
+          :key="window.id"
+          :data-exclusive-window="window.id"
+        >
           <p>
             {{ window.label
             }}<template v-if="window.window_seconds !== null">
