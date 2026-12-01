@@ -548,7 +548,10 @@ export const useOrbitStore = defineStore("orbit", () => {
       // capture and an actual next period; caches cannot rewind this identity.
       const nextPeriod =
         prior &&
-        row.contract === "session-packages-v2" &&
+        ["session-packages-v2", "session-packages-postpaid-status-v1"].includes(
+          row.contract ?? "",
+        ) &&
+        supportedSessionPackage(row) &&
         row.kind === "periodic_tokens" &&
         row.period &&
         row.chain &&
