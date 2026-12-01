@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from "vue";
+import { computed, onScopeDispose, reactive, ref } from "vue";
 import { defineStore } from "pinia";
 import {
   call,
@@ -17,6 +17,7 @@ import type {
   ClientView,
   IpcCommands,
   ModelView,
+  SessionPackageStatusView,
   ImageInput,
   ImageParameters,
   ScopedErrorEvent,
@@ -25,6 +26,12 @@ import type {
   UpdateView,
   UpdateProgress,
 } from "../shared/contracts";
+import {
+  sessionPackageMonotonicDeadline,
+  supportedSessionPackage,
+  unknownSessionPackage,
+} from "../shared/session-packages";
+import type { PackageReadStart } from "../shared/session-packages";
 import { locale, t } from "../shared/i18n";
 import { configPolicyMessage } from "../shared/format";
 import { updateFailureMessage } from "../shared/updates";
@@ -102,6 +109,51 @@ export const useOrbitStore = defineStore("orbit", () => {
   const native = ref(nativeAvailable());
   const models = ref<ModelView[]>([]);
   const modelsLoading = ref(false);
+  const packageRows = ref<SessionPackageStatusView[]>([]);
+  const packagesFresh = ref(false);
+  const sessionPackages = computed(() =>
+    packageRows.value.map((row) =>
+      packagesFresh.value && supportedSessionPackage(row)
+        ? row
+        : unknownSessionPackage(row),
+    ),
+  );
+  let packageTimer: ReturnType<typeof setTimeout> | undefined;
+  let packageGeneration = 0;
+  let packageStamp = "";
+  let packageCapture = -Infinity;
+  let packageDeadline = -Infinity;
+  let packagesSupported = false;
+  const observedPackageBindings = new Map<
+    string,
+    {
+      revision: number;
+      order: string | null;
+      chain: string | null;
+      period: number | null;
+      periodEnds: string | null;
+      window: number | null;
+      exclusiveRevision: number | null;
+      assignmentRevision: number | null;
+      capture: number;
+    }
+  >();
+  const observedPackageSnapshots = new Map<
+    string,
+    { capture: number; scope: string; deadline: number }
+  >();
+  const invalidatedPackageCaptures = new Map<string, number>();
+  const seenPackageScopes = new Map<string, Set<string>>();
+  const pendingPackageReads = new Map<
+    number,
+    { account: string | null; started: PackageReadStart }
+  >();
+  const packageReplyStarts = new WeakMap<object, PackageReadStart>();
+  const packageReadStart = (): PackageReadStart => ({
+    wall: Date.now(),
+    monotonic: performance.now(),
+  });
+  let packageReadSequence = 0;
   // Workbench selection lasts for this app session, independently of saved history.
   const imagePreviewTaskId = ref<string | null>(null);
   const emptyImageDraft = () => ({
@@ -151,6 +203,9 @@ export const useOrbitStore = defineStore("orbit", () => {
   let unsubscribeErrors: (() => void) | undefined;
   let unsubscribeAuthorization: (() => void) | undefined;
   let modelGeneration = 0;
+  let modelScopeGeneration = 0;
+  let modelPriceTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
   let initPromise: Promise<void> | undefined;
   let refreshFeedback = false;
   let lastCatalogIssue: string | null = null;
@@ -170,7 +225,7 @@ export const useOrbitStore = defineStore("orbit", () => {
   );
   const scope = computed(() =>
     activeConnection.value
-      ? `${activeConnection.value.account_id}/${activeConnection.value.id}/${activeConnection.value.revision}/${activeConnection.value.credential_revision ?? ""}/${activeConnection.value.node_id ?? ""}`
+      ? `${activeConnection.value.panel_origin}/${activeConnection.value.account_id}/${activeConnection.value.id}/${activeConnection.value.revision}/${activeConnection.value.credential_revision ?? ""}/${activeConnection.value.node_id ?? ""}`
       : "none",
   );
   const imageDraftScope = computed(() =>
@@ -350,7 +405,10 @@ export const useOrbitStore = defineStore("orbit", () => {
     else if (event.state === "failed") report(publicFailure(event.error));
     else notify(t("login.cancelled"));
   }
-  function acceptState(next: BootstrapView): boolean {
+  function acceptState(
+    next: BootstrapView,
+    requestedAt = packageReadStart(),
+  ): boolean {
     if (
       next.schema_version !== 1 ||
       !Number.isSafeInteger(next.state_revision) ||
@@ -389,6 +447,8 @@ export const useOrbitStore = defineStore("orbit", () => {
     if (scope.value !== before) {
       imagePreviewTaskId.value = null;
       modelGeneration++;
+      modelScopeGeneration++;
+      clearModelPriceTimer();
       models.value = [];
       void loadModels({ silent: refreshFeedback });
     }
@@ -426,11 +486,381 @@ export const useOrbitStore = defineStore("orbit", () => {
         lastCatalogIssue = issue;
       }
     }
+    const packageAccount = `${next.session.panel_origin ?? ""}/${next.session.account?.id ?? ""}`;
+    const pendingStarts = [...pendingPackageReads.values()]
+      .filter(
+        (read) => read.account === null || read.account === packageAccount,
+      )
+      .map((read) => read.started);
+    acceptPackageSnapshot(
+      [requestedAt, packageReplyStarts.get(next), ...pendingStarts]
+        .filter((value): value is PackageReadStart => value !== undefined)
+        .reduce((first, value) =>
+          value.monotonic < first.monotonic ? value : first,
+        ),
+    );
     return true;
+  }
+  function acceptPackageSnapshot(requestedAt: PackageReadStart) {
+    const current = account.value;
+    const accountStamp = `${state.value.session.panel_origin ?? ""}/${current?.id ?? ""}`;
+    const stamp = `${scope.value}/${current?.id ?? ""}/${current?.session_package_scope ?? ""}`;
+    if (stamp !== packageStamp) {
+      ++packageGeneration;
+      packageStamp = stamp;
+      packageCapture = -Infinity;
+      packageDeadline = -Infinity;
+      packagesFresh.value = false;
+      clearTimeout(packageTimer);
+    }
+    packageRows.value = current?.session_packages ?? [];
+    packagesSupported =
+      current?.session_packages !== undefined &&
+      !!current.session_package_scope &&
+      !!current.session_package_freshness;
+    if (!current || (!packagesSupported && !packageRows.value.length)) {
+      packagesFresh.value = false;
+      clearTimeout(packageTimer);
+      return;
+    }
+    const capture = Date.parse(
+      current.session_package_freshness?.captured_at ?? "",
+    );
+    let candidate = sessionPackageMonotonicDeadline(current, requestedAt);
+    const observed = observedPackageSnapshots.get(accountStamp);
+    if (observed?.capture === capture)
+      candidate = Math.min(candidate, observed.deadline);
+    const quoteScope = current.session_package_scope ?? "";
+    const seen = seenPackageScopes.get(accountStamp) ?? new Set<string>();
+    let stale =
+      capture <= (invalidatedPackageCaptures.get(accountStamp) ?? -Infinity) ||
+      (!!observed &&
+        (capture < observed.capture ||
+          (capture === observed.capture &&
+            quoteScope !== observed.scope &&
+            seen.has(quoteScope))));
+    for (const row of packageRows.value) {
+      const prior = observedPackageBindings.get(
+        `${accountStamp}/${row.api_key_id}`,
+      );
+      // A server-authorized renewal advances within the same immutable chain
+      // without rebinding the Key. It can only move forward, with a newer
+      // capture and an actual next period; caches cannot rewind this identity.
+      const nextPeriod =
+        prior &&
+        row.contract === "session-packages-v2" &&
+        row.kind === "periodic_tokens" &&
+        row.period &&
+        row.chain &&
+        row.chain.id === prior.chain &&
+        row.chain.current_order_id === row.order_id &&
+        row.period.id === row.order_id &&
+        prior.period !== null &&
+        row.period.index > prior.period &&
+        capture > prior.capture &&
+        prior.periodEnds !== null &&
+        Date.parse(row.period.starts_at) >= Date.parse(prior.periodEnds);
+      if (
+        prior &&
+        (row.binding_revision < prior.revision ||
+          (row.binding_revision === prior.revision &&
+            row.order_id !== null &&
+            prior.order !== null &&
+            ((row.order_id !== prior.order && !nextPeriod) ||
+              (row.order_id === prior.order &&
+                ((row.window &&
+                  prior.window !== null &&
+                  row.window.index < prior.window) ||
+                  (row.exclusive &&
+                    ((prior.exclusiveRevision !== null &&
+                      row.exclusive.order_revision < prior.exclusiveRevision) ||
+                      (prior.assignmentRevision !== null &&
+                        row.exclusive.assignment_revision !== null &&
+                        row.exclusive.assignment_revision <
+                          prior.assignmentRevision) ||
+                      (row.exclusive.order_revision ===
+                        prior.exclusiveRevision &&
+                        prior.assignmentRevision !== null &&
+                        row.exclusive.assignment_revision !== null &&
+                        row.exclusive.assignment_revision !==
+                          prior.assignmentRevision))))))))
+      )
+        stale = true;
+    }
+    if (capture < packageCapture || stale) {
+      packagesFresh.value = false;
+      schedulePackages(1000);
+      return;
+    }
+    if (Number.isFinite(capture)) {
+      observedPackageSnapshots.set(accountStamp, {
+        capture,
+        scope: quoteScope,
+        deadline: candidate,
+      });
+      seen.add(quoteScope);
+      seenPackageScopes.set(accountStamp, seen);
+      for (const row of packageRows.value) {
+        const key = `${accountStamp}/${row.api_key_id}`;
+        const prior = observedPackageBindings.get(key);
+        // Unavailable projections redact the order without changing a Key's
+        // binding. Retain known identity, and allow authorization to recover.
+        observedPackageBindings.set(key, {
+          revision: row.binding_revision,
+          order:
+            row.order_id ??
+            (prior?.revision === row.binding_revision ? prior.order : null),
+          chain:
+            row.chain?.id ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.chain
+              : null),
+          period:
+            row.period?.index ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.period
+              : null),
+          periodEnds:
+            row.period?.ends_at ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.periodEnds
+              : null),
+          window:
+            row.window?.index ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.window
+              : null),
+          exclusiveRevision:
+            row.exclusive?.order_revision ??
+            (row.order_id === null && prior?.revision === row.binding_revision
+              ? prior.exclusiveRevision
+              : null),
+          assignmentRevision:
+            row.exclusive?.assignment_revision ??
+            (prior?.revision === row.binding_revision &&
+            (row.order_id === null || row.order_id === prior.order)
+              ? prior.assignmentRevision
+              : null),
+          capture,
+        });
+      }
+    }
+    packageDeadline =
+      capture === packageCapture
+        ? Math.min(packageDeadline, candidate)
+        : candidate;
+    packageCapture = capture;
+    packagesFresh.value = packageDeadline > performance.now();
+    if (!packagesFresh.value && Number.isFinite(capture))
+      invalidatedPackageCaptures.set(
+        accountStamp,
+        Math.max(
+          capture,
+          invalidatedPackageCaptures.get(accountStamp) ?? -Infinity,
+        ),
+      );
+    schedulePackages(
+      packagesFresh.value
+        ? packageDeadline - performance.now()
+        : Number.isFinite(capture) && current.session_package_scope
+          ? 1000
+          : 30_000,
+    );
+  }
+  function schedulePackages(delay: number) {
+    clearTimeout(packageTimer);
+    if (disposed || (!packagesSupported && !packageRows.value.length)) return;
+    const captured = scope.value;
+    const generation = packageGeneration;
+    packageTimer = setTimeout(
+      () => {
+        packageTimer = undefined;
+        if (
+          disposed ||
+          captured !== scope.value ||
+          generation !== packageGeneration
+        )
+          return;
+        packagesFresh.value = false;
+        void refreshPackages();
+      },
+      Math.max(0, Math.min(30_000, delay)),
+    );
+  }
+  async function refreshPackages() {
+    const accountStamp = `${state.value.session.panel_origin ?? ""}/${account.value?.id ?? ""}`;
+    if (Number.isFinite(packageCapture))
+      invalidatedPackageCaptures.set(
+        accountStamp,
+        Math.max(
+          packageCapture,
+          invalidatedPackageCaptures.get(accountStamp) ?? -Infinity,
+        ),
+      );
+    packagesFresh.value = false;
+    clearTimeout(packageTimer);
+    const current = account.value;
+    const connection =
+      activeConnection.value ??
+      state.value.connections.find(
+        (row) =>
+          row.account_id === current?.id &&
+          row.panel_origin === state.value.session.panel_origin,
+      );
+    if (
+      disposed ||
+      !current ||
+      !connection ||
+      !native.value ||
+      state.value.maintenance_active
+    ) {
+      schedulePackages(30_000);
+      return;
+    }
+    const captured = scope.value;
+    const actor = current.id;
+    const generation = ++packageGeneration;
+    const requestedAt = packageReadStart();
+    const updated = await perform(
+      `package-status:${captured}`,
+      "refresh_account",
+      {
+        connection_id: connection.id,
+        expected_revision: connection.revision,
+      },
+      { silent: true },
+    );
+    if (
+      disposed ||
+      captured !== scope.value ||
+      generation !== packageGeneration ||
+      actor !== account.value?.id
+    )
+      return;
+    if (
+      updated?.session &&
+      (updated.session.account === null || updated.session.account.id === actor)
+    ) {
+      acceptState(updated, requestedAt);
+      acceptPackageSnapshot(requestedAt);
+    } else {
+      packagesFresh.value = false;
+      schedulePackages(30_000);
+    }
+  }
+  function resumePackages() {
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState !== "visible"
+    )
+      return;
+    if (packagesSupported || packageRows.value.length) void refreshPackages();
+  }
+  if (typeof window !== "undefined")
+    window.addEventListener("focus", resumePackages);
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", resumePackages);
+
+  function clearModelPriceTimer() {
+    clearTimeout(modelPriceTimer);
+    modelPriceTimer = undefined;
+  }
+  function withoutCurrentPrices(model: ModelView): ModelView {
+    return {
+      ...model,
+      sales_price: null,
+      image_pricing: model.image_pricing?.map((profile) => ({
+        ...profile,
+        pricing: null,
+      })),
+    };
+  }
+  function expireCurrentPrices() {
+    models.value = models.value.map(withoutCurrentPrices);
+  }
+  function scheduleModelPriceRefresh(delay: number) {
+    clearModelPriceTimer();
+    if (disposed || !models.value.length) return;
+    const capturedScope = scope.value;
+    const epoch = modelScopeGeneration;
+    modelPriceTimer = setTimeout(
+      () => {
+        modelPriceTimer = undefined;
+        if (
+          disposed ||
+          epoch !== modelScopeGeneration ||
+          capturedScope !== scope.value
+        )
+          return;
+        // Remove old estimates before any asynchronous IPC can complete.
+        expireCurrentPrices();
+        if (state.value.session.status !== "authenticated") {
+          if (state.value.session.status === "refreshing")
+            scheduleModelPriceRefresh(1000);
+          return;
+        }
+        if (modelsLoading.value) {
+          scheduleModelPriceRefresh(1000);
+          return;
+        }
+        void loadModels({ silent: true });
+      },
+      Math.max(0, Math.min(30_000, delay)),
+    );
+  }
+  function currentModels(
+    result: ModelView[],
+    requestedAt: number,
+    cached: boolean,
+  ): ModelView[] {
+    const receivedAt = Date.now();
+    return result.map((model) => {
+      // An explicit cache read is for local configuration review. It cannot
+      // grant a new lifetime or silently authorize a network refresh.
+      if (cached) return withoutCurrentPrices(model);
+      const freshness = model.pricing_freshness;
+      const budget = freshness?.refresh_after_ms ?? 30_000;
+      const lifetime =
+        Number.isSafeInteger(budget) && budget >= 0 && budget <= 30_000
+          ? budget
+          : 0;
+      const nativeDeadline = freshness
+        ? Date.parse(freshness.expires_at)
+        : requestedAt + lifetime;
+      // Include the whole IPC time as well as native HTTP/session latency.
+      const deadline = Math.min(nativeDeadline, requestedAt + lifetime);
+      const value = {
+        ...model,
+        pricing_freshness: {
+          captured_at: freshness?.captured_at ?? null,
+          refresh_after_ms: lifetime,
+          expires_at: new Date(
+            Number.isFinite(deadline) ? deadline : requestedAt,
+          ).toISOString(),
+        },
+      };
+      return Number.isFinite(deadline) && deadline > receivedAt
+        ? value
+        : withoutCurrentPrices(value);
+    });
+  }
+  function scheduleCurrentPrices() {
+    const deadlines = models.value.map((model) =>
+      Date.parse(model.pricing_freshness?.expires_at ?? ""),
+    );
+    const deadline = Math.min(...deadlines);
+    // A late/zero-budget response stays unknown and gets a bounded fresh read.
+    scheduleModelPriceRefresh(
+      Number.isFinite(deadline) && deadline > Date.now()
+        ? deadline - Date.now()
+        : 1000,
+    );
   }
   async function loadModels(
     options: { silent?: boolean; cached?: boolean } = {},
   ): Promise<boolean> {
+    if (disposed) return false;
+    const requestedAt = Date.now();
     const connection = activeConnection.value;
     const capturedScope = scope.value;
     const generation = ++modelGeneration;
@@ -455,18 +885,60 @@ export const useOrbitStore = defineStore("orbit", () => {
         return false;
       // Panel scopes this catalog to the authenticated account and selected node.
       // A unified key's legacy provider label does not restrict model access.
-      models.value = result;
+      models.value = currentModels(
+        result,
+        requestedAt,
+        options.cached === true,
+      );
+      if (!options.cached) scheduleCurrentPrices();
       return true;
     } catch (error) {
-      if (
-        !options.silent &&
-        generation === modelGeneration &&
-        capturedScope === scope.value
-      )
-        report(error);
+      if (generation === modelGeneration && capturedScope === scope.value) {
+        if (!options.silent) report(error);
+        if (!options.cached) {
+          expireCurrentPrices();
+          scheduleModelPriceRefresh(30_000);
+        }
+      }
       return false;
     } finally {
       if (generation === modelGeneration) modelsLoading.value = false;
+    }
+  }
+  async function callWithAccountFreshness<K extends keyof IpcCommands>(
+    command: K,
+    request: IpcCommands[K]["args"],
+  ): Promise<IpcCommands[K]["result"]> {
+    // These native operations refresh account data and can emit self.changed()
+    // before invoke resolves. Track their whole IPC lifetime at every call site.
+    const readsAccount = [
+      "bootstrap",
+      "refresh_account",
+      "apply_client_config",
+      "mutate_api_key",
+      "recover_api_key_operation",
+    ].includes(command);
+    const id = (request as { connection_id?: string }).connection_id;
+    const connection = id
+      ? state.value.connections.find((row) => row.id === id)
+      : activeConnection.value;
+    const read = readsAccount ? ++packageReadSequence : undefined;
+    if (read !== undefined)
+      pendingPackageReads.set(read, {
+        account: connection
+          ? `${connection.panel_origin}/${connection.account_id}`
+          : null,
+        started: packageReadStart(),
+      });
+    try {
+      const result = await call(command, request);
+      if (read !== undefined && result !== null && typeof result === "object") {
+        const started = pendingPackageReads.get(read)?.started;
+        if (started !== undefined) packageReplyStarts.set(result, started);
+      }
+      return result;
+    } finally {
+      if (read !== undefined) pendingPackageReads.delete(read);
     }
   }
   async function perform<K extends keyof IpcCommands>(
@@ -485,7 +957,8 @@ export const useOrbitStore = defineStore("orbit", () => {
     if (busy.value.has(key)) return undefined;
     busy.value.add(key);
     try {
-      return await call(command, request);
+      const result = await callWithAccountFreshness(command, request);
+      return result;
     } catch (error) {
       if (options.onError) options.onError(error);
       else if (!options.silent) report(error);
@@ -583,6 +1056,17 @@ export const useOrbitStore = defineStore("orbit", () => {
     return initPromise;
   }
   function dispose() {
+    disposed = true;
+    modelGeneration++;
+    modelScopeGeneration++;
+    clearModelPriceTimer();
+    ++packageGeneration;
+    clearTimeout(packageTimer);
+    packagesFresh.value = false;
+    if (typeof window !== "undefined")
+      window.removeEventListener("focus", resumePackages);
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", resumePackages);
     clearNotice();
     unsubscribe?.();
     unsubscribe = undefined;
@@ -591,6 +1075,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     unsubscribeAuthorization?.();
     unsubscribeAuthorization = undefined;
   }
+  onScopeDispose(dispose);
   async function login() {
     if (!native.value || !canLogin.value || loginAttempt || loginPending.value)
       return undefined;
@@ -835,6 +1320,8 @@ export const useOrbitStore = defineStore("orbit", () => {
     loginExpiresAt,
     loginRequestId,
     account,
+    sessionPackages,
+    refreshPackages,
     activeConnection,
     canLogin,
     scope,
@@ -852,6 +1339,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     acceptAuthorization,
     loadModels,
     perform,
+    callWithAccountFreshness,
     refresh,
     refreshData,
     initialize,

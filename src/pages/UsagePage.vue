@@ -15,6 +15,7 @@ import {
 import OrbitIcon from "../components/OrbitIcon.vue";
 import OrbitSelect from "../components/OrbitSelect.vue";
 import StatusBadge from "../components/StatusBadge.vue";
+import UsagePackageConsumption from "../components/UsagePackageConsumption.vue";
 const store = useOrbitStore();
 const route = useRoute();
 const router = useRouter();
@@ -42,15 +43,28 @@ const currency = ref("");
 const hovered = ref<number | null>(null);
 const expanded = ref<string | null>(null);
 const recordsSection = ref<HTMLElement | null>(null);
+const recordsTable = ref<HTMLElement | null>(null);
+const recordsHeight = ref(0);
+const recordsSettling = ref(false);
 async function changeRecordsPage(cursor: string | null | undefined) {
   if (!cursor || recordsLoading.value) return;
-  if (!(await usage.loadRecords(cursor))) return;
+  // Hold the current height until new rows render so shorter pages cannot snap the scroll position.
+  recordsSettling.value = false;
+  recordsHeight.value = recordsTable.value?.getBoundingClientRect().height ?? 0;
+  await nextTick();
+  if (!(await usage.loadRecords(cursor))) {
+    recordsHeight.value = 0;
+    return;
+  }
   expanded.value = null;
   await nextTick();
+  recordsSettling.value = true;
+  recordsHeight.value = 0;
   const section = recordsSection.value;
   const content = section?.closest<HTMLElement>(".main-shell");
   if (!section || !content) return;
   content.scrollTo({
+    behavior: "smooth",
     top: Math.max(
       0,
       section.getBoundingClientRect().top -
@@ -60,15 +74,20 @@ async function changeRecordsPage(cursor: string | null | undefined) {
     ),
   });
 }
-const number = (value: number | undefined) =>
-  value === undefined ? "—" : value.toLocaleString(locale.value);
+function number(value: number | undefined) {
+  if (value === undefined) return "—";
+  const units = ["", "k", "M", "B"];
+  let unit = 0;
+  while (
+    unit < units.length - 1 &&
+    Math.abs(Number(value.toFixed(2))) >= 1000
+  ) {
+    value /= 1000;
+    unit++;
+  }
+  return `${value.toLocaleString(locale.value, { maximumFractionDigits: 2 })}${units[unit]}`;
+}
 const total = computed(() => summary.value?.summary);
-const pending = computed(() =>
-  total.value?.charges.reduce(
-    (count, charge) => count + charge.pending_count,
-    0,
-  ),
-);
 function money(charge: UsageMoney, known = false) {
   return formatMoney(
     {
@@ -137,8 +156,9 @@ const labels = computed(() =>
       ].filter((i) => i >= 0),
 );
 function axis(value: number) {
+  if (mode.value === "requests") return number(value);
   return value >= 1000000
-    ? `${(value / 1000000).toFixed(1)}m`
+    ? `${(value / 1000000).toFixed(1)}M`
     : value >= 1000
       ? `${(value / 1000).toFixed(1)}k`
       : value.toLocaleString(locale.value, { maximumFractionDigits: 3 });
@@ -210,7 +230,6 @@ function duration(value: number | null) {
         {{ t(apiKeyId ? "usage.keyScope" : "usage.scope") }}
       </p>
       <h1>{{ t("usage.title") }}</h1>
-      <p class="page-description">{{ t("usage.description") }}</p>
     </div>
     <button
       class="button secondary"
@@ -292,24 +311,20 @@ function duration(value: number | null) {
         <div class="usage-stat-label">
           {{ t("usage.requests") }}<OrbitIcon name="chart" :size="16" />
         </div>
-        <strong>{{ number(total?.requests) }}</strong>
-        <p>{{ t("usage.requestHint") }}</p>
+        <strong :title="total?.requests.toLocaleString(locale)">{{
+          number(total?.requests)
+        }}</strong>
       </article>
       <article class="usage-stat">
         <div class="usage-stat-label">
           {{ t("usage.tokens") }}<OrbitIcon name="spark" :size="16" />
         </div>
         <strong
-          >{{ quantity(total?.usage.tokens.total)
-          }}<span
-            v-if="total?.usage.tokens.total.status === 'partial'"
-            class="usage-partial"
-            >{{ t("usage.partial") }}</span
-          ></strong
+          :title="total?.usage.tokens.total.value?.toLocaleString(locale)"
+          >{{ quantity(total?.usage.tokens.total) }}</strong
         >
-        <p>{{ t("usage.tokenHint") }}</p>
       </article>
-      <article class="usage-stat usage-stat-accent">
+      <article class="usage-stat">
         <div class="usage-stat-label">
           {{ t("usage.spend") }}<OrbitIcon name="file" :size="16" />
         </div>
@@ -319,17 +334,6 @@ function duration(value: number | null) {
           class="usage-money"
           >{{ money(charge, true) }}</strong
         ><strong v-if="!total?.charges.length">—</strong>
-        <p>{{ t("usage.spendHint") }}</p>
-      </article>
-      <article class="usage-stat">
-        <div class="usage-stat-label">
-          {{ t("usage.pending") }}<OrbitIcon name="clock" :size="16" />
-        </div>
-        <strong
-          >{{ number(pending)
-          }}<span v-if="pending && pending > 0" class="usage-pending-dot"></span
-        ></strong>
-        <p>{{ t("usage.pendingHint") }}</p>
       </article>
     </section>
     <section class="usage-panel usage-trend" :aria-busy="summaryLoading">
@@ -469,9 +473,6 @@ function duration(value: number | null) {
           </div>
         </div>
       </div>
-      <p class="usage-panel-footnote">
-        <span class="usage-legend-dot"></span>{{ t("usage.aggregationHint") }}
-      </p>
     </section>
     <section
       ref="recordsSection"
@@ -481,7 +482,6 @@ function duration(value: number | null) {
       <div class="usage-panel-heading">
         <div>
           <h2>{{ t("usage.records") }}</h2>
-          <p>{{ t("usage.recordsHint") }}</p>
         </div>
         <div class="usage-outcome">
           <OrbitSelect
@@ -507,8 +507,13 @@ function duration(value: number | null) {
         {{ t("usage.cursorReset") }}
       </p>
       <div
+        ref="recordsTable"
         class="usage-table-scroll"
-        :class="{ 'usage-updating': recordsLoading }"
+        :class="{
+          'usage-updating': recordsLoading,
+          'usage-table-settling': recordsSettling,
+        }"
+        :style="{ minHeight: `${recordsHeight}px` }"
         tabindex="0"
         :aria-label="t('usage.records')"
       >
@@ -549,14 +554,16 @@ function duration(value: number | null) {
                     "
                   />
                 </td>
-                <td class="usage-quantity">
+                <td
+                  class="usage-quantity"
+                  :title="
+                    record.usage.tokens.total.value?.toLocaleString(locale)
+                  "
+                >
                   {{ quantity(record.usage.tokens.total)
                   }}<small v-if="record.usage.image_count?.value != null"
                     >{{ number(record.usage.image_count.value) }}
                     {{ t("usage.images") }}</small
-                  ><small
-                    v-else-if="record.usage.tokens.total.status === 'partial'"
-                    >{{ t("usage.partial") }}</small
                   >
                 </td>
                 <td class="usage-charge">
@@ -610,9 +617,15 @@ function duration(value: number | null) {
                       :key="item.key"
                     >
                       <dt>{{ t(`usage.${item.key}` as MessageKey) }}</dt>
-                      <dd>{{ quantity(item.quantity) }}</dd>
+                      <dd :title="item.quantity?.value?.toLocaleString(locale)">
+                        {{ quantity(item.quantity) }}
+                      </dd>
                     </div>
                   </dl>
+                  <UsagePackageConsumption
+                    v-if="record.package_consumption"
+                    :consumption="record.package_consumption"
+                  />
                   <p v-if="record.result_note" class="field-hint">
                     {{ record.result_note }}
                   </p>
@@ -628,7 +641,6 @@ function duration(value: number | null) {
         <p v-if="!recordsLoading">{{ t("usage.emptyHint") }}</p>
       </div>
       <div class="usage-pagination">
-        <span>{{ t("usage.filterHint") }}</span>
         <div>
           <button
             class="button ghost"

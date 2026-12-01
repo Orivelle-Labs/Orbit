@@ -118,6 +118,11 @@ export type ImageSizeConstraints = {
   max_pixels: number;
   max_aspect_ratio: number;
 };
+export type PricingFreshnessView = {
+  captured_at: string | null;
+  refresh_after_ms: number;
+  expires_at: string;
+};
 export type AccountView = {
   id: string;
   label: string;
@@ -125,12 +130,139 @@ export type AccountView = {
   updated_at: string | null;
   member: boolean;
   wallet: Money | null;
+  session_packages?: SessionPackageStatusView[];
+  session_package_freshness?: PricingFreshnessView | null;
+  session_package_scope?: string | null;
   budget: {
     available: Money;
     limit: Money | null;
     mode: string;
     period: string | null;
   } | null;
+};
+export type SessionPackageStatusView = {
+  contract?:
+    | "session-packages-v1"
+    | "session-packages-v2"
+    | "session-packages-v3"
+    | "session-packages-postpaid-status-v1"
+    | "image-count-packages-v1"
+    | null;
+  api_key_id: string;
+  binding_revision: number;
+  order_id: string | null;
+  name: string | null;
+  state: string;
+  kind:
+    | "tokens"
+    | "amount"
+    | "rate"
+    | "periodic_tokens"
+    | "images"
+    | "exclusive_account"
+    | null;
+  budget_basis?: "image_count_only_v1" | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  remaining_tokens: number | null;
+  remaining_amount: Money | null;
+  reserved_tokens: number | null;
+  reserved_amount: Money | null;
+  concurrency: number | null;
+  rpm: number | null;
+  available_concurrency?: number | null;
+  remaining_rpm?: number | null;
+  reserved_generations?: number | null;
+  reason?: string | null;
+  next_step?: string | null;
+  retry_at?: string | null;
+  payg_fallback?: boolean | null;
+  models?: Array<{
+    id: string;
+    slug: string;
+    display_name: string;
+    image_stream_identity_contract?: "indexed-finals-v1" | null;
+  }>;
+  period?: PackagePeriodView | null;
+  window?: PackageWindowView | null;
+  images?: {
+    standard: PackageImageQuotaView | null;
+    advanced: PackageImageQuotaView | null;
+  } | null;
+  review?: { generations: number; tokens: number; images: number } | null;
+  chain?: {
+    id: string;
+    current_order_id: string;
+    pending: Array<{ order_id: string; starts_at: string; ends_at: string }>;
+  } | null;
+  exclusive?: ExclusiveAccountView | null;
+  g02_postpaid?: G02PostpaidView | null;
+};
+export type G02PostpaidView = {
+  contract: "session-packages-postpaid-v1";
+  features: ["automatic_compaction", "hosted_tools"];
+  max_concurrent_tasks: 1;
+};
+export type ExclusiveAccountView = {
+  contract: "exclusive-account-v1";
+  order_revision: number;
+  assignment_revision: number | null;
+  assignment_delivered?: boolean | null;
+  state: string;
+  delivered_at: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  remaining_seconds: number | null;
+  upstream_usage: {
+    status: "current" | "stale" | "unavailable" | "historical" | "failed";
+    read_at: string | null;
+    updated_at: string | null;
+    windows: Array<{
+      id: string;
+      label: string;
+      used_percent: number | null;
+      resets_at: string | null;
+      window_seconds: number | null;
+    }>;
+  };
+  order_usage: {
+    requests: number;
+    tokens: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    unknown_requests: number;
+  };
+  segments: Array<{
+    assignment_revision: number;
+    starts_at: string;
+    ends_at: string | null;
+    requests: number;
+    tokens: number | null;
+  }>;
+};
+export type PackagePeriodView = {
+  id: string;
+  index: number;
+  starts_at: string;
+  ends_at: string;
+  limit: number | null;
+  consumed: number;
+  reserved: number;
+  remaining: number | null;
+};
+export type PackageWindowView = Omit<
+  PackagePeriodView,
+  "limit" | "remaining"
+> & {
+  limit: number;
+  remaining: number;
+  next_recovery_at: string | null;
+};
+export type PackageImageQuotaView = {
+  limit: number;
+  consumed: number;
+  reserved: number;
+  remaining: number;
 };
 export type SessionView = {
   status:
@@ -158,6 +290,7 @@ export type ConnectionView = {
   provider_id: string;
   revision: number;
   credential_revision: string | null;
+  api_key_id?: string | null;
   permission_state: "allowed" | "readonly" | "unavailable";
 };
 export type NodeView = {
@@ -260,6 +393,11 @@ export type ModelView = {
   image_parameters: ImageParameterConstraints | null;
   image_api_parameters?: ImageApiParameters | null;
   sales_price: PriceView | null;
+  pricing_freshness?: {
+    captured_at: string | null;
+    refresh_after_ms: number;
+    expires_at: string;
+  } | null;
   official_price: PriceView | null;
 };
 export type ImageApiParameters = {
@@ -341,6 +479,7 @@ export type TaskView = {
     | "waiting"
     | "saving"
     | "completed"
+    | "partially_completed"
     | "save_failed"
     | "cancelled"
     | "failed"

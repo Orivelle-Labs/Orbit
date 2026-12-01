@@ -382,15 +382,17 @@ function taskLabel(task: TaskView) {
       ? "images.saveFailed"
       : task.state === "completed"
         ? "images.completed"
-        : task.state === "failed"
-          ? "images.failed"
-          : task.state === "cancelled"
-            ? "images.cancelled"
-            : task.state === "unconfirmed"
-              ? "images.unconfirmed"
-              : task.state === "saving"
-                ? "images.saving"
-                : "images.waiting",
+        : task.state === "partially_completed"
+          ? "images.partiallyCompleted"
+          : task.state === "failed"
+            ? "images.failed"
+            : task.state === "cancelled"
+              ? "images.cancelled"
+              : task.state === "unconfirmed"
+                ? "images.unconfirmed"
+                : task.state === "saving"
+                  ? "images.saving"
+                  : "images.waiting",
   );
 }
 function taskTone(task: TaskView) {
@@ -398,7 +400,9 @@ function taskTone(task: TaskView) {
     ? ("success" as const)
     : task.state === "failed" || task.state === "save_failed"
       ? ("error" as const)
-      : task.state === "unconfirmed" || task.state === "cancelled"
+      : task.state === "unconfirmed" ||
+          task.state === "partially_completed" ||
+          task.state === "cancelled"
         ? ("warning" as const)
         : ("neutral" as const);
 }
@@ -1185,6 +1189,15 @@ function copyLabel(image: HistoryImage) {
               >{{ elapsed }} {{ t("common.seconds") }}</span
             >
           </div>
+          <p
+            v-if="activeTask.state === 'partially_completed'"
+            class="field-hint"
+            data-image-partial-results
+          >
+            {{ t("images.savedCount") }} · {{ resultImages.length }}/{{
+              activeTask.parameters.n ?? 1
+            }}
+          </p>
           <p v-if="activeTask.error" class="error-text" role="alert">
             {{
               imageFailureMessage(

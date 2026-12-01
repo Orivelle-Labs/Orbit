@@ -1,0 +1,415 @@
+{
+  "inference_keys": [
+    {
+      "api_key_id": "01m8kv5kwq5r9ykw44jpaqmr2g"
+    },
+    {
+      "api_key_id": "01m8kv5kxf3r8wtcw0q0xdxsdw"
+    },
+    {
+      "api_key_id": "01m8kv5ky5hb0gkjqvwzr1e14s"
+    },
+    {
+      "api_key_id": "01m8kv5kytjz1b02c9gbyjdaj1"
+    },
+    {
+      "api_key_id": "01m8kv5kzfsqay14hhf2xtfhzq"
+    },
+    {
+      "api_key_id": "01m8kv5m05rc6bsqz7knrbvvfm"
+    }
+  ],
+  "session_packages": [
+    {
+      "contract": "session-packages-v2",
+      "api_key_id": "01m8kv5kwq5r9ykw44jpaqmr2g",
+      "binding_revision": 1,
+      "review": {
+        "generations": 0,
+        "tokens": 0,
+        "images": 0
+      },
+      "chain": {
+        "id": "01m8kv5kx1y1t23j5e2qfpjny6",
+        "current_order_id": "01m8kv5kx1y1t23j5e2qfpjny6",
+        "pending": []
+      },
+      "period": {
+        "id": "01m8kv5kx1y1t23j5e2qfpjny6",
+        "index": 0,
+        "starts_at": "2026-11-29T14:25:59.713323Z",
+        "ends_at": "2026-11-29T15:25:59.713323Z",
+        "limit": 4400,
+        "consumed": 0,
+        "reserved": 0,
+        "remaining": 4400
+      },
+      "window": null,
+      "reason": "active",
+      "next_step": "\u4f7f\u7528\u5f53\u524d\u5957\u9910\uff1b\u53ef\u5728\u4f18\u60e0\u6d3b\u52a8\u7ba1\u7406\u7ed1\u5b9a\u3002",
+      "retry_at": null,
+      "order_id": "01m8kv5kx1y1t23j5e2qfpjny6",
+      "version_id": "01m8kv5kwyq9dgpkkv1hqtcpg3",
+      "name": "Synthetic fixed session",
+      "state": "active",
+      "kind": "periodic_tokens",
+      "currency": "USD",
+      "starts_at": "2026-11-29T14:25:59.713323Z",
+      "ends_at": "2026-11-29T15:25:59.713323Z",
+      "remaining": {
+        "tokens": 4400,
+        "amount": null,
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": 1000,
+      "max_output_tokens": 100,
+      "sources": ["openai_api"],
+      "model_ids": ["01m8kv5kwjncfdp8r3xwf169n1"],
+      "models": [
+        {
+          "id": "01m8kv5kwjncfdp8r3xwf169n1",
+          "slug": "subaccount-billing-01m8kv5kwgc0yce5075z0vdhgn",
+          "display_name": "Synthetic billing model"
+        }
+      ],
+      "payg_fallback": false
+    },
+    {
+      "contract": "session-packages-v2",
+      "api_key_id": "01m8kv5kxf3r8wtcw0q0xdxsdw",
+      "binding_revision": 1,
+      "review": {
+        "generations": 0,
+        "tokens": 0,
+        "images": 0
+      },
+      "chain": {
+        "id": "01m8kv5kxqvrwty6n25jpz69et",
+        "current_order_id": "01m8kv5kxqvrwty6n25jpz69et",
+        "pending": []
+      },
+      "period": {
+        "id": "01m8kv5kxqvrwty6n25jpz69et",
+        "index": 0,
+        "starts_at": "2026-11-29T14:25:59.735588Z",
+        "ends_at": "2026-11-29T15:25:59.735588Z",
+        "limit": null,
+        "consumed": 0,
+        "reserved": 0,
+        "remaining": null
+      },
+      "window": {
+        "id": "f9b91e6b38147da417f705b2f804a37c18ca0c657ba51dad05ef8e939df44ca1",
+        "index": 0,
+        "starts_at": "2026-11-29T14:25:59.735588Z",
+        "ends_at": "2026-11-29T14:26:59.735588Z",
+        "limit": 2200,
+        "consumed": 0,
+        "reserved": 0,
+        "remaining": 2200,
+        "next_recovery_at": "2026-11-29T14:26:59.735588Z"
+      },
+      "reason": "active",
+      "next_step": "\u4f7f\u7528\u5f53\u524d\u5957\u9910\uff1b\u53ef\u5728\u4f18\u60e0\u6d3b\u52a8\u7ba1\u7406\u7ed1\u5b9a\u3002",
+      "retry_at": null,
+      "order_id": "01m8kv5kxqvrwty6n25jpz69et",
+      "version_id": "01m8kv5kxmsqnf59ywr81wsvw7",
+      "name": "Synthetic fixed session",
+      "state": "active",
+      "kind": "periodic_tokens",
+      "currency": "USD",
+      "starts_at": "2026-11-29T14:25:59.735588Z",
+      "ends_at": "2026-11-29T15:25:59.735588Z",
+      "remaining": {
+        "tokens": null,
+        "amount": null,
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": 1000,
+      "max_output_tokens": 100,
+      "sources": ["openai_api"],
+      "model_ids": ["01m8kv5kxb2zf46egzcdkebh8q"],
+      "models": [
+        {
+          "id": "01m8kv5kxb2zf46egzcdkebh8q",
+          "slug": "subaccount-billing-01m8kv5kxaj1te42ejs6tv4xr5",
+          "display_name": "Synthetic billing model"
+        }
+      ],
+      "payg_fallback": false
+    },
+    {
+      "contract": "session-packages-v2",
+      "api_key_id": "01m8kv5ky5hb0gkjqvwzr1e14s",
+      "binding_revision": 1,
+      "review": {
+        "generations": 0,
+        "tokens": 0,
+        "images": 0
+      },
+      "chain": {
+        "id": "01m8kv5kydn4mg0rcbj3mknb4n",
+        "current_order_id": "01m8kv5kydn4mg0rcbj3mknb4n",
+        "pending": []
+      },
+      "period": {
+        "id": "01m8kv5kydn4mg0rcbj3mknb4n",
+        "index": 0,
+        "starts_at": "2026-11-29T14:25:59.757774Z",
+        "ends_at": "2026-11-29T15:25:59.757774Z",
+        "limit": 4400,
+        "consumed": 0,
+        "reserved": 0,
+        "remaining": 4400
+      },
+      "window": {
+        "id": "177c1382e32d6ae42852e1881c2d2c4595e3c6928fbe98a02c6f005520b151e4",
+        "index": 0,
+        "starts_at": "2026-11-29T14:25:59.757774Z",
+        "ends_at": "2026-11-29T14:26:59.757774Z",
+        "limit": 2200,
+        "consumed": 0,
+        "reserved": 0,
+        "remaining": 2200,
+        "next_recovery_at": "2026-11-29T14:26:59.757774Z"
+      },
+      "reason": "active",
+      "next_step": "\u4f7f\u7528\u5f53\u524d\u5957\u9910\uff1b\u53ef\u5728\u4f18\u60e0\u6d3b\u52a8\u7ba1\u7406\u7ed1\u5b9a\u3002",
+      "retry_at": null,
+      "order_id": "01m8kv5kydn4mg0rcbj3mknb4n",
+      "version_id": "01m8kv5kybg2t24d0b0g0vhwnc",
+      "name": "Synthetic fixed session",
+      "state": "active",
+      "kind": "periodic_tokens",
+      "currency": "USD",
+      "starts_at": "2026-11-29T14:25:59.757774Z",
+      "ends_at": "2026-11-29T15:25:59.757774Z",
+      "remaining": {
+        "tokens": 4400,
+        "amount": null,
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": 1000,
+      "max_output_tokens": 100,
+      "sources": ["openai_api"],
+      "model_ids": ["01m8kv5ky1jsnwzvref6hrshps"],
+      "models": [
+        {
+          "id": "01m8kv5ky1jsnwzvref6hrshps",
+          "slug": "subaccount-billing-01m8kv5ky0n9vw61yv45nc04y8",
+          "display_name": "Synthetic billing model"
+        }
+      ],
+      "payg_fallback": false
+    },
+    {
+      "contract": "session-packages-v2",
+      "api_key_id": "01m8kv5kytjz1b02c9gbyjdaj1",
+      "binding_revision": 1,
+      "review": {
+        "generations": 0,
+        "tokens": 0,
+        "images": 0
+      },
+      "chain": {
+        "id": "01m8kv5kz36ye8r8hy1p88kpsw",
+        "current_order_id": "01m8kv5kz36ye8r8hy1p88kpsw",
+        "pending": []
+      },
+      "images": {
+        "standard": {
+          "limit": 8,
+          "consumed": 0,
+          "reserved": 0,
+          "remaining": 8
+        },
+        "advanced": null
+      },
+      "reason": "active",
+      "next_step": "\u4f7f\u7528\u5f53\u524d\u5957\u9910\uff1b\u53ef\u5728\u4f18\u60e0\u6d3b\u52a8\u7ba1\u7406\u7ed1\u5b9a\u3002",
+      "retry_at": null,
+      "order_id": "01m8kv5kz36ye8r8hy1p88kpsw",
+      "version_id": "01m8kv5kz0f3cmz1xxye0c1zda",
+      "name": "Synthetic fixed session",
+      "state": "active",
+      "kind": "images",
+      "currency": "USD",
+      "starts_at": "2026-11-29T14:25:59.779607Z",
+      "ends_at": "2026-11-29T15:25:59.779607Z",
+      "remaining": {
+        "tokens": null,
+        "amount": null,
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": null,
+      "max_output_tokens": null,
+      "sources": ["codex_images"],
+      "model_ids": ["01m8kv5kyp4g7cwkvhf77gmfw0"],
+      "models": [
+        {
+          "id": "01m8kv5kyp4g7cwkvhf77gmfw0",
+          "slug": "subaccount-billing-01m8kv5kyngk9w8kmhcjnerwjc",
+          "display_name": "Synthetic billing model"
+        }
+      ],
+      "payg_fallback": false
+    },
+    {
+      "contract": "session-packages-v2",
+      "api_key_id": "01m8kv5kzfsqay14hhf2xtfhzq",
+      "binding_revision": 1,
+      "review": {
+        "generations": 0,
+        "tokens": 0,
+        "images": 0
+      },
+      "chain": {
+        "id": "01m8kv5kzrm29n9w3nmd6w2knb",
+        "current_order_id": "01m8kv5kzrm29n9w3nmd6w2knb",
+        "pending": []
+      },
+      "images": {
+        "standard": null,
+        "advanced": {
+          "limit": 8,
+          "consumed": 0,
+          "reserved": 0,
+          "remaining": 8
+        }
+      },
+      "reason": "active",
+      "next_step": "\u4f7f\u7528\u5f53\u524d\u5957\u9910\uff1b\u53ef\u5728\u4f18\u60e0\u6d3b\u52a8\u7ba1\u7406\u7ed1\u5b9a\u3002",
+      "retry_at": null,
+      "order_id": "01m8kv5kzrm29n9w3nmd6w2knb",
+      "version_id": "01m8kv5kznmndtn05p75b99yhb",
+      "name": "Synthetic fixed session",
+      "state": "active",
+      "kind": "images",
+      "currency": "USD",
+      "starts_at": "2026-11-29T14:25:59.800100Z",
+      "ends_at": "2026-11-29T15:25:59.800100Z",
+      "remaining": {
+        "tokens": null,
+        "amount": null,
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": null,
+      "max_output_tokens": null,
+      "sources": ["codex_images"],
+      "model_ids": ["01m8kv5kzct49qs69nzprb8z5a"],
+      "models": [
+        {
+          "id": "01m8kv5kzct49qs69nzprb8z5a",
+          "slug": "subaccount-billing-01m8kv5kzba49f6q271zkxqa67",
+          "display_name": "Synthetic billing model"
+        }
+      ],
+      "payg_fallback": false
+    },
+    {
+      "contract": "session-packages-v2",
+      "api_key_id": "01m8kv5m05rc6bsqz7knrbvvfm",
+      "binding_revision": 1,
+      "review": {
+        "generations": 0,
+        "tokens": 0,
+        "images": 0
+      },
+      "chain": {
+        "id": "01m8kv5m0gvynhrm4zn1jgcc8y",
+        "current_order_id": "01m8kv5m0gvynhrm4zn1jgcc8y",
+        "pending": []
+      },
+      "images": {
+        "standard": {
+          "limit": 8,
+          "consumed": 0,
+          "reserved": 0,
+          "remaining": 8
+        },
+        "advanced": {
+          "limit": 8,
+          "consumed": 0,
+          "reserved": 0,
+          "remaining": 8
+        }
+      },
+      "reason": "active",
+      "next_step": "\u4f7f\u7528\u5f53\u524d\u5957\u9910\uff1b\u53ef\u5728\u4f18\u60e0\u6d3b\u52a8\u7ba1\u7406\u7ed1\u5b9a\u3002",
+      "retry_at": null,
+      "order_id": "01m8kv5m0gvynhrm4zn1jgcc8y",
+      "version_id": "01m8kv5m0dy6xywcep14kx3n4r",
+      "name": "Synthetic fixed session",
+      "state": "active",
+      "kind": "images",
+      "currency": "USD",
+      "starts_at": "2026-11-29T14:25:59.824282Z",
+      "ends_at": "2026-11-29T15:25:59.824282Z",
+      "remaining": {
+        "tokens": null,
+        "amount": null,
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": null,
+      "max_output_tokens": null,
+      "sources": ["codex_images"],
+      "model_ids": ["01m8kv5m01kk8k26m56phgr90g"],
+      "models": [
+        {
+          "id": "01m8kv5m01kk8k26m56phgr90g",
+          "slug": "subaccount-billing-01m8kv5m00rv238snv3a40s5th",
+          "display_name": "Synthetic billing model"
+        }
+      ],
+      "payg_fallback": false
+    }
+  ]
+}

@@ -810,7 +810,6 @@ fn parse_result(bytes: &[u8], maximum_results: u8, api: bool) -> Result<ImageRes
     }
     if response.data.is_empty()
         || response.data.len() > maximum_results.min(if api { 10 } else { 5 }) as usize
-        || api && response.data.len() != maximum_results as usize
     {
         return Err(fail("invalid_image_response"));
     }
@@ -894,7 +893,24 @@ pub fn generation_failure(status: u16, bytes: &[u8]) -> crate::error::PublicErro
                 | "api_key_spending_limit_exceeded"
                 | "invalid_image_response"
                 | "image_response_incomplete"
-        )
+                | "session_package_period_capacity_unavailable"
+                | "session_package_window_capacity_unavailable"
+                | "session_package_image_capacity_unavailable"
+                | "session_package_image_tier_not_covered"
+                | "session_package_image_stream_identity_unavailable"
+                | "session_package_review_required"
+                | "session_package_model_not_covered"
+                | "session_package_model_binding_changed"
+                | "session_package_not_authorized"
+                | "session_package_not_started"
+                | "session_package_expired"
+                | "session_package_exhausted"
+                | "session_package_budget_insufficient"
+                | "session_package_generation_in_flight"
+                | "session_package_rate_limited"
+                | "session_package_path_unsupported"
+                | "session_package_edge_upgrade_required"
+        ) || matches!(status, 400 | 401 | 403 | 409 | 422 | 426) && exclusive_preflight_code(code)
     });
     fail(safe.unwrap_or(match status {
         400 | 413 | 415 | 422 => "invalid_image_request",
@@ -903,6 +919,28 @@ pub fn generation_failure(status: u16, bytes: &[u8]) -> crate::error::PublicErro
         426 => "image_parameters_upgrade_required",
         _ => "generation_response_failed",
     }))
+}
+/// Only the authenticated Edge's initial non-success JSON response can prove
+/// these pre-send rejections. SSE error frames use status 502 and do not enter
+/// this branch, so a sent/unknown generation remains unconfirmed.
+pub(crate) fn exclusive_preflight_code(code: &str) -> bool {
+    matches!(
+        code,
+        "exclusive_account_unavailable"
+            | "exclusive_account_source_conflict"
+            | "exclusive_account_health_unavailable"
+            | "exclusive_account_model_unavailable"
+            | "exclusive_account_identity_changed"
+            | "exclusive_account_draining"
+            | "exclusive_account_reserved"
+            | "exclusive_account_member_forbidden"
+            | "exclusive_account_assignment_changed"
+            | "exclusive_account_handover_incomplete"
+            | "exclusive_account_final_binding_changed"
+            | "exclusive_account_image_stream_identity_unavailable"
+            | "exclusive_image_stream_unavailable"
+            | "exclusive_account_edge_upgrade_required"
+    )
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingImage {
@@ -1403,12 +1441,26 @@ mod tests {
             generation_failure(429, br#"{"error":{"code":"unknown_private_code"}}"#).code,
             "image_rate_limited"
         );
+        let rejection = br#"{"error":{"code":"exclusive_account_assignment_changed","message":"PRIVATE_ACCOUNT_PROVIDER_TEXT"}}"#;
+        let denied = generation_failure(409, rejection);
+        assert_eq!(denied.code, "exclusive_account_assignment_changed");
+        assert!(!denied.message.contains("PRIVATE_ACCOUNT"));
+        // SSE error frames use 502: an exclusive-looking code after a send
+        // cannot falsely turn an unknown generation into a pre-send failure.
+        assert_eq!(
+            generation_failure(502, rejection).code,
+            "generation_response_failed"
+        );
+        assert!(!exclusive_preflight_code(
+            "exclusive_account_sensitive_evidence"
+        ));
     }
     #[test]
     fn full_request_includes_base64_and_utf8_prompt_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let connection = ConnectionView {
+            api_key_id: None,
             id: uuid(),
             label: "fixture".into(),
             panel_origin: "https://panel.test".into(),
@@ -1538,6 +1590,7 @@ mod tests {
         settings.preview_cache_limit_bytes = 1024;
         store.put("settings", "local", "local", &settings).unwrap();
         let connection = ConnectionView {
+            api_key_id: None,
             id: uuid(),
             label: "synthetic".into(),
             panel_origin: "https://fixture.example.test".into(),

@@ -63,6 +63,103 @@ export type UsageRecord = {
   first_byte_duration_ms: number | null;
   charge_state: ChargeState;
   charges: UsageMoney[];
+  package_consumption?: PackageConsumption | null;
+  wallet_charge_amount?: string | null;
+};
+export type PackageConsumption = {
+  name?: string | null;
+  state: "settled" | "released" | "review" | "waived_unknown";
+  order_id: string;
+  kind:
+    | "tokens"
+    | "amount"
+    | "rate"
+    | "periodic_tokens"
+    | "images"
+    | "exclusive_account";
+  assignment_revision?: number | null;
+  budget_basis?: "image_count_only_v1" | null;
+  tokens: number | null;
+  amount: string | null;
+  currency: string;
+  wallet_charge: string;
+  period_id?: string | null;
+  window?: {
+    id: string;
+    index: number;
+    starts_at: string;
+    ends_at: string;
+  } | null;
+  image_tier?: "standard" | "advanced" | null;
+  images?: {
+    requested: number;
+    delivered: number;
+    failed: number;
+    unknown: number;
+  } | null;
+  reserved?: PackageConsumptionQuantity | null;
+  released?: PackageConsumptionQuantity | null;
+  review?: PackageConsumptionQuantity | null;
+  accounting_mode?: "postpaid_g02";
+  charged_tokens?: number | null;
+  charged_amount?: string | null;
+};
+function consumptionDecimal(value: unknown): string | null {
+  if (
+    typeof value !== "string" ||
+    value.length > 96 ||
+    !/^\d+(?:\.\d+)?$/.test(value)
+  )
+    return null;
+  const [whole = "", fraction = ""] = value.split(".");
+  return `${whole.replace(/^0+/, "") || "0"}.${fraction.replace(/0+$/, "")}`;
+}
+/** Explicit receipt facts only; a missing mode never enables deferred billing. */
+export function supportedPostpaidConsumption(
+  value: PackageConsumption,
+): boolean {
+  if (value.accounting_mode === undefined) {
+    return (
+      !("charged_tokens" in value) &&
+      !("charged_amount" in value) &&
+      value.state !== "waived_unknown"
+    );
+  }
+  if (
+    value.accounting_mode !== "postpaid_g02" ||
+    !["tokens", "amount", "rate", "periodic_tokens"].includes(value.kind) ||
+    !("charged_tokens" in value) ||
+    !("charged_amount" in value) ||
+    consumptionDecimal(value.wallet_charge) !== "0." ||
+    (value.charged_tokens !== null &&
+      (!Number.isSafeInteger(value.charged_tokens) ||
+        value.charged_tokens! < 0)) ||
+    (value.charged_amount !== null &&
+      consumptionDecimal(value.charged_amount) === null) ||
+    (value.tokens !== null &&
+      (!Number.isSafeInteger(value.tokens) || value.tokens < 0)) ||
+    (value.amount !== null && consumptionDecimal(value.amount) === null)
+  )
+    return false;
+  if (value.state === "review")
+    return value.charged_tokens === null && value.charged_amount === null;
+  if (value.state === "released" || value.state === "waived_unknown")
+    return (
+      value.charged_tokens === 0 &&
+      consumptionDecimal(value.charged_amount) === "0."
+    );
+  // Mixed successful/failed generations can have different aggregate actual
+  // and charged values. The client never recalculates the server's charge.
+  return (
+    value.state === "settled" &&
+    value.charged_tokens !== null &&
+    value.charged_amount !== null
+  );
+}
+export type PackageConsumptionQuantity = {
+  tokens: number;
+  amount: string;
+  images?: number | null;
 };
 export type UsagePage = {
   data: UsageRecord[];

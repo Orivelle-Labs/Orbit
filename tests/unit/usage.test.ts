@@ -63,6 +63,8 @@ function watchRecordsScroll() {
 describe("platform usage", () => {
   it("keeps large decimal amounts and different currencies separate", async () => {
     const data = usageSummary();
+    data.summary.requests = 1000;
+    data.summary.usage.tokens.total.value = 1_234_567;
     data.summary.charges = [
       {
         currency: "EUR",
@@ -86,19 +88,48 @@ describe("platform usage", () => {
     );
     show();
     await flushPromises();
-    const card = wrapper!.get(".usage-stat-accent");
+    const cards = wrapper!.findAll(".usage-stat");
+    expect(cards[0]!.get("strong").text()).toBe("1k");
+    expect(cards[0]!.get("strong").attributes("title")).toBe("1,000");
+    expect(cards[1]!.get("strong").text()).toBe("1.23M");
+    const card = cards[2]!;
     expect(card.findAll("strong")).toHaveLength(2);
     expect(card.text()).toContain("EUR 2.0000");
     expect(card.text()).toContain("USD 9,007,199,254,740,993.1235");
   });
 
-  it("lets read-only accounts query usage without a node or inference credential and preserves pending and exact money", async () => {
+  it("lets read-only accounts query compact usage without inference access and keeps pending charges in records", async () => {
     useOrbitStore().activeConnection!.node_id = null;
+    const data = usageSummary();
+    data.summary.requests = 12_345;
+    data.summary.usage.tokens.total = {
+      value: 1_234_567_890,
+      status: "partial",
+    };
+    bridge.call.mockImplementation((command, query) =>
+      command === "read_usage_summary"
+        ? data
+        : command === "list_usage_records"
+          ? usagePage(query)
+          : [],
+    );
     show();
     await flushPromises();
-    expect(wrapper!.findAll(".usage-stat")).toHaveLength(4);
+    const cards = wrapper!.findAll(".usage-stat");
+    expect(cards).toHaveLength(3);
+    expect(cards[0]!.get("strong").text()).toBe("12.35k");
+    expect(cards[1]!.get("strong").text()).toBe("1.23B");
+    expect(cards[1]!.get("strong").attributes("title")).toBe("1,234,567,890");
     expect(wrapper!.text()).toContain("当前账户 · 全部平台入口");
-    expect(wrapper!.text()).toContain("费用待确认");
+    expect(wrapper!.get(".usage-stat-grid").text()).not.toContain("费用待确认");
+    expect(wrapper!.find(".usage-stat-grid p").exists()).toBe(false);
+    expect(wrapper!.text()).not.toContain("部分已知");
+    expect(wrapper!.get(".usage-trend .usage-segment").text()).toContain(
+      "费用",
+    );
+    expect(wrapper!.get(".usage-trend .usage-segment").text()).not.toContain(
+      "已确认消费",
+    );
     expect(bridge.call).toHaveBeenCalledWith(
       "read_usage_summary",
       expect.objectContaining({
@@ -164,7 +195,10 @@ describe("platform usage", () => {
     await flushPromises();
     expect(wrapper!.get(".usage-table tbody").text()).not.toBe(firstPage);
     expect(wrapper!.find(".usage-detail-row").exists()).toBe(false);
-    expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 1034 });
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({
+      top: 1034,
+      behavior: "smooth",
+    });
     await buttons[0]!.trigger("click");
     await flushPromises();
     expect(bridge.call).toHaveBeenCalledTimes(2);
@@ -274,4 +308,48 @@ it("preserves legacy unspecified writes and shows separate TTL observations with
     missing.find((row) => row.key === "cacheWrite30m")?.quantity?.value,
   ).toBeNull();
   expect(missing.some((row) => row.key === "cacheWrite")).toBe(true);
+});
+
+it("consumes the frozen package name in actual usage record details without exposing order or period ids", async () => {
+  const page = usagePage();
+  page.data[0]!.charges = [
+    {
+      currency: "USD",
+      amount: "0.00000000",
+      known_amount: "0.00000000",
+      pending_count: 0,
+    },
+  ];
+  page.data[0]!.package_consumption = {
+    state: "settled",
+    order_id: "never-render-original-order-id",
+    name: "已购小额 Token 包",
+    kind: "tokens",
+    tokens: 512,
+    amount: "0.00512000",
+    currency: "USD",
+    wallet_charge: "0.00000000",
+    period_id: "never-render-original-period-id",
+  };
+  bridge.call.mockImplementation((command, query) =>
+    command === "read_usage_summary"
+      ? usageSummary(query)
+      : command === "list_usage_records"
+        ? page
+        : [],
+  );
+  show();
+  await flushPromises();
+  await wrapper!.get(".usage-table .icon-button").trigger("click");
+  expect(wrapper!.get(".usage-charge").text()).toBe("USD 0.0000");
+  expect(wrapper!.get(".usage-charge").findAll("span")).toHaveLength(1);
+  const consumption = wrapper!.get("[data-package-consumption]");
+  expect(consumption.get("[data-consumption-name]").text()).toContain(
+    "已购小额 Token 包",
+  );
+  expect(consumption.text()).toContain("512 Token");
+  expect(consumption.text()).not.toContain("never-render");
+  expect(consumption.text()).not.toContain("原订单");
+  expect(consumption.text()).not.toContain("钱包实扣");
+  expect(consumption.find("a").exists()).toBe(false);
 });

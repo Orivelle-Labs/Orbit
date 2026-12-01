@@ -1,5 +1,5 @@
-//! Bounded Images SSE reader. Previews are ephemeral; only a complete terminal
-//! stream can be passed to the ordinary local-save transaction.
+//! Bounded Images SSE reader. Previews are ephemeral. Complete final frames can
+//! be saved independently, without claiming anything about missing results.
 use crate::{
     dto::ImageParameters,
     error::{Result, fail},
@@ -119,7 +119,7 @@ impl ImageStream {
         let data = std::mem::take(&mut self.data);
         let name = std::mem::take(&mut self.name);
         if data == b"[DONE]" {
-            if self.completed.len() != self.expected || self.done {
+            if self.completed.is_empty() || self.completed.len() > self.expected || self.done {
                 return Err(fail("image_response_incomplete"));
             }
             self.done = true;
@@ -173,18 +173,35 @@ impl ImageStream {
         self.next = 0;
         Ok(None)
     }
-    pub fn finish(mut self) -> Result<Vec<u8>> {
+    pub fn finish(&mut self) -> Result<Vec<u8>> {
         if !self.buffer.is_empty() || !self.data.is_empty() {
             return Err(fail("image_response_incomplete"));
         }
-        if self.completed.len() != self.expected || self.expected == 0 || self.expected > 10 {
+        if self.completed.is_empty()
+            || self.completed.len() > self.expected
+            || self.expected == 0
+            || self.expected > 10
+            || self.completed.len() < self.expected && !self.done
+        {
+            return Err(fail("image_response_incomplete"));
+        }
+        self.completed_result()
+    }
+    /// Called only after an observed successful HTTP response is interrupted.
+    /// Completed frames remain artifacts; unobserved slots stay unconfirmed.
+    pub fn completed_result(&mut self) -> Result<Vec<u8>> {
+        if self.completed.is_empty()
+            || self.completed.len() > self.expected
+            || self.expected == 0
+            || self.expected > 10
+        {
             return Err(fail("image_response_incomplete"));
         }
         let mut payload = self
             .metadata
             .take()
             .ok_or_else(|| fail("image_response_incomplete"))?;
-        payload["data"] = Value::Array(self.completed);
+        payload["data"] = Value::Array(std::mem::take(&mut self.completed));
         serde_json::to_vec(&payload).map_err(|_| fail("invalid_image_response"))
     }
 }

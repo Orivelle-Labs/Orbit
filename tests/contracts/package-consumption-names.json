@@ -1,0 +1,23 @@
+{
+  "named": {
+    "state": "settled",
+    "order_id": "01J00000000000000000000001",
+    "kind": "tokens",
+    "tokens": 150,
+    "amount": "0.15000000",
+    "currency": "USD",
+    "wallet_charge": "0.00000000",
+    "breakdown": null,
+    "name": "已购小额 Token 包"
+  },
+  "legacy": {
+    "state": "settled",
+    "order_id": "01J00000000000000000000001",
+    "kind": "tokens",
+    "tokens": 150,
+    "amount": "0.15000000",
+    "currency": "USD",
+    "wallet_charge": "0.00000000",
+    "breakdown": null
+  }
+}

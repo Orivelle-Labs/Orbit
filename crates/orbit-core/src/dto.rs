@@ -44,6 +44,180 @@ pub struct AccountView {
     pub member: bool,
     pub wallet: Option<Money>,
     pub budget: Option<BudgetView>,
+    #[serde(default)]
+    pub session_packages: Vec<SessionPackageStatusView>,
+    #[serde(default)]
+    pub session_package_freshness: Option<PricingFreshnessView>,
+    #[serde(default)]
+    pub session_package_scope: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionPackageStatusView {
+    #[serde(default)]
+    pub contract: Option<String>,
+    pub api_key_id: String,
+    pub binding_revision: u64,
+    pub order_id: Option<String>,
+    pub name: Option<String>,
+    pub state: String,
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub budget_basis: Option<String>,
+    pub starts_at: Option<String>,
+    pub ends_at: Option<String>,
+    pub remaining_tokens: Option<u64>,
+    pub remaining_amount: Option<Money>,
+    pub reserved_tokens: Option<u64>,
+    pub reserved_amount: Option<Money>,
+    pub concurrency: Option<u64>,
+    pub rpm: Option<u64>,
+    #[serde(default)]
+    pub available_concurrency: Option<u64>,
+    #[serde(default)]
+    pub remaining_rpm: Option<u64>,
+    #[serde(default)]
+    pub reserved_generations: Option<u64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub next_step: Option<String>,
+    #[serde(default)]
+    pub retry_at: Option<String>,
+    #[serde(default)]
+    pub payg_fallback: Option<bool>,
+    #[serde(default)]
+    pub models: Vec<PackageModelView>,
+    #[serde(default)]
+    pub period: Option<PackagePeriodView>,
+    #[serde(default)]
+    pub window: Option<PackageWindowView>,
+    #[serde(default)]
+    pub images: Option<PackageImagesView>,
+    #[serde(default)]
+    pub review: Option<PackageReviewView>,
+    #[serde(default)]
+    pub chain: Option<PackageChainView>,
+    #[serde(default)]
+    pub exclusive: Option<ExclusiveAccountView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub g02_postpaid: Option<G02PostpaidView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct G02PostpaidView {
+    pub contract: String,
+    pub features: Vec<String>,
+    pub max_concurrent_tasks: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveAccountView {
+    #[serde(default)]
+    pub contract: String,
+    pub order_revision: u64,
+    pub assignment_revision: Option<u64>,
+    #[serde(default)]
+    pub assignment_delivered: Option<bool>,
+    pub state: String,
+    pub delivered_at: Option<String>,
+    pub starts_at: Option<String>,
+    pub ends_at: Option<String>,
+    pub remaining_seconds: Option<u64>,
+    pub upstream_usage: ExclusiveUpstreamUsageView,
+    pub order_usage: ExclusiveOrderUsageView,
+    pub segments: Vec<ExclusiveUsageSegmentView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveUpstreamUsageView {
+    pub status: String,
+    pub read_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub windows: Vec<ExclusiveUpstreamWindowView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveUpstreamWindowView {
+    pub id: String,
+    pub label: String,
+    pub used_percent: Option<f64>,
+    pub resets_at: Option<String>,
+    pub window_seconds: Option<u64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveOrderUsageView {
+    pub requests: u64,
+    pub tokens: Option<u64>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub unknown_requests: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExclusiveUsageSegmentView {
+    pub assignment_revision: u64,
+    pub starts_at: String,
+    pub ends_at: Option<String>,
+    pub requests: u64,
+    pub tokens: Option<u64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageModelView {
+    pub id: String,
+    pub slug: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub image_stream_identity_contract: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackagePeriodView {
+    pub id: String,
+    pub index: u64,
+    pub starts_at: String,
+    pub ends_at: String,
+    /// Explicit null means this period has no total-token constraint.
+    pub limit: Option<u64>,
+    pub consumed: u64,
+    pub reserved: u64,
+    pub remaining: Option<u64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageWindowView {
+    pub id: String,
+    pub index: u64,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub limit: u64,
+    pub consumed: u64,
+    pub reserved: u64,
+    pub remaining: u64,
+    pub next_recovery_at: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageImageQuotaView {
+    pub limit: u64,
+    pub consumed: u64,
+    pub reserved: u64,
+    pub remaining: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageImagesView {
+    pub standard: Option<PackageImageQuotaView>,
+    pub advanced: Option<PackageImageQuotaView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageReviewView {
+    pub generations: u64,
+    pub tokens: u64,
+    pub images: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackagePendingPeriodView {
+    pub order_id: String,
+    pub starts_at: String,
+    pub ends_at: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageChainView {
+    pub id: String,
+    pub current_order_id: String,
+    pub pending: Vec<PackagePendingPeriodView>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionView {
@@ -75,6 +249,9 @@ pub struct ConnectionView {
     pub provider_id: String,
     pub revision: u64,
     pub credential_revision: Option<String>,
+    /// Read-only current Key identity, never its credential material.
+    #[serde(default)]
+    pub api_key_id: Option<String>,
     pub permission_state: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -302,6 +479,13 @@ pub struct SvgParameters {
     pub reasoning: Option<SvgReasoning>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PricingFreshnessView {
+    pub captured_at: Option<String>,
+    pub refresh_after_ms: u64,
+    // Local absolute deadline, persisted unchanged across explicit cache reads.
+    pub expires_at: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelView {
     pub id: String,
     pub label: String,
@@ -323,6 +507,8 @@ pub struct ModelView {
     #[serde(default)]
     pub image_api_parameters: Option<ImageApiParameters>,
     pub sales_price: Option<PriceView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing_freshness: Option<PricingFreshnessView>,
     pub official_price: Option<PriceView>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

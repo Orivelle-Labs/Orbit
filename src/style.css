@@ -1772,13 +1772,13 @@ textarea::placeholder {
 }
 .usage-stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
   transition: opacity 0.15s;
 }
 .usage-stat {
-  min-height: 133px;
-  padding: 19px 20px 16px;
+  min-height: 110px;
+  padding: 19px 20px 20px;
   border: 1px solid var(--line);
   background: var(--surface);
   border-radius: 11px;
@@ -1796,7 +1796,7 @@ textarea::placeholder {
 }
 .usage-stat strong {
   display: block;
-  margin: 15px 0 9px;
+  margin: 15px 0 0;
   font-size: clamp(20px, 2.1vw, 28px);
   line-height: 1.1;
   letter-spacing: -0.035em;
@@ -1806,36 +1806,6 @@ textarea::placeholder {
 }
 .usage-stat strong.usage-money {
   font-size: clamp(18px, 1.9vw, 25px);
-}
-.usage-stat p {
-  font-size: 10px;
-  color: var(--muted);
-  margin: 0;
-  line-height: 1.6;
-}
-.usage-stat-accent {
-  background: linear-gradient(125deg, var(--accent-soft), var(--surface));
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
-}
-.usage-stat-accent strong {
-  color: var(--accent);
-}
-.usage-partial {
-  display: inline-block;
-  margin-left: 6px;
-  font-size: 9px;
-  color: var(--muted);
-  font-weight: 400;
-  letter-spacing: 0;
-  vertical-align: middle;
-}
-.usage-pending-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warning);
-  margin: 0 0 4px 8px;
 }
 .usage-updating {
   opacity: 0.5;
@@ -1969,13 +1939,6 @@ textarea::placeholder {
   margin: 0;
   padding: 6px 22px 17px;
 }
-.usage-legend-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex-shrink: 0;
-}
 .usage-outcome {
   width: 128px;
   flex-shrink: 0;
@@ -1986,6 +1949,9 @@ textarea::placeholder {
 }
 .usage-table-scroll {
   overflow-x: auto;
+}
+.usage-table-settling {
+  transition: min-height 0.3s ease;
 }
 .usage-table {
   width: 100%;
@@ -2078,7 +2044,7 @@ textarea::placeholder {
 }
 .usage-pagination {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 14px;
   align-items: center;
   border-top: 1px solid var(--line);
@@ -2167,9 +2133,6 @@ textarea::placeholder {
   font-size: 9px;
 }
 @media (max-width: 850px) {
-  .usage-stat-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .usage-stat strong {
     font-size: 25px;
   }
@@ -2184,6 +2147,9 @@ textarea::placeholder {
   }
 }
 @media (max-width: 500px) {
+  .usage-stat-grid {
+    grid-template-columns: 1fr;
+  }
   .usage-heading {
     align-items: flex-start;
   }
@@ -2199,9 +2165,6 @@ textarea::placeholder {
   }
   .usage-date-fields input {
     width: 112px;
-  }
-  .usage-pagination > span {
-    display: none;
   }
 }
 
