@@ -52,7 +52,7 @@ Token、调用费额度和并发限速分别显示对应单位；调用费保持
 原场次投影使用 `session-packages-v1`；周期及历史图像投影为 `session-packages-v2` 的 `periodic_tokens` / `images`。
 显式开通自动压缩与托管工具后付费的新商品版本使用独立 `session-packages-postpaid-status-v1` 投影，
 其中 `g02_postpaid` 必须精确声明 `session-packages-postpaid-v1`、两项功能及每单一个在途任务。
-旧合同、缺失声明或未知功能不推断开通；新合同额外允许订阅及 typed Responses 来源，旧来源闭集不变。
+旧合同、缺失声明或未知功能不推断开通。普通文本的 v1/v2 只读投影接纳 Panel 当前的 `openai_api`、`openai_subscription`、`deepseek_api`、`messages_api`、`sub2api_responses` 五种已知来源，继续按商品类型闭集校验；不从来源推断后付费，只有独立新状态合同与完整声明才表示开通。
 新图像次数使用精确 `image-count-packages-v1/kind=images/budget_basis=image_count_only_v1`，
 不接受缺失 basis、混合种类或未知合同作为免费/可用依据；用量记录也保留该 budget basis。
 原生 DTO、严格 mapper、IPC、store 和实际状态组件都保留以下只读事实：整期与固定短窗各自
@@ -133,14 +133,14 @@ revision 下推进到下一单；store 只接受更新捕获时刻、同一 chai
 不需要将模型能力伪改为 8k，也不要求商品总量必须容纳一次完整模型上下文。
 未采用下述后付费合同的普通请求，每次实际生成仍须在发送前取得原订单、原期窗及预算的硬预占。
 
-| 来源与请求 | 普通套餐的实际执行条件 |
-| --- | --- |
-| OpenAI API Responses HTTP JSON/SSE，包括 Codex 客户端使用 API 来源 | 同凭据官方计数绑定最终请求；完整、不可变输入及自定义函数可取得小于整模型上下文的可信上界。conversation、动态远程媒体等只能使用完整模型输入上限；实际 wire 输出上限继续生效 |
-| ChatGPT/Codex 订阅 Responses HTTP JSON/SSE、stateful WebSocket | 使用完整模型输入上限及真实模型输出硬上限；商品或调用者要求更小、但来源无法执行的输出上限时，在发送前明确拒绝。initial、continuation、steer 后继分别取得新许可，连接不成为永久授权 |
-| 既有独立 compact | 官方原生 compact JSON、订阅 legacy compact 转 SSE 和原 remote compaction_trigger 路径分别沿原来源合同；不能将此能力等同于自动 context_management 压缩 |
-| typed sub2api Responses JSON/SSE | 原验证过的网关协议、完整模型输入上限和实际 wire 输出上限，不套用官方 API 的计数证明或猜测网关合同 |
-| 原生 Messages JSON/SSE 及已配置 fallback、DeepSeek 原三协议 JSON/SSE | 保留原来源控制、归一化计量和实际输出限制。fallback 冻结全部目标并合计风险，不把总输出 cap 写进每个目标；已支持的自定义函数和不新增生成的上下文编辑不因绑定套餐被整体移除 |
-| 显式私人托管来源 | 沿原个人免费执行优先级，保留 Key 绑定，本次不预占或核销普通套餐，也不变成平台销售资源 |
+| 来源与请求                                                           | 普通套餐的实际执行条件                                                                                                                                                            |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenAI API Responses HTTP JSON/SSE，包括 Codex 客户端使用 API 来源   | 同凭据官方计数绑定最终请求；完整、不可变输入及自定义函数可取得小于整模型上下文的可信上界。conversation、动态远程媒体等只能使用完整模型输入上限；实际 wire 输出上限继续生效        |
+| ChatGPT/Codex 订阅 Responses HTTP JSON/SSE、stateful WebSocket       | 使用完整模型输入上限及真实模型输出硬上限；商品或调用者要求更小、但来源无法执行的输出上限时，在发送前明确拒绝。initial、continuation、steer 后继分别取得新许可，连接不成为永久授权 |
+| 既有独立 compact                                                     | 官方原生 compact JSON、订阅 legacy compact 转 SSE 和原 remote compaction_trigger 路径分别沿原来源合同；不能将此能力等同于自动 context_management 压缩                             |
+| typed sub2api Responses JSON/SSE                                     | 原验证过的网关协议、完整模型输入上限和实际 wire 输出上限，不套用官方 API 的计数证明或猜测网关合同                                                                                 |
+| 原生 Messages JSON/SSE 及已配置 fallback、DeepSeek 原三协议 JSON/SSE | 保留原来源控制、归一化计量和实际输出限制。fallback 冻结全部目标并合计风险，不把总输出 cap 写进每个目标；已支持的自定义函数和不新增生成的上下文编辑不因绑定套餐被整体移除          |
+| 显式私人托管来源                                                     | 沿原个人免费执行优先级，保留 Key 绑定，本次不预占或核销普通套餐，也不变成平台销售资源                                                                                             |
 
 HTTP previous_response_id 仍受平台原有发送前限制；合法的 previous continuation 走原 stateful WebSocket。
 上表描述生产合同；本地受控上游、浏览器或 DTO 回归不替代真实付费来源与已安装客户端验收。

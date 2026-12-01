@@ -1,0 +1,115 @@
+{
+  "tokens": {
+    "contract": "session-packages-v1",
+    "api_key_id": "01m8rw8kn4qtgm45d7hrfgrevj",
+    "binding_revision": 1,
+    "reason": "active",
+    "next_step": "使用当前套餐；可在优惠活动管理绑定。",
+    "retry_at": null,
+    "order_id": "01m8rw8kp1jxa5vk6mc7rgrthp",
+    "version_id": "01m8rw8knwkhe0je0wft2k3jqx",
+    "name": "Synthetic fixed session",
+    "state": "active",
+    "kind": "tokens",
+    "currency": "USD",
+    "starts_at": "2026-12-01T11:59:00.000000Z",
+    "ends_at": "2026-12-01T13:00:00.000000Z",
+    "remaining": {
+      "tokens": 2200,
+      "amount": null,
+      "concurrency": null,
+      "rpm": null
+    },
+    "reserved": {
+      "tokens": 0,
+      "amount": "0.00000000",
+      "generations": 0
+    },
+    "concurrency": null,
+    "rpm": null,
+    "max_input_tokens": 1000,
+    "max_output_tokens": 100,
+    "sources": ["openai_subscription"],
+    "model_ids": ["01m8rw8kmb1y9xbbjjkbfp6caw"],
+    "models": [
+      {
+        "id": "01m8rw8kmb1y9xbbjjkbfp6caw",
+        "slug": "subaccount-billing-01m8rw8kkzabkt36zdsdsyawt6",
+        "display_name": "Synthetic billing model"
+      }
+    ],
+    "payg_fallback": false
+  },
+  "periodic_tokens": {
+    "contract": "session-packages-v2",
+    "api_key_id": "01m8rw8kpfy2trsmx2akfqv5a9",
+    "binding_revision": 1,
+    "review": {
+      "generations": 0,
+      "tokens": 0,
+      "images": 0
+    },
+    "chain": {
+      "id": "01m8rw8kpwwdgnvnkpnbsmbj8r",
+      "current_order_id": "01m8rw8kpwwdgnvnkpnbsmbj8r",
+      "pending": []
+    },
+    "period": {
+      "id": "01m8rw8kpwwdgnvnkpnbsmbj8r",
+      "index": 0,
+      "starts_at": "2026-12-01T12:00:00.000000Z",
+      "ends_at": "2026-12-01T13:00:00.000000Z",
+      "limit": 4400,
+      "consumed": 0,
+      "reserved": 0,
+      "remaining": 4400
+    },
+    "window": {
+      "id": "9684360f7867120d59783cc2dc8e7d93e6e868e4194460819fa49aa80deb2e25",
+      "index": 0,
+      "starts_at": "2026-12-01T12:00:00.000000Z",
+      "ends_at": "2026-12-01T12:01:00.000000Z",
+      "limit": 2200,
+      "consumed": 0,
+      "reserved": 0,
+      "remaining": 2200,
+      "next_recovery_at": "2026-12-01T12:01:00.000000Z"
+    },
+    "reason": "active",
+    "next_step": "使用当前套餐；可在优惠活动管理绑定。",
+    "retry_at": null,
+    "order_id": "01m8rw8kpwwdgnvnkpnbsmbj8r",
+    "version_id": "01m8rw8kpte6zancvtr5mzf6rg",
+    "name": "Synthetic fixed session",
+    "state": "active",
+    "kind": "periodic_tokens",
+    "currency": "USD",
+    "starts_at": "2026-12-01T12:00:00.000000Z",
+    "ends_at": "2026-12-01T13:00:00.000000Z",
+    "remaining": {
+      "tokens": 4400,
+      "amount": null,
+      "concurrency": null,
+      "rpm": null
+    },
+    "reserved": {
+      "tokens": 0,
+      "amount": "0.00000000",
+      "generations": 0
+    },
+    "concurrency": null,
+    "rpm": null,
+    "max_input_tokens": 1000,
+    "max_output_tokens": 100,
+    "sources": ["openai_subscription"],
+    "model_ids": ["01m8rw8kpc6s8yt2v1k9x8knct"],
+    "models": [
+      {
+        "id": "01m8rw8kpc6s8yt2v1k9x8knct",
+        "slug": "subaccount-billing-01m8rw8kpahh8fk3f2t21k1e1z",
+        "display_name": "Synthetic billing model"
+      }
+    ],
+    "payg_fallback": false
+  }
+}
