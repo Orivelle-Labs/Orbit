@@ -495,3 +495,65 @@ async fn image_count_contract_real_https_native_cache_keeps_actual_token_model_p
     assert_eq!(panel.observed()["requests"], 2);
     assert_eq!(panel.observed()["unexpected"], 0);
 }
+
+#[tokio::test]
+async fn exclusive_42_windows_survive_real_https_cache_restart_and_public_ipc_without_truncation() {
+    let panel = LocalPanel::start();
+    let (_dir, service, vault, record, install) = local_connection(&panel);
+    let mut wire = exclusive_body(&record, &install, "active", 1, 1);
+    let fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/contracts/exclusive-windows.json"
+    )))
+    .unwrap();
+    wire["session_packages"][0]["exclusive"]["upstream_usage"] = fixture["upstream_usage"].clone();
+    panel.reply(&install, &wire, 0);
+    service
+        .refresh_account(&record.view.id, record.view.revision)
+        .await
+        .unwrap();
+    let current = bootstrap_package(&service);
+    assert_eq!(
+        current
+            .exclusive
+            .as_ref()
+            .unwrap()
+            .upstream_usage
+            .windows
+            .len(),
+        42
+    );
+    let ipc = serde_json::to_value(service.bootstrap().unwrap()).unwrap();
+    assert_eq!(
+        ipc["session"]["account"]["session_packages"][0]["exclusive"]["upstream_usage"]["windows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        42
+    );
+    let root = service.store.root.clone();
+    let paths = service.paths.clone();
+    drop(service);
+    let service =
+        panel.native(Service::new(Arc::new(Store::open(&root).unwrap()), vault, paths).unwrap());
+    let restored = bootstrap_package(&service);
+    let restored_windows = &restored.exclusive.as_ref().unwrap().upstream_usage.windows;
+    assert_eq!(restored_windows.len(), 42);
+    assert_eq!(restored_windows[2].used_percent, Some(0.0));
+    assert_eq!(
+        restored_windows[2].label,
+        fixture["upstream_usage"]["windows"][2]["label"]
+            .as_str()
+            .unwrap()
+    );
+    assert!(restored_windows[3].used_percent.is_none());
+    assert_eq!(
+        restored_windows[41].id,
+        fixture["upstream_usage"]["windows"][41]["id"]
+            .as_str()
+            .unwrap()
+    );
+    assert_eq!(panel.observed()["requests"], 1);
+    assert_eq!(panel.observed()["authenticated"], 1);
+    assert_eq!(panel.observed()["unexpected"], 0);
+}

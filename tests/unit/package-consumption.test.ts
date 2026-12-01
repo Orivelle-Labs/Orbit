@@ -51,6 +51,7 @@ function consumption(): PackageConsumption {
   return {
     state: "settled",
     order_id: "original-order",
+    name: "已购周期 Token 包",
     kind: "periodic_tokens",
     tokens: 31,
     amount: "0.12345678",
@@ -69,10 +70,11 @@ function consumption(): PackageConsumption {
   };
 }
 describe("actual package usage component", () => {
-  it("shows exclusive original-order and assignment facts with actual value and separate zero wallet without inventing quota reservations", () => {
+  it("shows frozen exclusive name and assignment facts without exposing order ids, duplicating wallet charges or inventing reservations", () => {
     const fact: PackageConsumption = {
       state: "settled",
       order_id: "original-exclusive-order",
+      name: "已购限时独享账号",
       kind: "exclusive_account",
       assignment_revision: 2,
       tokens: 150,
@@ -83,11 +85,15 @@ describe("actual package usage component", () => {
     const card = mount(UsagePackageConsumption, {
       props: { consumption: fact },
     });
-    expect(card.text()).toContain("original-exclusive-order");
+    expect(card.text()).not.toContain("original-exclusive-order");
+    expect(card.get("[data-consumption-name]").text()).toContain(
+      "已购限时独享账号",
+    );
     expect(card.get("[data-consumption-assignment]").text()).toContain("2");
     expect(card.text()).toContain("150 Token");
     expect(card.text()).toContain("USD 0.15");
-    expect(card.text()).toContain("钱包实扣 · USD 0");
+    expect(card.text()).not.toContain("钱包实扣");
+    expect(card.props("consumption").wallet_charge).toBe("0.00000000");
     expect(card.find("[data-consumption-phase]").exists()).toBe(false);
     card.unmount();
     const unverified = mount(UsagePackageConsumption, {
@@ -97,19 +103,22 @@ describe("actual package usage component", () => {
     expect(unverified.text()).toContain("未知");
     unverified.unmount();
   });
-  it("shows the original period and window with actual usage once and independent zero wallet charge", () => {
+  it("keeps original period attribution internal while showing its frozen name, friendly window and actual usage once", () => {
     const card = mount(UsagePackageConsumption, {
       props: { consumption: consumption() },
     });
-    expect(card.get("[data-consumption-period]").text()).toContain(
-      "original-period",
+    expect(card.text()).not.toContain("original-period");
+    expect(card.props("consumption").period_id).toBe("original-period");
+    expect(card.get("[data-consumption-name]").text()).toContain(
+      "已购周期 Token 包",
     );
     expect(card.get("[data-consumption-window]").text()).toContain(
       "短窗 Token · 2",
     );
     expect(card.text()).toContain("31 Token");
     expect(card.text()).not.toContain("62 Token");
-    expect(card.text()).toContain("钱包实扣 · CNY 0");
+    expect(card.text()).not.toContain("钱包实扣");
+    expect(card.props("consumption").wallet_charge).toBe("0.00000000");
     expect(card.text()).toContain("≈CNY 0.1235");
     expect(card.get('[data-consumption-phase="released"]').text()).toContain(
       "69 Token",

@@ -67,6 +67,7 @@ export type UsageRecord = {
   wallet_charge_amount?: string | null;
 };
 export type PackageConsumption = {
+  name?: string | null;
   state: "settled" | "released" | "review";
   order_id: string;
   kind:

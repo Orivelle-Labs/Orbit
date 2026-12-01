@@ -15,10 +15,7 @@ import { pricedImageModel, tariff } from "../image-pricing-fixtures";
 import SessionPackageStatus from "../../src/components/SessionPackageStatus.vue";
 import UsagePackageConsumption from "../../src/components/UsagePackageConsumption.vue";
 import ImagePricingSummary from "../../src/components/ImagePricingSummary.vue";
-import {
-  packageMultiImageStreaming,
-  supportedSessionPackage,
-} from "../../src/shared/session-packages";
+import { supportedSessionPackage } from "../../src/shared/session-packages";
 import type { SessionPackageStatusView } from "../../src/shared/contracts";
 import type { PackageConsumption } from "../../src/shared/usage";
 import fixture from "../contracts/image-count-packages.json";
@@ -95,24 +92,9 @@ it("shows delivered counts and no monetary-budget spending while retaining actua
   view.unmount();
   publicPrice.unmount();
 });
-it("keeps the count-only contract closed and never borrows indexed image-stream capabilities", () => {
+it("keeps the count-only financial contract closed independently of stream identity displays", () => {
   const projection = row();
   expect(supportedSessionPackage(projection)).toBe(true);
-  expect(
-    packageMultiImageStreaming(
-      [projection],
-      projection.api_key_id,
-      projection.models![0]!.slug,
-    ),
-  ).toBe(false);
-  projection.models![0]!.image_stream_identity_contract = "indexed-finals-v1";
-  expect(
-    packageMultiImageStreaming(
-      [projection],
-      projection.api_key_id,
-      projection.models![0]!.slug,
-    ),
-  ).toBe(true);
   for (const update of [
     { kind: "tokens" },
     { budget_basis: null },
@@ -147,7 +129,8 @@ it("keeps missing actual Tokens, image slots, zero wallet and no budget debit se
   expect(view.text()).not.toContain("调用计价值");
   expect(view.text()).toContain("交付成品 2");
   expect(view.text()).toContain("交付待核对 1");
-  expect(view.text()).toContain("钱包实扣 · CNY 0");
+  expect(view.text()).not.toContain("钱包实扣");
+  expect(view.props("consumption").wallet_charge).toBe("0.00000000");
   expect(view.get("[data-consumption-phase=reserved]").text()).not.toContain(
     "CNY 0",
   );
@@ -187,7 +170,8 @@ it.each(["settled", "review"] as const)(
       expect(text).not.toContain("Token");
     }
     expect(view.text()).not.toContain("调用计价值");
-    expect(view.text()).toContain("钱包实扣 · CNY 0");
+    expect(view.text()).not.toContain("钱包实扣");
+    expect(view.props("consumption").wallet_charge).toBe("0.00000000");
     view.unmount();
   },
 );
@@ -206,7 +190,8 @@ it("retains the recorded sale value for legacy image packages without the count-
   };
   const view = mount(UsagePackageConsumption, { props: { consumption } });
   expect(view.text()).toContain("调用计价值 · CNY 0.125");
-  expect(view.text()).toContain("钱包实扣 · CNY 0");
+  expect(view.text()).not.toContain("钱包实扣");
+  expect(view.props("consumption").wallet_charge).toBe("0.00000000");
   expect(view.find("[data-consumption-budget-basis]").exists()).toBe(false);
   view.unmount();
 });

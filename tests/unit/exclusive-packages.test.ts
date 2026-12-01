@@ -13,13 +13,12 @@ import { useOrbitStore } from "../../src/stores/orbit";
 import { bootstrap } from "../fixtures";
 import SessionPackageStatus from "../../src/components/SessionPackageStatus.vue";
 import UsagePackageConsumption from "../../src/components/UsagePackageConsumption.vue";
-import {
-  supportedSessionPackage,
-  packageMultiImageStreaming,
-} from "../../src/shared/session-packages";
+import { supportedSessionPackage } from "../../src/shared/session-packages";
 import type { SessionPackageStatusView } from "../../src/shared/contracts";
 import type { PackageConsumption } from "../../src/shared/usage";
 import captured from "../contracts/package-status-v3.json";
+import capturedWindows from "../contracts/exclusive-windows.json";
+import capturedNames from "../contracts/package-consumption-names.json";
 import { imageFailureMessage } from "../../src/shared/image-parameters";
 
 function row(name: keyof typeof captured): SessionPackageStatusView {
@@ -149,29 +148,6 @@ it("recognizes only the exact image-count budget basis and preserves the histori
   expect(
     mount(SessionPackageStatus).get("[data-package-budget-basis]").text(),
   ).toContain("不消耗 Key 或子账户金额预算");
-  const exclusive = row("active");
-  expect(
-    packageMultiImageStreaming(
-      [exclusive],
-      exclusive.api_key_id,
-      "covered-image",
-    ),
-  ).toBe(false);
-  expect(
-    packageMultiImageStreaming(
-      [exclusive],
-      "unbound-wallet-key",
-      "covered-image",
-    ),
-  ).toBeNull();
-  current.models![0]!.image_stream_identity_contract = "indexed-finals-v1";
-  expect(
-    packageMultiImageStreaming(
-      [current],
-      current.api_key_id,
-      current.models![0]!.slug,
-    ),
-  ).toBe(true);
 });
 it("keeps exclusive assignment and image-count budget facts distinct in actual usage components", () => {
   const common = {
@@ -248,4 +224,63 @@ it("explains only known exclusive rejection codes without exposing server text",
   expect(
     imageFailureMessage("exclusive_account_sensitive_evidence"),
   ).not.toContain("sensitive");
+});
+
+it("shows the frozen package name and a transparent legacy fallback without order ids or a repeated wallet charge", () => {
+  const common: PackageConsumption = {
+    ...capturedNames.named,
+    state: "settled",
+    order_id: "long-private-order-id",
+    kind: "periodic_tokens",
+    tokens: 512,
+    amount: "0.00123456",
+    currency: "CNY",
+    wallet_charge: "0.00000000",
+    period_id: "long-private-period-id",
+    window: {
+      id: "original-window",
+      index: 2,
+      starts_at: "2026-11-29T00:00:00Z",
+      ends_at: "2026-11-29T01:00:00Z",
+    },
+  };
+  const current = mount(UsagePackageConsumption, {
+    props: { consumption: common },
+  });
+  expect(current.get("[data-consumption-name]").text()).toContain(
+    capturedNames.named.name,
+  );
+  expect(current.get("[data-consumption-window]").text()).toContain("3");
+  expect(current.text()).not.toContain("原订单");
+  expect(current.text()).not.toContain("long-private");
+  expect(current.text()).not.toContain("钱包实扣");
+  expect(current.find("a").exists()).toBe(false);
+  const old = mount(UsagePackageConsumption, {
+    props: { consumption: { ...common, name: undefined } },
+  });
+  expect(old.get("[data-consumption-name]").text()).toContain("周期 Token 包");
+  expect(old.get("[data-consumption-name]").text()).toContain("名称未记录");
+  current.unmount();
+  old.unmount();
+});
+
+it("renders all 42 main and feature-specific upstream windows without collapsing labels or treating missing readings as zero", async () => {
+  const active = row("active");
+  const windows = structuredClone(capturedWindows.upstream_usage.windows);
+  active.exclusive!.upstream_usage.windows = windows;
+  useOrbitStore().acceptState(snapshot("active", 1, active));
+  await flushPromises();
+  const view = mount(SessionPackageStatus);
+  expect(view.findAll("[data-exclusive-window]")).toHaveLength(42);
+  expect(
+    view.get(`[data-exclusive-window="${windows[2]!.id}"]`).text(),
+  ).toContain("0%");
+  expect(
+    view.get(`[data-exclusive-window="${windows[3]!.id}"]`).text(),
+  ).toContain("暂无数据");
+  expect(
+    view.get(`[data-exclusive-window="${windows[41]!.id}"]`).text(),
+  ).toContain("名称：模型窗口 20 · 功能：功能 20 · 次要窗口");
+  expect(view.find("[data-exclusive-order-usage]").text()).toContain("0 Token");
+  view.unmount();
 });

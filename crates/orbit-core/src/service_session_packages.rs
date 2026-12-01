@@ -8,6 +8,9 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 const MAX_SAFE_COUNT: u64 = 9_007_199_254_740_991;
+// The current collector yields at most 2 main + 20 × 2 additional windows.
+// Keep bounded room for growth; reject oversized payloads instead of truncating.
+const MAX_EXCLUSIVE_USAGE_WINDOWS: usize = 64;
 
 fn text(value: &Value, max: usize) -> Option<String> {
     value
@@ -154,7 +157,7 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     if !matches!(
         usage.status.as_str(),
         "current" | "stale" | "unavailable" | "historical" | "failed"
-    ) || usage.windows.len() > 32
+    ) || usage.windows.len() > MAX_EXCLUSIVE_USAGE_WINDOWS
     {
         return None;
     }
@@ -177,7 +180,10 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     let mut seen = HashSet::new();
     for (window, window_wire) in usage.windows.iter_mut().zip(windows) {
         if text(&Value::String(window.id.clone()), 128).is_none()
-            || text(&Value::String(window.label.clone()), 200).is_none()
+            || window.label.is_empty()
+            || window.label.len() > 1024
+            || window.label.chars().count() > 256
+            || window.label.chars().any(char::is_control)
             || !seen.insert(window.id.clone())
             || window
                 .used_percent
@@ -858,6 +864,95 @@ mod tests {
                 .used_percent,
             Some(0.0)
         );
+    }
+
+    #[test]
+    fn exclusive_projection_keeps_all_42_windows_and_rejects_oversized_or_ambiguous_sets() {
+        let mut wire = exclusive_wire();
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/exclusive-windows.json"
+        )))
+        .unwrap();
+        let windows = fixture["upstream_usage"]["windows"]
+            .as_array()
+            .unwrap()
+            .clone();
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"] = json!(windows);
+        let rows = map_session_packages(&wire).unwrap();
+        let usage = &rows[0].exclusive.as_ref().unwrap().upstream_usage;
+        assert_eq!(usage.windows.len(), 42);
+        assert_eq!(usage.windows[0].id, "main:primary");
+        assert_eq!(usage.windows[2].used_percent, Some(0.0));
+        assert!(usage.windows[3].used_percent.is_none());
+        assert_eq!(usage.windows[2].window_seconds, Some(18000));
+        assert_eq!(
+            usage.windows[2].label,
+            windows[2]["label"].as_str().unwrap()
+        );
+        assert_eq!(usage.windows[41].id, windows[41]["id"].as_str().unwrap());
+        let serialized = serde_json::to_value(&rows).unwrap();
+        assert_eq!(
+            serialized[0]["exclusive"]["upstream_usage"]["windows"]
+                .as_array()
+                .unwrap()
+                .len(),
+            42
+        );
+        for status in ["stale", "failed"] {
+            wire["session_packages"][0]["exclusive"]["upstream_usage"]["status"] = json!(status);
+            assert_eq!(
+                map_session_packages(&wire).unwrap()[0]
+                    .exclusive
+                    .as_ref()
+                    .unwrap()
+                    .upstream_usage
+                    .windows
+                    .len(),
+                42
+            );
+        }
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"][41]["id"] =
+            json!("main:primary");
+        assert_eq!(map_session_packages(&wire).unwrap()[0].state, "unknown");
+        let mut oversized = windows.clone();
+        for index in 42..64 {
+            oversized.push(json!({"id":format!("future:{index}"),"label":"Additional window","used_percent":null,"resets_at":null,"window_seconds":null}));
+        }
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"] = json!(oversized);
+        assert_eq!(
+            map_session_packages(&wire).unwrap()[0]
+                .exclusive
+                .as_ref()
+                .unwrap()
+                .upstream_usage
+                .windows
+                .len(),
+            64
+        );
+        oversized.push(json!({"id":"future:64","label":"Additional window","used_percent":null,"resets_at":null,"window_seconds":null}));
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"] = json!(oversized);
+        assert_eq!(map_session_packages(&wire).unwrap()[0].state, "unknown");
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"] = json!(windows);
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"][2]["label"] =
+            json!(format!(
+                "名称：{} · 功能：{} · 主要窗口",
+                "模".repeat(100),
+                "功".repeat(100)
+            ));
+        assert_eq!(
+            map_session_packages(&wire).unwrap()[0]
+                .exclusive
+                .as_ref()
+                .unwrap()
+                .upstream_usage
+                .windows
+                .len(),
+            42
+        );
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"][2]["label"] =
+            json!("模".repeat(257));
+        assert_eq!(map_session_packages(&wire).unwrap()[0].state, "unknown");
     }
 
     #[test]
