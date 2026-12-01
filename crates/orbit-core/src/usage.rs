@@ -173,6 +173,9 @@ pub struct UsageRecord {
 /// breakdowns and upstream financial evidence) are deliberately not copied.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct PackageConsumption {
+    /// Frozen order name. Older records do not have a name.
+    #[serde(default)]
+    pub name: Option<String>,
     pub state: String,
     pub order_id: String,
     pub kind: String,
@@ -202,7 +205,14 @@ pub struct PackageConsumption {
 fn decode_package_consumption<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> std::result::Result<Option<PackageConsumption>, D::Error> {
-    let value = Option::<PackageConsumption>::deserialize(decoder)?;
+    let mut value = Option::<PackageConsumption>::deserialize(decoder)?;
+    if let Some(row) = value.as_mut()
+        && row.name.as_ref().is_some_and(|name| {
+            name.trim().is_empty() || name.len() > 1600 || name.chars().any(char::is_control)
+        })
+    {
+        row.name = None;
+    }
     if value.as_ref().is_some_and(|row| {
         row.budget_basis
             .as_deref()
@@ -244,6 +254,32 @@ pub struct UsagePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frozen_package_names_are_optional_and_compatible_with_legacy_public_consumers() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/package-consumption-names.json"
+        )))
+        .unwrap();
+        let named: PackageConsumption = serde_json::from_value(cases["named"].clone()).unwrap();
+        assert_eq!(named.name.as_deref(), Some("已购小额 Token 包"));
+        assert_eq!(named.amount.as_deref(), Some("0.15000000"));
+        assert_eq!(named.wallet_charge, "0.00000000");
+        let serialized = serde_json::to_value(&named).unwrap();
+        assert_eq!(serialized["name"], cases["named"]["name"]);
+        assert!(serialized.get("breakdown").is_none());
+        let legacy: PackageConsumption = serde_json::from_value(cases["legacy"].clone()).unwrap();
+        assert!(legacy.name.is_none());
+        #[derive(serde::Deserialize)]
+        struct LegacyPublicConsumption {
+            order_id: String,
+            kind: String,
+        }
+        let old: LegacyPublicConsumption = serde_json::from_value(cases["named"].clone()).unwrap();
+        assert_eq!(old.order_id, named.order_id);
+        assert_eq!(old.kind, named.kind);
+    }
+
     #[test]
     fn image_count_usage_keeps_unknown_token_value_and_zero_cash_separate_from_budget_basis() {
         let mut page = serde_json::from_str::<serde_json::Value>(include_str!(

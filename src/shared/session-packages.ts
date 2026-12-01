@@ -95,38 +95,6 @@ export function supportedSessionPackage(
   );
 }
 
-/** A display/pre-submit restriction only. A known unbound Key retains wallet
- * image behavior; an attestation never authorizes package funding itself. */
-export function packageMultiImageStreaming(
-  rows: readonly SessionPackageStatusView[],
-  apiKeyId: string | null | undefined,
-  modelSlug: string | null | undefined,
-): boolean | null {
-  if (!apiKeyId) return rows.length ? false : null;
-  const bound = rows.find((row) => row.api_key_id === apiKeyId);
-  if (!bound) return null;
-  // The exclusive contract has no verified identity for multi-image SSE.
-  if (
-    bound.state !== "unknown" &&
-    supportedSessionPackage(bound) &&
-    bound.kind === "exclusive_account"
-  )
-    return false;
-  return (
-    bound.state !== "unknown" &&
-    supportedSessionPackage(bound) &&
-    ["session-packages-v2", "image-count-packages-v1"].includes(
-      bound.contract ?? "",
-    ) &&
-    bound.kind === "images" &&
-    bound.models?.some(
-      (model) =>
-        model.slug === modelSlug &&
-        model.image_stream_identity_contract === "indexed-finals-v1",
-    ) === true
-  );
-}
-
 /** Display freshness never grants execution or changes sale prices. */
 export function sessionPackageDeadline(
   account: AccountView,

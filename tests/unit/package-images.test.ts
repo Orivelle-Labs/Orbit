@@ -71,7 +71,6 @@ it("shows three saved final images from a four-image generation without claiming
 
 import { pricedImageModel } from "../image-pricing-fixtures";
 import type { BootstrapView } from "../../src/shared/contracts";
-import { packageMultiImageStreaming } from "../../src/shared/session-packages";
 import capturedExclusive from "../contracts/package-status-v3.json";
 import type { ExclusiveAccountView } from "../../src/shared/contracts";
 
@@ -149,116 +148,61 @@ async function composer(value: BootstrapView) {
   return { store, page };
 }
 
-it("prevents unproven package multi-image streaming before invocation, preserving multi JSON and single SSE", async () => {
-  const { store, page } = await composer(packageSnapshot());
-  expect(page.get("[data-package-stream-support]").text()).toContain(
-    "流式默认仅支持单张",
-  );
-  expect(page.get("#image-submit-reason").text()).toContain(
-    "请关闭流式或改为单张",
-  );
-  expect(page.get(".generate-button").attributes("disabled")).toBeDefined();
-  await page.get("form").trigger("submit");
-  expect(
-    bridge.call.mock.calls.filter(
-      ([command]) => command === "create_image_task",
-    ),
-  ).toHaveLength(0);
-  await page.get("#image-stream").setValue(false);
-  expect(page.get(".generate-button").attributes("disabled")).toBeUndefined();
-  await page.get("form").trigger("submit");
-  await flushPromises();
-  expect(
-    bridge.call.mock.calls.find(
-      ([command]) => command === "create_image_task",
-    )?.[1],
-  ).toMatchObject({ parameters: { n: 4, stream: false } });
-  await page.get("#image-n").setValue("1");
-  await page.get("#image-stream").setValue(true);
-  expect(page.get(".generate-button").attributes("disabled")).toBeUndefined();
-  await page.get("form").trigger("submit");
-  await flushPromises();
-  const requests = bridge.call.mock.calls.filter(
-    ([command]) => command === "create_image_task",
-  );
-  expect(requests).toHaveLength(2);
-  expect(requests[1]?.[1]).toMatchObject({
-    parameters: { n: 1, stream: true },
-  });
-  expect(store.account!.wallet!.amount).toBe("0.00000000");
-  expect(
-    requests.every(
-      ([, payload]) =>
-        !Object.hasOwn(payload, "package_consumption") &&
-        !Object.hasOwn(payload, "price"),
-    ),
-  ).toBe(true);
-  page.unmount();
-});
-
-it("uses only fresh matching-model indexed attestation and never infers an effective wallet from continuation settings", async () => {
-  const { store, page } = await composer(
-    packageSnapshot(1, "indexed-finals-v1"),
-  );
-  expect(page.get("[data-package-stream-support]").text()).toContain(
-    "支持多张流式成品",
-  );
-  expect(page.get(".generate-button").attributes("disabled")).toBeUndefined();
-  await page.get("form").trigger("submit");
-  await flushPromises();
-  expect(
-    bridge.call.mock.calls.filter(
-      ([command]) => command === "create_image_task",
-    ),
-  ).toHaveLength(1);
-  const unknown = packageSnapshot(2);
-  const row = unknown.session.account!.session_packages![0]!;
-  row.models![0]!.image_stream_identity_contract = "future-v9" as never;
-  row.state = "expired";
-  row.payg_fallback = true;
-  store.acceptState(unknown);
-  await flushPromises();
-  expect(page.get(".generate-button").attributes("disabled")).toBeDefined();
-  await page.get("form").trigger("submit");
-  expect(
-    bridge.call.mock.calls.filter(
-      ([command]) => command === "create_image_task",
-    ),
-  ).toHaveLength(1);
-  const stale = packageSnapshot(3, "indexed-finals-v1");
-  delete stale.session.account!.session_package_freshness;
-  store.acceptState(stale);
-  await flushPromises();
-  expect(page.get(".generate-button").attributes("disabled")).toBeDefined();
-  const rows = packageSnapshot().session.account!.session_packages!;
-  expect(packageMultiImageStreaming(rows, "bound-key", "another-model")).toBe(
+it.each([
+  ["active images without final identities", "active", false, undefined],
+  [
+    "active images with indexed identities",
+    "active",
     false,
-  );
-  expect(packageMultiImageStreaming(rows, undefined, "priced-image")).toBe(
-    false,
-  );
-  page.unmount();
-});
+    "indexed-finals-v1",
+  ],
+  ["exhausted with continuation", "exhausted", true, undefined],
+  ["exhausted without continuation", "exhausted", false, undefined],
+  ["expired with continuation", "expired", true, undefined],
+  ["expired without continuation", "expired", false, undefined],
+  ["under review", "review", true, undefined],
+  ["sharing revoked", "unavailable", true, undefined],
+  ["model outside package", "model_unavailable", true, undefined],
+  ["unknown snapshot", "unknown", true, undefined],
+] as const)(
+  "submits %s for authoritative per-request funding and streaming admission",
+  async (_label, state, fallback, identity) => {
+    const value = packageSnapshot(1, identity);
+    const row = value.session.account!.session_packages![0]!;
+    row.state = state;
+    row.payg_fallback = fallback;
+    const { page } = await composer(value);
+    expect(page.find("[data-package-stream-support]").exists()).toBe(false);
+    expect(page.get(".generate-button").attributes("disabled")).toBeUndefined();
+    await page.get("form").trigger("submit");
+    await flushPromises();
+    const requests = bridge.call.mock.calls.filter(
+      ([command]) => command === "create_image_task",
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.[1]).toMatchObject({
+      parameters: { n: 4, stream: true },
+    });
+    for (const field of [
+      "package_consumption",
+      "package_id",
+      "funding",
+      "payg_fallback",
+      "price",
+    ])
+      expect(Object.hasOwn(requests[0]![1], field)).toBe(false);
+    page.unmount();
+  },
+);
 
-it("keeps an unbound wallet Key's multi-image streaming path unchanged despite another account Key having a package", async () => {
+it("keeps wallet, exclusive, multi JSON and single SSE parameters on the actual server-authorized path", async () => {
   const value = packageSnapshot();
   value.connections[0]!.api_key_id = "wallet-key";
-  const { page } = await composer(value);
-  expect(page.find("[data-package-stream-support]").exists()).toBe(false);
-  expect(page.get(".generate-button").attributes("disabled")).toBeUndefined();
+  const { store, page } = await composer(value);
   await page.get("form").trigger("submit");
   await flushPromises();
-  expect(
-    bridge.call.mock.calls.find(
-      ([command]) => command === "create_image_task",
-    )?.[1],
-  ).toMatchObject({ parameters: { n: 4, stream: true } });
-  page.unmount();
-});
-
-it("blocks exclusive-v1 multi-image SSE in the actual composer while retaining multi JSON, single SSE and the same Key", async () => {
-  const state = packageSnapshot(1, "indexed-finals-v1");
-  const row = state.session.account!.session_packages![0]!;
+  const exclusive = packageSnapshot(2);
+  const row = exclusive.session.account!.session_packages![0]!;
   const captured = capturedExclusive.active.session_packages[0]!;
   Object.assign(row, {
     contract: "session-packages-v3",
@@ -270,38 +214,96 @@ it("blocks exclusive-v1 multi-image SSE in the actual composer while retaining m
     chain: null,
     exclusive: structuredClone(captured.exclusive) as ExclusiveAccountView,
   });
-  const { store, page } = await composer(state);
-  expect(page.get(".generate-button").attributes("disabled")).toBeDefined();
-  expect(page.get("#image-submit-reason").text()).toContain(
-    "请关闭流式或改为单张",
-  );
-  await page.get("form").trigger("submit");
-  expect(
-    bridge.call.mock.calls.filter(
-      ([command]) => command === "create_image_task",
-    ),
-  ).toHaveLength(0);
-  await page.get("#image-stream").setValue(false);
+  store.acceptState(exclusive);
+  await flushPromises();
   expect(page.get(".generate-button").attributes("disabled")).toBeUndefined();
   await page.get("form").trigger("submit");
   await flushPromises();
-  const first = bridge.call.mock.calls.filter(
-    ([command]) => command === "create_image_task",
-  );
-  expect(first).toHaveLength(1);
-  expect(first[0]![1]).toMatchObject({ parameters: { n: 4, stream: false } });
+  await page.get("#image-stream").setValue(false);
+  await page.get("form").trigger("submit");
+  await flushPromises();
   await page.get("#image-n").setValue("1");
   await page.get("#image-stream").setValue(true);
-  expect(page.get(".generate-button").attributes("disabled")).toBeUndefined();
   await page.get("form").trigger("submit");
   await flushPromises();
   const requests = bridge.call.mock.calls.filter(
     ([command]) => command === "create_image_task",
   );
-  expect(requests).toHaveLength(2);
-  expect(requests[1]![1]).toMatchObject({ parameters: { n: 1, stream: true } });
+  expect(requests).toHaveLength(4);
+  expect(requests.map(([, payload]) => payload.parameters)).toEqual([
+    expect.objectContaining({ n: 4, stream: true }),
+    expect.objectContaining({ n: 4, stream: true }),
+    expect.objectContaining({ n: 4, stream: false }),
+    expect.objectContaining({ n: 1, stream: true }),
+  ]);
   expect(store.activeConnection!.api_key_id).toBe("bound-key");
   expect(store.account!.wallet!.amount).toBe("0.00000000");
   expect(store.sessionPackages[0]!.payg_fallback).toBe(false);
   page.unmount();
 });
+
+it("retains authoritative rejection without changing stream parameters, switching funding or resending", async () => {
+  const { store, page } = await composer(packageSnapshot());
+  bridge.call.mockImplementation(async (command) => {
+    if (command === "create_image_task")
+      throw {
+        code: "session_package_image_stream_identity_unavailable",
+        message: "Identity unavailable",
+        recoverable: false,
+      };
+    return null;
+  });
+  await page.get("form").trigger("submit");
+  await flushPromises();
+  expect(
+    bridge.call.mock.calls.filter(
+      ([command]) => command === "create_image_task",
+    ),
+  ).toHaveLength(1);
+  expect(page.get("#image-stream").element).toHaveProperty("checked", true);
+  expect(page.get("#image-n").element).toHaveProperty("value", "4");
+  expect(store.state.tasks).toHaveLength(0);
+  expect(store.activeConnection!.api_key_id).toBe("bound-key");
+  expect(store.account!.wallet!.amount).toBe("0.00000000");
+  page.unmount();
+});
+
+it.each(["key", "account"])(
+  "ignores a delayed task acknowledgement after a %s switch",
+  async (change) => {
+    const { store, page } = await composer(packageSnapshot());
+    let finish!: (value: ReturnType<typeof task>) => void;
+    bridge.call.mockImplementation(async (command) =>
+      command === "create_image_task"
+        ? await new Promise<ReturnType<typeof task>>((resolve) => {
+            finish = resolve;
+          })
+        : command === "list_models"
+          ? [pricedImageModel()]
+          : null,
+    );
+    await page.get("form").trigger("submit");
+    await flushPromises();
+    const actor =
+      change === "account" ? "different-account" : "synthetic-account-a";
+    const changed = bootstrap(actor, 2);
+    changed.connections[0]!.api_key_id = "different-wallet-key";
+    changed.connections[0]!.revision = 2;
+    changed.connections[0]!.credential_revision = "different-credential";
+    store.acceptState(changed);
+    await flushPromises();
+    finish(task("waiting"));
+    await flushPromises();
+    expect(store.activeConnection!.api_key_id).toBe("different-wallet-key");
+    expect(store.account!.id).toBe(actor);
+    expect(store.sessionPackages).toHaveLength(0);
+    expect(store.state.tasks).toHaveLength(0);
+    expect(store.imagePreviewTaskId).toBeNull();
+    expect(
+      bridge.call.mock.calls.filter(
+        ([command]) => command === "create_image_task",
+      ),
+    ).toHaveLength(1);
+    page.unmount();
+  },
+);

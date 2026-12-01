@@ -83,7 +83,13 @@ const zh = {
   "packages.reviewTokens": "Token 待核对",
   "packages.reviewImages": "张待核对",
   "packages.consumption": "包内核销",
-  "packages.order": "原订单",
+  "packages.nameMissing": "名称未记录",
+  "packages.tokenPackage": "Token 包",
+  "packages.amountPackage": "调用费额度包",
+  "packages.ratePackage": "并发/RPM 场次",
+  "packages.periodicPackage": "周期 Token 包",
+  "packages.imagePackage": "图像次数包",
+  "packages.exclusivePackage": "限时独享账号",
   "packages.settled": "已核销",
   "packages.released": "已释放",
   "packages.requestedImages": "申请张数",
@@ -109,10 +115,6 @@ const zh = {
   "packages.pathUnsupported": "当前套餐不支持所选调用路径或参数。",
   "packages.upgradeRequired": "节点需升级后才能使用此套餐，请联系管理员。",
   "packages.exactAmount": "核对原值",
-  "packages.imageStreamDefault":
-    "绑定套餐时，多图生成请使用普通响应；流式默认仅支持单张。",
-  "packages.imageStreamAttested":
-    "当前套餐模型支持多张流式成品；最终用量以平台记录为准。",
   "packages.imageStreamUnavailable":
     "当前套餐模型尚不支持多张流式生成，请关闭流式或改为单张。",
   "packages.remaining": "可用权益",
@@ -976,7 +978,13 @@ const en: Record<keyof typeof zh, string> = {
   "packages.reviewTokens": "tokens awaiting review",
   "packages.reviewImages": "images awaiting review",
   "packages.consumption": "Package consumption",
-  "packages.order": "Original order",
+  "packages.nameMissing": "Name not recorded",
+  "packages.tokenPackage": "Token package",
+  "packages.amountPackage": "Call credit package",
+  "packages.ratePackage": "Concurrency/RPM session",
+  "packages.periodicPackage": "Period token package",
+  "packages.imagePackage": "Image count package",
+  "packages.exclusivePackage": "Timed exclusive account",
   "packages.settled": "Settled",
   "packages.released": "Released",
   "packages.requestedImages": "Requested images",
@@ -1014,10 +1022,6 @@ const en: Record<keyof typeof zh, string> = {
   "packages.upgradeRequired":
     "The node must be upgraded before it can use this package. Contact an administrator.",
   "packages.exactAmount": "Inspect exact amount",
-  "packages.imageStreamDefault":
-    "With a bound package, use an ordinary response for multiple images. Streaming supports one image by default.",
-  "packages.imageStreamAttested":
-    "This package model supports multiple streamed final images. Platform records determine final usage.",
   "packages.imageStreamUnavailable":
     "This package model does not support multiple streamed images. Disable streaming or request one image.",
   "packages.remaining": "Available entitlement",

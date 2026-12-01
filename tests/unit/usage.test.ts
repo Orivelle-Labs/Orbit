@@ -309,3 +309,47 @@ it("preserves legacy unspecified writes and shows separate TTL observations with
   ).toBeNull();
   expect(missing.some((row) => row.key === "cacheWrite")).toBe(true);
 });
+
+it("consumes the frozen package name in actual usage record details without exposing order or period ids", async () => {
+  const page = usagePage();
+  page.data[0]!.charges = [
+    {
+      currency: "USD",
+      amount: "0.00000000",
+      known_amount: "0.00000000",
+      pending_count: 0,
+    },
+  ];
+  page.data[0]!.package_consumption = {
+    state: "settled",
+    order_id: "never-render-original-order-id",
+    name: "已购小额 Token 包",
+    kind: "tokens",
+    tokens: 512,
+    amount: "0.00512000",
+    currency: "USD",
+    wallet_charge: "0.00000000",
+    period_id: "never-render-original-period-id",
+  };
+  bridge.call.mockImplementation((command, query) =>
+    command === "read_usage_summary"
+      ? usageSummary(query)
+      : command === "list_usage_records"
+        ? page
+        : [],
+  );
+  show();
+  await flushPromises();
+  await wrapper!.get(".usage-table .icon-button").trigger("click");
+  expect(wrapper!.get(".usage-charge").text()).toBe("USD 0.0000");
+  expect(wrapper!.get(".usage-charge").findAll("span")).toHaveLength(1);
+  const consumption = wrapper!.get("[data-package-consumption]");
+  expect(consumption.get("[data-consumption-name]").text()).toContain(
+    "已购小额 Token 包",
+  );
+  expect(consumption.text()).toContain("512 Token");
+  expect(consumption.text()).not.toContain("never-render");
+  expect(consumption.text()).not.toContain("原订单");
+  expect(consumption.text()).not.toContain("钱包实扣");
+  expect(consumption.find("a").exists()).toBe(false);
+});

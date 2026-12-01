@@ -24,7 +24,6 @@ import OrbitSelect from "../components/OrbitSelect.vue";
 import ImageHistoryDetails from "../components/ImageHistoryDetails.vue";
 import ImagePricingSummary from "../components/ImagePricingSummary.vue";
 import { imagePriceProfiles } from "../shared/image-pricing";
-import { packageMultiImageStreaming } from "../shared/session-packages";
 import StatusBadge from "../components/StatusBadge.vue";
 import {
   imageParameterFields,
@@ -269,13 +268,6 @@ function supportedParameters(values: ImageParameters): ImageParameters {
   return background ? { ...supported, background } : supported;
 }
 const currentParameters = computed(() => parameters.value);
-const packageStreamSupport = computed(() =>
-  packageMultiImageStreaming(
-    store.sessionPackages,
-    store.activeConnection?.api_key_id,
-    model.value?.id,
-  ),
-);
 const parameterError = computed(() =>
   model.value
     ? workbenchParameterError(
@@ -355,12 +347,6 @@ const submitReason = computed<MessageKey | null>(() => {
   if (store.modelsLoading) return "access.waitModels";
   if (!store.imageModels.length) return "images.noModels";
   if (!model.value) return "images.chooseModel";
-  if (
-    packageStreamSupport.value === false &&
-    currentParameters.value.stream === true &&
-    (currentParameters.value.n ?? 1) > 1
-  )
-    return "packages.imageStreamUnavailable";
   if (priceUnavailable.value) return "images.priceUnavailable";
   if (!prompt.value.trim()) return "images.enterPrompt";
   if (promptBytes.value > promptLimit.value) return "images.fixPrompt";
@@ -1137,19 +1123,6 @@ function copyLabel(image: HistoryImage) {
           :scenario="pricingScenario"
           :count="parameters.n ?? 1"
         />
-        <p
-          v-if="model && packageStreamSupport !== null"
-          class="field-hint"
-          data-package-stream-support
-        >
-          {{
-            t(
-              packageStreamSupport
-                ? "packages.imageStreamAttested"
-                : "packages.imageStreamDefault",
-            )
-          }}
-        </p>
         <div class="image-submit-actions">
           <p
             v-if="submitReason"

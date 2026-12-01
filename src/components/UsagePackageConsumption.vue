@@ -24,6 +24,20 @@ const supported = computed(
       (props.consumption.kind === "images" &&
         props.consumption.budget_basis === "image_count_only_v1")),
 );
+const packageName = computed(() => {
+  const name = props.consumption.name;
+  if (typeof name === "string" && name.trim()) return name;
+  const kinds = {
+    tokens: "packages.tokenPackage",
+    amount: "packages.amountPackage",
+    rate: "packages.ratePackage",
+    periodic_tokens: "packages.periodicPackage",
+    images: "packages.imagePackage",
+    exclusive_account: "packages.exclusivePackage",
+  } as const;
+  const kind = kinds[props.consumption.kind];
+  return `${kind ? t(kind) : t("packages.consumption")} · ${t("packages.nameMissing")}`;
+});
 const countOnly = computed(
   () =>
     props.consumption.kind === "images" &&
@@ -51,8 +65,8 @@ function number(value: number | null | undefined) {
   <div class="field-hint" data-package-consumption>
     <strong>{{ t("packages.consumption") }}</strong>
     <template v-if="supported">
-      <p>
-        {{ t("packages.order") }} · {{ consumption.order_id }} ·
+      <p data-consumption-name>
+        {{ packageName }} ·
         {{
           t(
             consumption.state === "settled"
@@ -62,9 +76,6 @@ function number(value: number | null | undefined) {
                 : "packages.review",
           )
         }}
-      </p>
-      <p v-if="consumption.period_id" data-consumption-period>
-        {{ t("packages.period") }} · {{ consumption.period_id }}
       </p>
       <p
         v-if="consumption.kind === 'exclusive_account'"
@@ -137,10 +148,6 @@ function number(value: number | null | undefined) {
       <p v-if="!countOnly">
         {{ t("packages.saleValue") }} ·
         <PackageMoney :value="money(consumption.amount)" />
-      </p>
-      <p>
-        {{ t("packages.walletCharge") }} ·
-        <PackageMoney :value="money(consumption.wallet_charge)" />
       </p>
     </template>
     <p v-else>{{ t("common.unknown") }}</p>
