@@ -493,5 +493,39 @@
       "charged_tokens": null,
       "charged_amount": null
     }
+  },
+  "tool_observations": {
+    "tool_calls": {
+      "web_search_call": 1,
+      "image_generation_call": 1
+    },
+    "tool_usage": {
+      "web_search": {
+        "num_requests": 1
+      },
+      "image_gen": {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "total_tokens": 120,
+        "cached_tokens": null,
+        "input_tokens_details": {
+          "image_tokens": 60,
+          "text_tokens": 40
+        },
+        "output_tokens_details": {
+          "image_tokens": 20,
+          "text_tokens": null
+        },
+        "cached_tokens_details": null
+      }
+    }
+  },
+  "native_compaction_usage": {
+    "input_tokens": 500,
+    "cache_read_input_tokens": 5,
+    "cache_creation_input_tokens": 7,
+    "output_tokens": 40,
+    "iterations": 1,
+    "complete": true
   }
 }
