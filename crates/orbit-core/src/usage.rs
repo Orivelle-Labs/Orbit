@@ -201,11 +201,100 @@ pub struct PackageConsumption {
     pub released: Option<PackageConsumptionQuantity>,
     #[serde(default)]
     pub review: Option<PackageConsumptionQuantity>,
+    #[serde(flatten)]
+    pub postpaid: Option<PostpaidConsumption>,
+}
+#[derive(Clone, Deserialize, Serialize)]
+pub struct PostpaidConsumption {
+    pub accounting_mode: String,
+    pub charged_tokens: Option<u64>,
+    pub charged_amount: Option<String>,
+}
+fn decimal(value: &str) -> Option<String> {
+    if value.is_empty() || value.len() > 96 {
+        return None;
+    }
+    let mut parts = value.split('.');
+    let whole = parts.next()?;
+    let fraction = parts.next();
+    if whole.is_empty()
+        || !whole.bytes().all(|c| c.is_ascii_digit())
+        || fraction.is_some_and(|s| s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()))
+        || parts.next().is_some()
+    {
+        return None;
+    }
+    let whole = whole.trim_start_matches('0');
+    let fraction = fraction.unwrap_or("").trim_end_matches('0');
+    Some(format!(
+        "{}.{}",
+        if whole.is_empty() { "0" } else { whole },
+        fraction
+    ))
+}
+fn valid_postpaid_consumption(wire: &serde_json::Value) -> bool {
+    let mode = wire.get("accounting_mode");
+    if mode.is_none() {
+        return wire.get("charged_tokens").is_none()
+            && wire.get("charged_amount").is_none()
+            && wire["state"] != "waived_unknown";
+    }
+    if mode.and_then(serde_json::Value::as_str) != Some("postpaid_g02")
+        || !matches!(
+            wire["kind"].as_str(),
+            Some("tokens" | "amount" | "rate" | "periodic_tokens")
+        )
+        || wire["wallet_charge"].as_str().and_then(decimal).as_deref() != Some("0.")
+    {
+        return false;
+    }
+    let Some(tokens) = wire.get("charged_tokens") else {
+        return false;
+    };
+    let Some(amount) = wire.get("charged_amount") else {
+        return false;
+    };
+    let Some(actual_tokens) = wire.get("tokens") else {
+        return false;
+    };
+    let Some(actual_amount) = wire.get("amount") else {
+        return false;
+    };
+    if !tokens.is_null() && tokens.as_u64().is_none_or(|n| n > 9_007_199_254_740_991)
+        || !amount.is_null() && amount.as_str().and_then(decimal).is_none()
+        || !actual_tokens.is_null()
+            && actual_tokens
+                .as_u64()
+                .is_none_or(|n| n > 9_007_199_254_740_991)
+        || !actual_amount.is_null() && actual_amount.as_str().and_then(decimal).is_none()
+    {
+        return false;
+    }
+    match wire["state"].as_str() {
+        Some("review") => tokens.is_null() && amount.is_null(),
+        Some("released" | "waived_unknown") => {
+            tokens.as_u64() == Some(0) && amount.as_str().and_then(decimal).as_deref() == Some("0.")
+        }
+        // A Dispatch can contain both successful and failed generations. The
+        // public actual sum and the charged sum are independent server facts.
+        Some("settled") => !tokens.is_null() && !amount.is_null(),
+        _ => false,
+    }
 }
 fn decode_package_consumption<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> std::result::Result<Option<PackageConsumption>, D::Error> {
-    let mut value = Option::<PackageConsumption>::deserialize(decoder)?;
+    let wire = serde_json::Value::deserialize(decoder)?;
+    if wire.is_null() {
+        return Ok(None);
+    }
+    if !valid_postpaid_consumption(&wire) {
+        return Err(serde::de::Error::custom(
+            "unsupported postpaid package consumption",
+        ));
+    }
+    let mut value: Option<PackageConsumption> =
+        Some(serde_json::from_value(wire).map_err(serde::de::Error::custom)?);
     if let Some(row) = value.as_mut()
         && row.name.as_ref().is_some_and(|name| {
             name.trim().is_empty() || name.len() > 1600 || name.chars().any(char::is_control)
@@ -254,6 +343,102 @@ pub struct UsagePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn postpaid_cases() -> serde_json::Value {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/session-packages-postpaid-v1.json"
+        )))
+        .unwrap()
+    }
+    fn consumption_page(fact: serde_json::Value) -> serde_json::Value {
+        let mut page: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/public-wire.json")).unwrap();
+        page["usage_page_reply"]["data"][0]["package_consumption"] = fact;
+        page["usage_page_reply"].clone()
+    }
+    #[test]
+    fn postpaid_usage_keeps_actual_and_charged_separate_through_native_projection() {
+        let fixture = postpaid_cases();
+        for (name, fact) in fixture["consumptions"].as_object().unwrap() {
+            let page: UsagePage = serde_json::from_value(consumption_page(fact.clone())).unwrap();
+            let row = page.data[0].package_consumption.as_ref().unwrap();
+            let mapped = serde_json::to_value(row).unwrap();
+            for key in [
+                "state",
+                "tokens",
+                "amount",
+                "accounting_mode",
+                "charged_tokens",
+                "charged_amount",
+            ] {
+                assert_eq!(mapped[key], fact[key], "{name}.{key}");
+            }
+            assert!(mapped.get("reservation_ids").is_none() && mapped.get("breakdown").is_none());
+        }
+        let mut late = fixture["consumptions"]["waived_unknown"].clone();
+        late["tokens"] = serde_json::json!(150);
+        late["amount"] = serde_json::json!("0.15000000");
+        let page: UsagePage = serde_json::from_value(consumption_page(late)).unwrap();
+        let row = page.data[0].package_consumption.as_ref().unwrap();
+        assert_eq!(row.tokens, Some(150));
+        assert_eq!(row.postpaid.as_ref().unwrap().charged_tokens, Some(0));
+        for actual in [Some(200), None] {
+            let mut mixed = fixture["consumptions"]["settled"].clone();
+            mixed["tokens"] = serde_json::json!(actual);
+            mixed["amount"] = serde_json::json!(actual.map(|_| "0.20000000"));
+            let page: UsagePage = serde_json::from_value(consumption_page(mixed)).unwrap();
+            let row = page.data[0].package_consumption.as_ref().unwrap();
+            assert_eq!(row.tokens, actual);
+            assert_eq!(row.postpaid.as_ref().unwrap().charged_tokens, Some(150));
+        }
+    }
+    #[test]
+    fn postpaid_usage_rejects_unscoped_fields_invalid_charges_and_fabricated_waiver() {
+        let fixture = postpaid_cases();
+        let success = fixture["consumptions"]["settled"].clone();
+        for (key, value) in [
+            ("accounting_mode", serde_json::Value::Null),
+            ("accounting_mode", serde_json::json!("bounded")),
+            ("kind", serde_json::json!("images")),
+            ("wallet_charge", serde_json::json!("0.01")),
+            ("charged_tokens", serde_json::json!(-1)),
+            ("charged_tokens", serde_json::json!(9007199254740992u64)),
+            ("charged_tokens", serde_json::Value::Null),
+            ("charged_amount", serde_json::json!("-0.15")),
+            ("charged_amount", serde_json::json!("not-decimal")),
+            ("charged_amount", serde_json::Value::Null),
+        ] {
+            let mut bad = success.clone();
+            bad[key] = value;
+            assert!(
+                serde_json::from_value::<UsagePage>(consumption_page(bad)).is_err(),
+                "{key}"
+            );
+        }
+        for key in ["accounting_mode", "charged_tokens", "charged_amount"] {
+            let mut bad = success.clone();
+            bad.as_object_mut().unwrap().remove(key);
+            assert!(
+                serde_json::from_value::<UsagePage>(consumption_page(bad)).is_err(),
+                "missing {key}"
+            );
+        }
+        for name in ["pending", "failed", "waived_unknown"] {
+            let mut bad = fixture["consumptions"][name].clone();
+            bad["charged_tokens"] = serde_json::json!(150);
+            assert!(serde_json::from_value::<UsagePage>(consumption_page(bad)).is_err());
+        }
+        let mut legacy = success;
+        for key in ["accounting_mode", "charged_tokens", "charged_amount"] {
+            legacy.as_object_mut().unwrap().remove(key);
+        }
+        let page: UsagePage = serde_json::from_value(consumption_page(legacy.clone())).unwrap();
+        let public =
+            serde_json::to_value(page.data[0].package_consumption.as_ref().unwrap()).unwrap();
+        assert!(public.get("accounting_mode").is_none() && public.get("charged_tokens").is_none());
+        legacy["state"] = serde_json::json!("waived_unknown");
+        assert!(serde_json::from_value::<UsagePage>(consumption_page(legacy)).is_err());
+    }
     #[test]
     fn frozen_package_names_are_optional_and_compatible_with_legacy_public_consumers() {
         let cases: serde_json::Value = serde_json::from_str(include_str!(concat!(

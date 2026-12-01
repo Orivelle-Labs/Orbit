@@ -1,0 +1,497 @@
+{
+  "contract": "session-packages-postpaid-v1",
+  "usage_contract": "session-package-postpaid-usage-v1",
+  "policy": {
+    "contract": "session-packages-postpaid-v1",
+    "order_id": "00000000000000000000000001",
+    "version_id": "00000000000000000000000002",
+    "model_id": "00000000000000000000000003",
+    "kind": "tokens",
+    "input_tokens_upper": 8000,
+    "max_output_tokens": 2048,
+    "sources": ["openai_api"],
+    "input_proof_contract": "final-wire-input-v1",
+    "input_context_binding": "f819efe079c59ca1e2db2b5af177420da2b242fced88821f50cfd58acb91e7d5",
+    "model_input_tokens_upper": 128000,
+    "model_output_tokens_upper": 2048,
+    "features": ["automatic_compaction", "hosted_tools"],
+    "max_concurrent_tasks": 1
+  },
+  "intent": {
+    "contract": "session-packages-postpaid-v1",
+    "order_id": "00000000000000000000000001",
+    "input_tokens_upper": 512,
+    "max_output_tokens": 1024,
+    "input_proof": {
+      "contract": "final-wire-input-v1",
+      "source": "provider_input_tokens_v1",
+      "context_binding": "f819efe079c59ca1e2db2b5af177420da2b242fced88821f50cfd58acb91e7d5"
+    },
+    "prior_generations": [],
+    "features": ["automatic_compaction", "hosted_tools"]
+  },
+  "reservation": {
+    "contract": "session-packages-postpaid-v1",
+    "order_id": "00000000000000000000000001",
+    "input_tokens_upper": 512,
+    "max_output_tokens": 1024,
+    "reservation_id": "11111111-1111-4111-8111-111111111111",
+    "currency": "CNY",
+    "features": ["automatic_compaction", "hosted_tools"]
+  },
+  "usage": {
+    "contract": "session-package-postpaid-usage-v1",
+    "order_id": "00000000000000000000000001",
+    "reservation_ids": ["11111111-1111-4111-8111-111111111111"],
+    "delivery": "terminal",
+    "generations": [
+      {
+        "reservation_id": "11111111-1111-4111-8111-111111111111",
+        "response_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resource_execution": {
+          "contract": "resource-execution-terminal-v1",
+          "terminal": true
+        },
+        "usage": {
+          "outcome": "succeeded",
+          "input_tokens": 100,
+          "cached_input_tokens": 20,
+          "cache_write_tokens": 0,
+          "output_tokens": 50,
+          "reasoning_tokens": 10,
+          "token_usage_complete": true,
+          "cache_usage_contract": null,
+          "cache_usage_status": null,
+          "cache_write_30m_tokens": null,
+          "cache_write_12h_tokens": null,
+          "service_tier": "default",
+          "upstream_terminal_status": "completed",
+          "service_tier_observation": null,
+          "preflight_input_state": null,
+          "upstream_status_code": 200,
+          "raw_usage": null,
+          "upstream_cost_usage": null,
+          "actual_upstream_model": null
+        }
+      }
+    ]
+  },
+  "envelope": {
+    "operation": "openai.responses",
+    "execution": {
+      "provider": "openai",
+      "adapter": "openai-responses",
+      "operation": "openai.responses",
+      "transport_profile": "http_stateless",
+      "openai_api_profile": {
+        "contract": "openai-api-v1",
+        "credential_id": "synthetic-credential",
+        "credential_revision": 1
+      },
+      "upstream": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "headers": {
+          "Authorization": "Bearer sk-synthetic-api",
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "OpenAI-Organization": "org_synthetic",
+          "OpenAI-Project": "proj_synthetic"
+        }
+      },
+      "request_transform": {
+        "set": {
+          "model": "gpt-synthetic-api",
+          "store": false
+        },
+        "remove": [
+          "api_key",
+          "apikey",
+          "access_token",
+          "refresh_token",
+          "oauth_token",
+          "id_token",
+          "authorization",
+          "proxy_authorization",
+          "cookie",
+          "set_cookie",
+          "client_secret",
+          "password",
+          "secret",
+          "session_id",
+          "conversation_id",
+          "compaction_epoch"
+        ]
+      },
+      "supports_previous_response_id": false,
+      "session_package": {
+        "contract": "session-packages-postpaid-v1",
+        "order_id": "00000000000000000000000001",
+        "version_id": "00000000000000000000000002",
+        "model_id": "00000000000000000000000003",
+        "kind": "tokens",
+        "input_tokens_upper": 8000,
+        "max_output_tokens": 2048,
+        "sources": ["openai_api"],
+        "input_proof_contract": "final-wire-input-v1",
+        "input_context_binding": "f819efe079c59ca1e2db2b5af177420da2b242fced88821f50cfd58acb91e7d5",
+        "model_input_tokens_upper": 128000,
+        "model_output_tokens_upper": 2048,
+        "features": ["automatic_compaction", "hosted_tools"],
+        "max_concurrent_tasks": 1
+      },
+      "generation_admission": {
+        "required": true,
+        "contract": "subaccount-generation-admission-v2",
+        "transport": "http",
+        "binding_hash": null,
+        "generation": null
+      }
+    },
+    "reporting": {
+      "session_package_contract": "session-package-postpaid-usage-v1",
+      "usage_event_url": "https://panel.example/api/v1/edge/usage-events",
+      "resource_execution_contract": "resource-execution-terminal-v1"
+    }
+  },
+  "fallback": {
+    "targets": [
+      {
+        "public_model": "first",
+        "upstream_model": "native-first",
+        "max_input_tokens": 32000,
+        "max_output_tokens": 128
+      },
+      {
+        "public_model": "second",
+        "upstream_model": "native-second",
+        "max_input_tokens": 64000,
+        "max_output_tokens": 256
+      }
+    ],
+    "input_tokens_upper": 96000,
+    "max_output_tokens": 384,
+    "token_upper": 96384,
+    "primary_wire_max_tokens": 128,
+    "note": "All targets must be frozen order models; sum reservation ceilings without writing the sum into the primary request."
+  },
+  "input_context": {
+    "dispatch_id": "00000000000000000000000005",
+    "model_id": "00000000000000000000000003",
+    "upstream_model": "gpt-synthetic-api",
+    "account_id": "00000000000000000000000004",
+    "credential_id": "synthetic-credential",
+    "credential_revision": 1
+  },
+  "authorization": {
+    "contract": "session-packages-postpaid-v1",
+    "features": ["automatic_compaction", "hosted_tools"]
+  },
+  "statuses": {
+    "tokens": {
+      "contract": "session-packages-postpaid-status-v1",
+      "api_key_id": "00000000000000000000000005",
+      "binding_revision": 1,
+      "reason": null,
+      "next_step": null,
+      "order_id": "00000000000000000000000001",
+      "version_id": "00000000000000000000000002",
+      "name": "含自动压缩及托管工具的套餐",
+      "state": "active",
+      "kind": "tokens",
+      "currency": "CNY",
+      "starts_at": "2026-12-01T00:00:00.000000Z",
+      "ends_at": "2026-12-02T00:00:00.000000Z",
+      "remaining": {
+        "tokens": 10000,
+        "amount": null,
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": 8000,
+      "max_output_tokens": 2048,
+      "sources": [
+        "openai_api",
+        "openai_subscription",
+        "deepseek_api",
+        "messages_api",
+        "sub2api_responses"
+      ],
+      "model_ids": ["00000000000000000000000003"],
+      "models": [
+        {
+          "id": "00000000000000000000000003",
+          "slug": "gpt-synthetic-api",
+          "display_name": "受控测试模型"
+        }
+      ],
+      "payg_fallback": false,
+      "g02_postpaid": {
+        "contract": "session-packages-postpaid-v1",
+        "features": ["automatic_compaction", "hosted_tools"],
+        "max_concurrent_tasks": 1
+      }
+    },
+    "amount": {
+      "contract": "session-packages-postpaid-status-v1",
+      "api_key_id": "00000000000000000000000005",
+      "binding_revision": 1,
+      "reason": null,
+      "next_step": null,
+      "order_id": "00000000000000000000000001",
+      "version_id": "00000000000000000000000002",
+      "name": "含自动压缩及托管工具的套餐",
+      "state": "active",
+      "kind": "amount",
+      "currency": "CNY",
+      "starts_at": "2026-12-01T00:00:00.000000Z",
+      "ends_at": "2026-12-02T00:00:00.000000Z",
+      "remaining": {
+        "tokens": null,
+        "amount": "1.00000000",
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": 8000,
+      "max_output_tokens": 2048,
+      "sources": [
+        "openai_api",
+        "openai_subscription",
+        "deepseek_api",
+        "messages_api",
+        "sub2api_responses"
+      ],
+      "model_ids": ["00000000000000000000000003"],
+      "models": [
+        {
+          "id": "00000000000000000000000003",
+          "slug": "gpt-synthetic-api",
+          "display_name": "受控测试模型"
+        }
+      ],
+      "payg_fallback": false,
+      "g02_postpaid": {
+        "contract": "session-packages-postpaid-v1",
+        "features": ["automatic_compaction", "hosted_tools"],
+        "max_concurrent_tasks": 1
+      }
+    },
+    "rate": {
+      "contract": "session-packages-postpaid-status-v1",
+      "api_key_id": "00000000000000000000000005",
+      "binding_revision": 1,
+      "reason": null,
+      "next_step": null,
+      "order_id": "00000000000000000000000001",
+      "version_id": "00000000000000000000000002",
+      "name": "含自动压缩及托管工具的套餐",
+      "state": "active",
+      "kind": "rate",
+      "currency": "CNY",
+      "starts_at": "2026-12-01T00:00:00.000000Z",
+      "ends_at": "2026-12-02T00:00:00.000000Z",
+      "remaining": {
+        "tokens": null,
+        "amount": null,
+        "concurrency": 1,
+        "rpm": 10
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": 1,
+      "rpm": 10,
+      "max_input_tokens": 8000,
+      "max_output_tokens": 2048,
+      "sources": [
+        "openai_api",
+        "openai_subscription",
+        "deepseek_api",
+        "messages_api",
+        "sub2api_responses"
+      ],
+      "model_ids": ["00000000000000000000000003"],
+      "models": [
+        {
+          "id": "00000000000000000000000003",
+          "slug": "gpt-synthetic-api",
+          "display_name": "受控测试模型"
+        }
+      ],
+      "payg_fallback": false,
+      "g02_postpaid": {
+        "contract": "session-packages-postpaid-v1",
+        "features": ["automatic_compaction", "hosted_tools"],
+        "max_concurrent_tasks": 1
+      }
+    },
+    "periodic_tokens": {
+      "contract": "session-packages-postpaid-status-v1",
+      "api_key_id": "00000000000000000000000005",
+      "binding_revision": 1,
+      "reason": null,
+      "next_step": null,
+      "order_id": "00000000000000000000000001",
+      "version_id": "00000000000000000000000002",
+      "name": "含自动压缩及托管工具的套餐",
+      "state": "active",
+      "kind": "periodic_tokens",
+      "currency": "CNY",
+      "starts_at": "2026-12-01T00:00:00.000000Z",
+      "ends_at": "2026-12-02T00:00:00.000000Z",
+      "remaining": {
+        "tokens": null,
+        "amount": null,
+        "concurrency": null,
+        "rpm": null
+      },
+      "reserved": {
+        "tokens": 0,
+        "amount": "0.00000000",
+        "generations": 0
+      },
+      "concurrency": null,
+      "rpm": null,
+      "max_input_tokens": 8000,
+      "max_output_tokens": 2048,
+      "sources": [
+        "openai_api",
+        "openai_subscription",
+        "deepseek_api",
+        "messages_api",
+        "sub2api_responses"
+      ],
+      "model_ids": ["00000000000000000000000003"],
+      "models": [
+        {
+          "id": "00000000000000000000000003",
+          "slug": "gpt-synthetic-api",
+          "display_name": "受控测试模型"
+        }
+      ],
+      "payg_fallback": false,
+      "g02_postpaid": {
+        "contract": "session-packages-postpaid-v1",
+        "features": ["automatic_compaction", "hosted_tools"],
+        "max_concurrent_tasks": 1
+      },
+      "review": {
+        "generations": 0,
+        "tokens": 0,
+        "images": 0
+      },
+      "chain": {
+        "id": "00000000000000000000000001",
+        "current_order_id": "00000000000000000000000001",
+        "pending": []
+      },
+      "period": {
+        "id": "00000000000000000000000001",
+        "index": 0,
+        "starts_at": "2026-12-01T00:00:00.000000Z",
+        "ends_at": "2026-12-02T00:00:00.000000Z",
+        "limit": 100,
+        "consumed": 150,
+        "reserved": 0,
+        "remaining": 0
+      },
+      "window": {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "index": 0,
+        "starts_at": "2026-12-01T00:00:00.000000Z",
+        "ends_at": "2026-12-01T00:01:00.000000Z",
+        "limit": 50,
+        "consumed": 150,
+        "reserved": 0,
+        "remaining": 0,
+        "next_recovery_at": "2026-12-01T00:01:00.000000Z"
+      }
+    }
+  },
+  "consumptions": {
+    "settled": {
+      "state": "settled",
+      "order_id": "00000000000000000000000001",
+      "kind": "tokens",
+      "name": "含自动压缩及托管工具的套餐",
+      "tokens": 150,
+      "amount": "0.15000000",
+      "currency": "CNY",
+      "wallet_charge": "0.00000000",
+      "reservation_ids": ["11111111-1111-4111-8111-111111111111"],
+      "period_id": null,
+      "window": null,
+      "breakdown": null,
+      "accounting_mode": "postpaid_g02",
+      "charged_tokens": 150,
+      "charged_amount": "0.15000000"
+    },
+    "failed": {
+      "state": "released",
+      "order_id": "00000000000000000000000001",
+      "kind": "tokens",
+      "name": "含自动压缩及托管工具的套餐",
+      "tokens": 150,
+      "amount": "0.15000000",
+      "currency": "CNY",
+      "wallet_charge": "0.00000000",
+      "reservation_ids": ["11111111-1111-4111-8111-111111111111"],
+      "period_id": null,
+      "window": null,
+      "breakdown": null,
+      "accounting_mode": "postpaid_g02",
+      "charged_tokens": 0,
+      "charged_amount": "0.00000000"
+    },
+    "waived_unknown": {
+      "state": "waived_unknown",
+      "order_id": "00000000000000000000000001",
+      "kind": "tokens",
+      "name": "含自动压缩及托管工具的套餐",
+      "tokens": null,
+      "amount": null,
+      "currency": "CNY",
+      "wallet_charge": "0.00000000",
+      "reservation_ids": ["11111111-1111-4111-8111-111111111111"],
+      "period_id": null,
+      "window": null,
+      "breakdown": null,
+      "accounting_mode": "postpaid_g02",
+      "charged_tokens": 0,
+      "charged_amount": "0.00000000"
+    },
+    "pending": {
+      "state": "review",
+      "order_id": "00000000000000000000000001",
+      "kind": "tokens",
+      "name": "含自动压缩及托管工具的套餐",
+      "tokens": null,
+      "amount": null,
+      "currency": "CNY",
+      "wallet_charge": "0.00000000",
+      "reservation_ids": ["11111111-1111-4111-8111-111111111111"],
+      "period_id": null,
+      "window": null,
+      "breakdown": null,
+      "accounting_mode": "postpaid_g02",
+      "charged_tokens": null,
+      "charged_amount": null
+    }
+  }
+}

@@ -67,6 +67,9 @@ function stateLabel(state: string) {
         >
         <p class="field-hint">Key {{ row.api_key_id.slice(-8) }}</p>
         <template v-if="row.state !== 'unknown'">
+          <p v-if="row.g02_postpaid" class="field-hint" data-package-postpaid>
+            {{ t("packages.postpaidFacts") }}
+          </p>
           <p
             v-if="row.next_step"
             class="field-hint"
@@ -197,13 +200,23 @@ function stateLabel(state: string) {
             class="field-hint"
             data-package-review
           >
-            {{ t("packages.review") }} · {{ row.review.generations }} ·
-            <template v-if="row.budget_basis !== 'image_count_only_v1'">
-              {{ row.review.tokens.toLocaleString() }}
-              {{ t("packages.reviewTokens") }} ·
+            {{
+              t(
+                row.g02_postpaid
+                  ? "packages.postpaidReview"
+                  : "packages.review",
+              )
+            }}
+            · {{ row.review.generations }}
+            <template v-if="!row.g02_postpaid">
+              ·
+              <template v-if="row.budget_basis !== 'image_count_only_v1'">
+                {{ row.review.tokens.toLocaleString() }}
+                {{ t("packages.reviewTokens") }} ·
+              </template>
+              {{ row.review.images.toLocaleString() }}
+              {{ t("packages.reviewImages") }}
             </template>
-            {{ row.review.images.toLocaleString() }}
-            {{ t("packages.reviewImages") }}
           </p>
           <p v-if="row.retry_at" class="field-hint">
             {{ t("packages.recovery") }} · {{ formatUpdatedAt(row.retry_at) }}
@@ -231,7 +244,14 @@ function stateLabel(state: string) {
               t("exclusive.exclusiveFallback")
             }}</template>
             <template v-else
-              >{{ t("packages.fallback") }} ·
+              >{{
+                t(
+                  row.g02_postpaid
+                    ? "packages.boundedFallback"
+                    : "packages.fallback",
+                )
+              }}
+              ·
               {{
                 row.payg_fallback === true
                   ? t("packages.fallbackEnabled")

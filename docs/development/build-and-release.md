@@ -43,7 +43,12 @@ soonest、2h、8h 沿真实 wire 冻结；没有对应时间窗采购合同的�
 独享商品仅覆盖平台可交付且已核验的 OpenAI OAuth 账号。非 OpenAI 账号、API Key 账号及网关不在独享商品范围。
 图像的 `stream=true` 或 `n>1` 使用高级 API 渠道，不属于 OAuth 独享权益；超出权益由 Panel 拒绝，
 Orbit 保留原参数，不以本地绑定投影前置拦截或静默切换钱包。
-内置托管工具和自动 context_management 压缩保持明确后续缺口。
+自动 `context_management` 压缩与托管工具后付费仅由新商品版本显式开通，并须先升级协商
+`session-packages-postpaid-v1` 的执行、持久回执及所有消费端；旧订单和 spool 不改写。
+Orbit 只接纳独立 `session-packages-postpaid-status-v1` 和显式 `postpaid_g02` 用量事实：
+实际用量与权益扣除分开，待核对保持 null，失败/最终取消扣零，`waived_unknown` 免扣后不追扣。
+验收须覆盖原期窗超额、跨 Key/节点的共享单任务占用、未知物理终态保留、持久回执重放、
+免扣后迟到证据，以及普通硬上界、私人、钱包、图像和独享路径不变；受控回归不等同真实付费供应商验收。
 正式优惠活动 WebUI 保持关闭，不因协同升级开放入口。
 
 ## 开发与最少验证

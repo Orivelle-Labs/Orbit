@@ -145,6 +145,7 @@ export type SessionPackageStatusView = {
     | "session-packages-v1"
     | "session-packages-v2"
     | "session-packages-v3"
+    | "session-packages-postpaid-status-v1"
     | "image-count-packages-v1"
     | null;
   api_key_id: string;
@@ -195,6 +196,12 @@ export type SessionPackageStatusView = {
     pending: Array<{ order_id: string; starts_at: string; ends_at: string }>;
   } | null;
   exclusive?: ExclusiveAccountView | null;
+  g02_postpaid?: G02PostpaidView | null;
+};
+export type G02PostpaidView = {
+  contract: "session-packages-postpaid-v1";
+  features: ["automatic_compaction", "hosted_tools"];
+  max_concurrent_tasks: 1;
 };
 export type ExclusiveAccountView = {
   contract: "exclusive-account-v1";

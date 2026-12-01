@@ -92,6 +92,16 @@ const zh = {
   "packages.exclusivePackage": "限时独享账号",
   "packages.settled": "已核销",
   "packages.released": "已释放",
+  "packages.postpaidFacts":
+    "自动压缩及托管工具：成功后按实际用量核销，不预占权益或消费预算，每单同时一个任务。超额及工具附加费用由平台承担，失败或取消不扣，不改扣钱包。普通请求仍按原上界预占。",
+  "packages.boundedFallback": "普通请求按量接续",
+  "packages.actualUsage": "实际用量",
+  "packages.chargedRights": "权益实际扣除",
+  "packages.postpaidUncharged": "未扣除权益",
+  "packages.postpaidReview": "待核对，扣除总量未确认",
+  "packages.waivedUnknown": "已免扣，不再追扣",
+  "packages.waivedUnknownHint":
+    "未知用量保留为未知；免扣结案后即使补充用量证据也不追扣。",
   "packages.requestedImages": "申请张数",
   "packages.deliveredImages": "交付成品",
   "packages.failedImages": "已确认失败",
@@ -987,6 +997,16 @@ const en: Record<keyof typeof zh, string> = {
   "packages.exclusivePackage": "Timed exclusive account",
   "packages.settled": "Settled",
   "packages.released": "Released",
+  "packages.postpaidFacts":
+    "Automatic compaction and hosted tools: charge actual usage after success, with no entitlement or spending-budget hold and one task per order at a time. The platform absorbs overage and tool surcharges. Failure or cancellation incurs no charge or wallet fallback. Ordinary requests keep their original bounds.",
+  "packages.boundedFallback": "Ordinary request pay-as-you-go continuation",
+  "packages.actualUsage": "Actual usage",
+  "packages.chargedRights": "Entitlement charged",
+  "packages.postpaidUncharged": "No entitlement charged",
+  "packages.postpaidReview": "Under review; total charge not yet confirmed",
+  "packages.waivedUnknown": "Charge waived; no later collection",
+  "packages.waivedUnknownHint":
+    "Unknown usage remains unknown. Later usage evidence cannot trigger a charge after waiver.",
   "packages.requestedImages": "Requested images",
   "packages.deliveredImages": "Delivered finals",
   "packages.failedImages": "Confirmed failures",
