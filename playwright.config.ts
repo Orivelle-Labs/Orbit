@@ -9,7 +9,14 @@ export default defineConfig({
     baseURL: "http://127.0.0.1:1420",
     browserName: "chromium",
     channel: "chrome",
-    launchOptions: { args: ["--disable-breakpad", "--disable-crash-reporter"] },
+    launchOptions: {
+      args: [
+        "--disable-breakpad",
+        "--disable-crash-reporter",
+        // Keep scroll animation tests independent of hosted runner UI settings.
+        "--enable-smooth-scrolling",
+      ],
+    },
     trace: "retain-on-failure",
   },
   webServer: {
