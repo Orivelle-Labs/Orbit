@@ -232,6 +232,151 @@ async fn local_release_check_cache_usage_readonly() {
     report.sync_all().unwrap();
 }
 
+/// Synthetic stored receipts are projected by real Panel controllers over TLS.
+/// This is a consumer/owner-isolation check, not a supplier settlement test.
+#[tokio::test]
+#[ignore = "requires an owned synthetic Panel/MySQL/TLS fixture and guarded session provisioner"]
+async fn local_release_check_package_usage_readonly() {
+    use crate::usage::UsageQuery;
+    use std::process::{Command, Stdio};
+
+    assert_eq!(std::env::var("ORBIT_RELEASE_PACKAGES").as_deref(), Ok("1"));
+    let root = PathBuf::from(std::env::var("ORBIT_RELEASE_PACKAGES_ROOT").unwrap());
+    assert!(root.is_absolute());
+    let root = root.canonicalize().unwrap();
+    let fixture: Value =
+        serde_json::from_slice(&std::fs::read(root.join("fixture.json")).unwrap()).unwrap();
+    assert_eq!(fixture["synthetic"], true);
+    let port = fixture["panel_tls_port"]
+        .as_u64()
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|v| *v != 0)
+        .unwrap();
+    let environment: HashMap<String, String> =
+        serde_json::from_slice(&std::fs::read(root.join("env.json")).unwrap()).unwrap();
+    assert_eq!(environment.get("PREFLIGHT_SYNTHETIC").unwrap(), "1");
+    let expected = fixture["expected_consumptions"].as_array().unwrap();
+    assert!(!expected.is_empty());
+    let evidence = root.join("evidence");
+    std::fs::create_dir(&evidence).expect("use a new evidence directory for each acceptance run");
+    let ca = std::fs::read(root.join("certs/ca.pem")).unwrap();
+    let (_dir, service, vault, mut record, _) = setup();
+    let mut native = Arc::try_unwrap(service).unwrap_or_else(|_| panic!("exclusive service"));
+    native.http = Http::for_local_tls_acceptance(&ca, port).unwrap();
+    let service = Arc::new_cyclic(|weak| {
+        native.self_reference = weak.clone();
+        native
+    });
+    let installation =
+        Installation::create(&format!("https://orbit-e2e.test:{port}"), &*vault).unwrap();
+    service
+        .store
+        .put(
+            "installation",
+            &sha256(installation.origin.as_bytes()),
+            &installation.origin,
+            &installation,
+        )
+        .unwrap();
+    record.installation_id = installation.id.clone();
+    record.view.panel_origin = installation.origin.clone();
+    record.view.permission_state = "readonly".into();
+    record.view.node_id = None;
+    record.view.edge_base_url = None;
+    for owner in [true, false] {
+        let mut provision = Command::new("php")
+            .arg(root.join("provision.php"))
+            .envs(&environment)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        provision
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(
+                &serde_json::to_vec(&json!({"installation_id":installation.id,
+                    "public_key":installation.public_key,"owner":owner}))
+                .unwrap(),
+            )
+            .unwrap();
+        let issued = provision.wait_with_output().unwrap();
+        assert!(
+            issued.status.success(),
+            "guarded synthetic session provisioning failed"
+        );
+        let token: TokenResponse = serde_json::from_slice(&issued.stdout).unwrap();
+        let (account_id, session) = token.into_session(&installation).unwrap();
+        record.view.account_id = account_id.clone();
+        record.expires_at = session.expires_at;
+        record.session_expires_at = Some(parse_timestamp(&session.session_expires_at).unwrap());
+        service
+            .store
+            .put("connection", &record.view.id, &account_id, &record)
+            .unwrap();
+        service
+            .store
+            .set_meta(
+                &authorization_epoch_reference(&installation.origin, &installation.id, &account_id),
+                "1",
+            )
+            .unwrap();
+        service.save_session(&record, session).unwrap();
+        let query = UsageQuery {
+            connection_id: record.view.id.clone(),
+            expected_revision: record.view.revision,
+            date_from: fixture["date_from"].as_str().unwrap().into(),
+            date_to: fixture["date_to"].as_str().unwrap().into(),
+            timezone: "UTC".into(),
+            api_key_id: None,
+            outcome: None,
+            cursor: None,
+        };
+        let summary = service.read_usage_summary(&query).await.unwrap();
+        let page = service.list_usage_records(&query).await.unwrap();
+        if owner {
+            assert_eq!(page.data.len(), expected.len());
+            for expected in expected {
+                let row = page
+                    .data
+                    .iter()
+                    .find(|row| row.request_id == expected["request_id"].as_str().unwrap())
+                    .expect("owner receipt must survive native projection");
+                let consumption =
+                    serde_json::to_value(row.package_consumption.as_ref().unwrap()).unwrap();
+                for (field, value) in expected["fields"].as_object().unwrap() {
+                    assert_eq!(&consumption[field], value, "public receipt field {field}");
+                }
+                assert!(consumption.get("breakdown").is_none());
+                assert!(consumption.get("upstream_cost").is_none());
+            }
+        } else {
+            assert!(
+                page.data.is_empty(),
+                "other actor must not see owner receipts"
+            );
+            assert_eq!(summary.summary.counts.requests, 0);
+        }
+        assert!(record.credential_reference.is_none() && record.view.node_id.is_none());
+        std::fs::write(
+            evidence.join(if owner { "owner.json" } else { "other.json" }),
+            serde_json::to_vec_pretty(&json!({"synthetic":true,"account_id":account_id,
+                "summary":summary,"page":page}))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    std::fs::write(evidence.join("result.json"), serde_json::to_vec_pretty(&json!({
+        "state":"passed","synthetic":true,
+        "actual_components":["Orbit Service","native reqwest TLS/Ed25519 proof",
+            "real candidate Panel usage controllers and MySQL owner queries"],
+        "boundaries":["guarded preseeded receipts","synthetic sessions","memory Vault","temporary configuration"],
+        "supplier_settlement_verified":false,"system_vault_verified":false
+    })).unwrap()).unwrap();
+}
+
 async fn run_case(case: &str, stream: bool, edit: bool) {
     assert_eq!(std::env::var("ORBIT_RELEASE_CHECK").as_deref(), Ok("1"));
     let root = PathBuf::from(std::env::var("ORBIT_RELEASE_CHECK_ROOT").unwrap());
