@@ -886,6 +886,10 @@ mod tests {
         assert_eq!(usage.windows[2].used_percent, Some(0.0));
         assert!(usage.windows[3].used_percent.is_none());
         assert_eq!(usage.windows[2].window_seconds, Some(18000));
+        assert_eq!(
+            usage.windows[2].label,
+            windows[2]["label"].as_str().unwrap()
+        );
         assert_eq!(usage.windows[41].id, windows[41]["id"].as_str().unwrap());
         let serialized = serde_json::to_value(&rows).unwrap();
         assert_eq!(
@@ -930,9 +934,12 @@ mod tests {
         wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"] = json!(oversized);
         assert_eq!(map_session_packages(&wire).unwrap()[0].state, "unknown");
         wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"] = json!(windows);
-        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"][2]["label"] = json!(
-            format!("{} · {} · 主要窗口", "模".repeat(100), "功".repeat(100))
-        );
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["windows"][2]["label"] =
+            json!(format!(
+                "名称：{} · 功能：{} · 主要窗口",
+                "模".repeat(100),
+                "功".repeat(100)
+            ));
         assert_eq!(
             map_session_packages(&wire).unwrap()[0]
                 .exclusive

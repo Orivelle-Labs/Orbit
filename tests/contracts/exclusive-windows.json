@@ -20,280 +20,280 @@
       },
       {
         "id": "additional:1770a587d7b84278b11b010c0aa62ea5304abfe0d8e8ba1fcaeada469b6c7814:primary",
-        "label": "模型窗口 1 · 功能 1 · 主要窗口",
+        "label": "名称：模型窗口 1 · 功能：功能 1 · 主要窗口",
         "used_percent": 0,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:1770a587d7b84278b11b010c0aa62ea5304abfe0d8e8ba1fcaeada469b6c7814:secondary",
-        "label": "模型窗口 1 · 功能 1 · 次要窗口",
+        "label": "名称：模型窗口 1 · 功能：功能 1 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:96d51ef46edf92d5a508804f91dd6de0995f7ccca9055f2d334d473d1e0042fc:primary",
-        "label": "模型窗口 2 · 功能 2 · 主要窗口",
+        "label": "名称：模型窗口 2 · 功能：功能 2 · 主要窗口",
         "used_percent": 2,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:96d51ef46edf92d5a508804f91dd6de0995f7ccca9055f2d334d473d1e0042fc:secondary",
-        "label": "模型窗口 2 · 功能 2 · 次要窗口",
+        "label": "名称：模型窗口 2 · 功能：功能 2 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:3f1ad7ee951411e3962d1f02232676eeea9fff826ede569dd7f97fa064ed8aa2:primary",
-        "label": "模型窗口 3 · 功能 3 · 主要窗口",
+        "label": "名称：模型窗口 3 · 功能：功能 3 · 主要窗口",
         "used_percent": 3,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:3f1ad7ee951411e3962d1f02232676eeea9fff826ede569dd7f97fa064ed8aa2:secondary",
-        "label": "模型窗口 3 · 功能 3 · 次要窗口",
+        "label": "名称：模型窗口 3 · 功能：功能 3 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:34cac72cad84f112dab868cfe22b59b4fce1e295948ad9c7f4f57fdc9a484ac7:primary",
-        "label": "模型窗口 4 · 功能 4 · 主要窗口",
+        "label": "名称：模型窗口 4 · 功能：功能 4 · 主要窗口",
         "used_percent": 4,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:34cac72cad84f112dab868cfe22b59b4fce1e295948ad9c7f4f57fdc9a484ac7:secondary",
-        "label": "模型窗口 4 · 功能 4 · 次要窗口",
+        "label": "名称：模型窗口 4 · 功能：功能 4 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:984cbb8a5e3761a5869e9700af9972e15b7dc2304b1e08d0aeb58596000fde18:primary",
-        "label": "模型窗口 5 · 功能 5 · 主要窗口",
+        "label": "名称：模型窗口 5 · 功能：功能 5 · 主要窗口",
         "used_percent": 5,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:984cbb8a5e3761a5869e9700af9972e15b7dc2304b1e08d0aeb58596000fde18:secondary",
-        "label": "模型窗口 5 · 功能 5 · 次要窗口",
+        "label": "名称：模型窗口 5 · 功能：功能 5 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:d631f73b670ddaf0b09bbaf73457cdc50488063724f5c082a7512e40aabd438e:primary",
-        "label": "模型窗口 6 · 功能 6 · 主要窗口",
+        "label": "名称：模型窗口 6 · 功能：功能 6 · 主要窗口",
         "used_percent": 6,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:d631f73b670ddaf0b09bbaf73457cdc50488063724f5c082a7512e40aabd438e:secondary",
-        "label": "模型窗口 6 · 功能 6 · 次要窗口",
+        "label": "名称：模型窗口 6 · 功能：功能 6 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:afa9ea7b5771021a4d5f618fefb9298a981b94b3b69386f4da6c9bdd2cf64bf5:primary",
-        "label": "模型窗口 7 · 功能 7 · 主要窗口",
+        "label": "名称：模型窗口 7 · 功能：功能 7 · 主要窗口",
         "used_percent": 7,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:afa9ea7b5771021a4d5f618fefb9298a981b94b3b69386f4da6c9bdd2cf64bf5:secondary",
-        "label": "模型窗口 7 · 功能 7 · 次要窗口",
+        "label": "名称：模型窗口 7 · 功能：功能 7 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:a3f72ec3d1e6211d98ade0b28c38e8b8522fcf42f6ace44fae098695c6504af0:primary",
-        "label": "模型窗口 8 · 功能 8 · 主要窗口",
+        "label": "名称：模型窗口 8 · 功能：功能 8 · 主要窗口",
         "used_percent": 8,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:a3f72ec3d1e6211d98ade0b28c38e8b8522fcf42f6ace44fae098695c6504af0:secondary",
-        "label": "模型窗口 8 · 功能 8 · 次要窗口",
+        "label": "名称：模型窗口 8 · 功能：功能 8 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:91517797c9c05b33dbe7bfe84dd5e91bcad60e7e4d8fd8e7917e3f51a3d45b45:primary",
-        "label": "模型窗口 9 · 功能 9 · 主要窗口",
+        "label": "名称：模型窗口 9 · 功能：功能 9 · 主要窗口",
         "used_percent": 9,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:91517797c9c05b33dbe7bfe84dd5e91bcad60e7e4d8fd8e7917e3f51a3d45b45:secondary",
-        "label": "模型窗口 9 · 功能 9 · 次要窗口",
+        "label": "名称：模型窗口 9 · 功能：功能 9 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:77e2e1c3ad06292ebdc92aa4d66a7a6979d6bc00b12f19abe66495144783f2b3:primary",
-        "label": "模型窗口 10 · 功能 10 · 主要窗口",
+        "label": "名称：模型窗口 10 · 功能：功能 10 · 主要窗口",
         "used_percent": 10,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:77e2e1c3ad06292ebdc92aa4d66a7a6979d6bc00b12f19abe66495144783f2b3:secondary",
-        "label": "模型窗口 10 · 功能 10 · 次要窗口",
+        "label": "名称：模型窗口 10 · 功能：功能 10 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:86eff603f4d2ca31a46feaf0b5a5e2e32ed0c72a2bfc6143ae213b9c0c0ae600:primary",
-        "label": "模型窗口 11 · 功能 11 · 主要窗口",
+        "label": "名称：模型窗口 11 · 功能：功能 11 · 主要窗口",
         "used_percent": 11,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:86eff603f4d2ca31a46feaf0b5a5e2e32ed0c72a2bfc6143ae213b9c0c0ae600:secondary",
-        "label": "模型窗口 11 · 功能 11 · 次要窗口",
+        "label": "名称：模型窗口 11 · 功能：功能 11 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:32db8ff95d0b0e6672aee9020917b87323cd752600ae0073c5573cdd6e91ceae:primary",
-        "label": "模型窗口 12 · 功能 12 · 主要窗口",
+        "label": "名称：模型窗口 12 · 功能：功能 12 · 主要窗口",
         "used_percent": 12,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:32db8ff95d0b0e6672aee9020917b87323cd752600ae0073c5573cdd6e91ceae:secondary",
-        "label": "模型窗口 12 · 功能 12 · 次要窗口",
+        "label": "名称：模型窗口 12 · 功能：功能 12 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:a193ed18ab4e881de0176824146ff697efcc36375a037eafb07025c24bcac68c:primary",
-        "label": "模型窗口 13 · 功能 13 · 主要窗口",
+        "label": "名称：模型窗口 13 · 功能：功能 13 · 主要窗口",
         "used_percent": 13,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:a193ed18ab4e881de0176824146ff697efcc36375a037eafb07025c24bcac68c:secondary",
-        "label": "模型窗口 13 · 功能 13 · 次要窗口",
+        "label": "名称：模型窗口 13 · 功能：功能 13 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:ed124c16b2e3723a1b1151bed8be7254bbce077af8209ee4767ebd3da788b3ca:primary",
-        "label": "模型窗口 14 · 功能 14 · 主要窗口",
+        "label": "名称：模型窗口 14 · 功能：功能 14 · 主要窗口",
         "used_percent": 14,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:ed124c16b2e3723a1b1151bed8be7254bbce077af8209ee4767ebd3da788b3ca:secondary",
-        "label": "模型窗口 14 · 功能 14 · 次要窗口",
+        "label": "名称：模型窗口 14 · 功能：功能 14 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:468a3059ba677f9cb1d7489ed2e0ab6e091cd969f642e0b774a8ab98bfeb050b:primary",
-        "label": "模型窗口 15 · 功能 15 · 主要窗口",
+        "label": "名称：模型窗口 15 · 功能：功能 15 · 主要窗口",
         "used_percent": 15,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:468a3059ba677f9cb1d7489ed2e0ab6e091cd969f642e0b774a8ab98bfeb050b:secondary",
-        "label": "模型窗口 15 · 功能 15 · 次要窗口",
+        "label": "名称：模型窗口 15 · 功能：功能 15 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:acb96e9ae11e94dd8a645d5fdc9f09b5c6a73571876421afc96e1e0aa4d5fa82:primary",
-        "label": "模型窗口 16 · 功能 16 · 主要窗口",
+        "label": "名称：模型窗口 16 · 功能：功能 16 · 主要窗口",
         "used_percent": 16,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:acb96e9ae11e94dd8a645d5fdc9f09b5c6a73571876421afc96e1e0aa4d5fa82:secondary",
-        "label": "模型窗口 16 · 功能 16 · 次要窗口",
+        "label": "名称：模型窗口 16 · 功能：功能 16 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:696b81c0b962387911e1bcdcc6a198ffd3f3807b7638b6e82d807bb76a9ed7b4:primary",
-        "label": "模型窗口 17 · 功能 17 · 主要窗口",
+        "label": "名称：模型窗口 17 · 功能：功能 17 · 主要窗口",
         "used_percent": 17,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:696b81c0b962387911e1bcdcc6a198ffd3f3807b7638b6e82d807bb76a9ed7b4:secondary",
-        "label": "模型窗口 17 · 功能 17 · 次要窗口",
+        "label": "名称：模型窗口 17 · 功能：功能 17 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:47e14a2fe6672b124368b4226b927e82f057eb0d56c41096c75d5d04e42f2be4:primary",
-        "label": "模型窗口 18 · 功能 18 · 主要窗口",
+        "label": "名称：模型窗口 18 · 功能：功能 18 · 主要窗口",
         "used_percent": 18,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:47e14a2fe6672b124368b4226b927e82f057eb0d56c41096c75d5d04e42f2be4:secondary",
-        "label": "模型窗口 18 · 功能 18 · 次要窗口",
+        "label": "名称：模型窗口 18 · 功能：功能 18 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:4db5f1d41f49e68f290af9d06d1a9e873c223dc9111442f6868a3a748f6f6546:primary",
-        "label": "模型窗口 19 · 功能 19 · 主要窗口",
+        "label": "名称：模型窗口 19 · 功能：功能 19 · 主要窗口",
         "used_percent": 19,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:4db5f1d41f49e68f290af9d06d1a9e873c223dc9111442f6868a3a748f6f6546:secondary",
-        "label": "模型窗口 19 · 功能 19 · 次要窗口",
+        "label": "名称：模型窗口 19 · 功能：功能 19 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800
       },
       {
         "id": "additional:a3e934c13d3fe4629f04e21e48cb828997e8c89337480690c5eb582b93d263e5:primary",
-        "label": "模型窗口 20 · 功能 20 · 主要窗口",
+        "label": "名称：模型窗口 20 · 功能：功能 20 · 主要窗口",
         "used_percent": 20,
         "resets_at": null,
         "window_seconds": 18000
       },
       {
         "id": "additional:a3e934c13d3fe4629f04e21e48cb828997e8c89337480690c5eb582b93d263e5:secondary",
-        "label": "模型窗口 20 · 功能 20 · 次要窗口",
+        "label": "名称：模型窗口 20 · 功能：功能 20 · 次要窗口",
         "used_percent": null,
         "resets_at": null,
         "window_seconds": 604800

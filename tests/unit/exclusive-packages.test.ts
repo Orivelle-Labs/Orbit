@@ -280,7 +280,7 @@ it("renders all 42 main and feature-specific upstream windows without collapsing
   ).toContain("暂无数据");
   expect(
     view.get(`[data-exclusive-window="${windows[41]!.id}"]`).text(),
-  ).toContain("模型窗口 20 · 功能 20 · 次要窗口");
+  ).toContain("名称：模型窗口 20 · 功能：功能 20 · 次要窗口");
   expect(view.find("[data-exclusive-order-usage]").text()).toContain("0 Token");
   view.unmount();
 });

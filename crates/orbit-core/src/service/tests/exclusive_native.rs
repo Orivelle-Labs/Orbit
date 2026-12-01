@@ -540,6 +540,12 @@ async fn exclusive_42_windows_survive_real_https_cache_restart_and_public_ipc_wi
     let restored_windows = &restored.exclusive.as_ref().unwrap().upstream_usage.windows;
     assert_eq!(restored_windows.len(), 42);
     assert_eq!(restored_windows[2].used_percent, Some(0.0));
+    assert_eq!(
+        restored_windows[2].label,
+        fixture["upstream_usage"]["windows"][2]["label"]
+            .as_str()
+            .unwrap()
+    );
     assert!(restored_windows[3].used_percent.is_none());
     assert_eq!(
         restored_windows[41].id,
