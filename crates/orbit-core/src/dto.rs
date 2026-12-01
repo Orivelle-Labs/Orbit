@@ -99,6 +99,15 @@ pub struct SessionPackageStatusView {
     pub chain: Option<PackageChainView>,
     #[serde(default)]
     pub exclusive: Option<ExclusiveAccountView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub g02_postpaid: Option<G02PostpaidView>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct G02PostpaidView {
+    pub contract: String,
+    pub features: Vec<String>,
+    pub max_concurrent_tasks: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExclusiveAccountView {

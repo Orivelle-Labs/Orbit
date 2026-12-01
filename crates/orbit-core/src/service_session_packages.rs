@@ -1,7 +1,7 @@
 use crate::dto::{
-    AccountView, ExclusiveAccountView, Money, PackageChainView, PackageImageQuotaView,
-    PackageImagesView, PackageModelView, PackagePeriodView, PackageReviewView, PackageWindowView,
-    SessionPackageStatusView,
+    AccountView, ExclusiveAccountView, G02PostpaidView, Money, PackageChainView,
+    PackageImageQuotaView, PackageImagesView, PackageModelView, PackagePeriodView,
+    PackageReviewView, PackageWindowView, SessionPackageStatusView,
 };
 use crate::error::{Result, fail};
 use serde_json::Value;
@@ -66,6 +66,7 @@ fn unknown(id: &str, revision: u64) -> SessionPackageStatusView {
         review: None,
         chain: None,
         exclusive: None,
+        g02_postpaid: None,
     }
 }
 
@@ -471,6 +472,10 @@ fn map_new_kind(row: &Value, result: &mut SessionPackageStatusView) -> Option<()
     Some(())
 }
 fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusView> {
+    let postpaid = row["contract"] == "session-packages-postpaid-status-v1";
+    if !postpaid && row.get("g02_postpaid").is_some() {
+        return None;
+    }
     let count_only = row["contract"] == "image-count-packages-v1";
     if count_only {
         if row["kind"] != "images" || row["budget_basis"] != "image_count_only_v1" {
@@ -485,10 +490,24 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
         return map_exclusive(row, id, revision);
     }
     let mut result = unknown(id, revision);
+    if postpaid {
+        let fact: G02PostpaidView =
+            serde_json::from_value(row.get("g02_postpaid")?.clone()).ok()?;
+        if fact.contract != "session-packages-postpaid-v1"
+            || fact.features != ["automatic_compaction", "hosted_tools"]
+            || fact.max_concurrent_tasks != 1
+        {
+            return None;
+        }
+        result.g02_postpaid = Some(fact);
+    }
     let contract = row["contract"].as_str().filter(|s| {
         matches!(
             *s,
-            "session-packages-v1" | "session-packages-v2" | "image-count-packages-v1"
+            "session-packages-v1"
+                | "session-packages-v2"
+                | "image-count-packages-v1"
+                | "session-packages-postpaid-status-v1"
         )
     })?;
     if count_only {
@@ -525,14 +544,39 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
         ("session-packages-v1", "tokens" | "amount" | "rate")
             | ("session-packages-v2", "periodic_tokens" | "images")
             | ("image-count-packages-v1", "images")
+            | (
+                "session-packages-postpaid-status-v1",
+                "tokens" | "amount" | "rate" | "periodic_tokens"
+            )
     ) {
         return None;
     }
     let sources = row["sources"]
         .as_array()
-        .filter(|a| !a.is_empty() && a.len() <= 3)?;
+        .filter(|a| !a.is_empty() && a.len() <= if postpaid { 5 } else { 3 })?;
+    if postpaid
+        && sources
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<HashSet<_>>()
+            .len()
+            != sources.len()
+    {
+        return None;
+    }
     if !sources.iter().all(|v| {
-        if kind == "images" {
+        if postpaid {
+            matches!(
+                v.as_str(),
+                Some(
+                    "openai_api"
+                        | "openai_subscription"
+                        | "deepseek_api"
+                        | "messages_api"
+                        | "sub2api_responses"
+                )
+            )
+        } else if kind == "images" {
             matches!(v.as_str(), Some("codex_images" | "sub2api_images"))
         } else {
             matches!(
@@ -622,13 +666,19 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
     {
         return None;
     }
-    if contract == "session-packages-v2" || count_only {
-        result.reason.as_ref()?;
-        result.next_step.as_ref()?;
+    if contract == "session-packages-v2" || count_only || postpaid {
+        if !postpaid {
+            result.reason.as_ref()?;
+            result.next_step.as_ref()?;
+        }
         result.payg_fallback?;
         row.get("models")?;
-        row.get("retry_at")?;
-        map_new_kind(row, &mut result)?;
+        if !postpaid {
+            row.get("retry_at")?;
+        }
+        if !postpaid || kind == "periodic_tokens" {
+            map_new_kind(row, &mut result)?;
+        }
     }
     if count_only
         && (!row["remaining"]["amount"].is_null()
@@ -679,6 +729,115 @@ pub(crate) fn map_session_packages(value: &Value) -> Result<Vec<SessionPackageSt
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn postpaid_fixture() -> Value {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/session-packages-postpaid-v1.json"
+        )))
+        .unwrap()
+    }
+    fn postpaid_wire(row: Value) -> Value {
+        json!({"inference_keys":[{"api_key_id":row["api_key_id"]}],"session_packages":[row]})
+    }
+    #[test]
+    fn postpaid_status_preserves_explicit_scope_and_original_period_overage_without_wallet_inference()
+     {
+        let fixture = postpaid_fixture();
+        for (kind, row) in fixture["statuses"].as_object().unwrap() {
+            let mapped = map_session_packages(&postpaid_wire(row.clone()))
+                .unwrap()
+                .remove(0);
+            assert_eq!(
+                mapped.contract.as_deref(),
+                Some("session-packages-postpaid-status-v1")
+            );
+            assert_eq!(mapped.kind.as_deref(), Some(kind.as_str()));
+            assert_eq!(mapped.state, "active");
+            assert_eq!(mapped.payg_fallback, Some(false));
+            assert_eq!(
+                mapped.g02_postpaid.as_ref().unwrap().max_concurrent_tasks,
+                1
+            );
+            let restored: SessionPackageStatusView =
+                serde_json::from_value(serde_json::to_value(&mapped).unwrap()).unwrap();
+            assert_eq!(
+                restored.g02_postpaid.unwrap().features,
+                ["automatic_compaction", "hosted_tools"]
+            );
+            if kind == "periodic_tokens" {
+                let period = mapped.period.unwrap();
+                assert_eq!(period.consumed, 150);
+                assert_eq!(period.limit, Some(100));
+                assert_eq!(period.remaining, Some(0));
+                let window = mapped.window.unwrap();
+                assert_eq!(window.consumed, 150);
+                assert_eq!(window.limit, 50);
+                assert_eq!(window.remaining, 0);
+            }
+        }
+    }
+    #[test]
+    fn postpaid_status_rejects_unknown_scope_mixed_legacy_contracts_and_unsupported_sources() {
+        let fixture = postpaid_fixture();
+        let row = fixture["statuses"]["tokens"].clone();
+        for (path, value) in [
+            ("/g02_postpaid", Value::Null),
+            ("/g02_postpaid/contract", json!("future")),
+            ("/g02_postpaid/features", json!(["hosted_tools"])),
+            (
+                "/g02_postpaid/features",
+                json!(["hosted_tools", "automatic_compaction"]),
+            ),
+            ("/g02_postpaid/max_concurrent_tasks", json!(2)),
+            ("/kind", json!("images")),
+            ("/kind", json!("exclusive_account")),
+            ("/sources", json!(["sub2api_images"])),
+            ("/sources", json!(["openai_api", "openai_api"])),
+            ("/sources", json!([])),
+            ("/contract", json!("session-packages-v1")),
+            ("/contract", json!("session-packages-v2")),
+            ("/contract", json!("session-packages-v3")),
+        ] {
+            let mut bad = row.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            let mapped = map_session_packages(&postpaid_wire(bad)).unwrap().remove(0);
+            assert_eq!(mapped.state, "unknown", "{path}");
+            assert!(mapped.g02_postpaid.is_none());
+        }
+        for field in ["contract", "features", "max_concurrent_tasks"] {
+            let mut bad = row.clone();
+            bad["g02_postpaid"].as_object_mut().unwrap().remove(field);
+            assert_eq!(
+                map_session_packages(&postpaid_wire(bad)).unwrap()[0].state,
+                "unknown"
+            );
+        }
+        let mut bad = row.clone();
+        bad["g02_postpaid"]["future"] = json!(true);
+        assert_eq!(
+            map_session_packages(&postpaid_wire(bad)).unwrap()[0].state,
+            "unknown"
+        );
+        let mut old = row;
+        old["contract"] = json!("session-packages-v1");
+        old["sources"] = json!(["openai_api"]);
+        old.as_object_mut().unwrap().remove("g02_postpaid");
+        let mapped = map_session_packages(&postpaid_wire(old.clone()))
+            .unwrap()
+            .remove(0);
+        assert_eq!(mapped.state, "active");
+        assert!(
+            serde_json::to_value(mapped)
+                .unwrap()
+                .get("g02_postpaid")
+                .is_none()
+        );
+        old["sources"] = json!(["openai_subscription"]);
+        assert_eq!(
+            map_session_packages(&postpaid_wire(old)).unwrap()[0].state,
+            "unknown"
+        );
+    }
     #[test]
     fn image_count_contract_keeps_budget_semantics_closed_without_changing_legacy_images() {
         let fixture: Value = serde_json::from_str(include_str!(concat!(

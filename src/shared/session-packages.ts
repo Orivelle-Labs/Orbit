@@ -38,6 +38,40 @@ export function packageMoney(value: Money | null | undefined) {
 export function supportedSessionPackage(
   row: SessionPackageStatusView,
 ): boolean {
+  const postpaid = row.contract === "session-packages-postpaid-status-v1";
+  if (postpaid) {
+    const fact = row.g02_postpaid;
+    if (
+      !fact ||
+      Object.keys(fact).length !== 3 ||
+      fact.contract !== "session-packages-postpaid-v1" ||
+      fact.max_concurrent_tasks !== 1 ||
+      !Array.isArray(fact.features) ||
+      fact.features.length !== 2 ||
+      fact.features[0] !== "automatic_compaction" ||
+      fact.features[1] !== "hosted_tools"
+    )
+      return false;
+    if (
+      ["unavailable", "model_unavailable"].includes(row.state) &&
+      row.order_id === null
+    )
+      return true;
+    return (
+      ["tokens", "amount", "rate", "periodic_tokens"].includes(
+        row.kind ?? "",
+      ) &&
+      row.budget_basis == null &&
+      typeof row.payg_fallback === "boolean" &&
+      Array.isArray(row.models) &&
+      (row.kind !== "periodic_tokens" ||
+        (!!row.period &&
+          row.window !== undefined &&
+          !!row.review &&
+          !!row.chain))
+    );
+  }
+  if (row.g02_postpaid != null) return false;
   const countOnly = row.contract === "image-count-packages-v1";
   if (countOnly) {
     if (row.kind !== "images" || row.budget_basis !== "image_count_only_v1")
@@ -158,5 +192,6 @@ export function unknownSessionPackage(
     chain: null,
     exclusive: null,
     budget_basis: null,
+    g02_postpaid: null,
   };
 }

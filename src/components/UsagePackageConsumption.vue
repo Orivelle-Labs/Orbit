@@ -2,7 +2,10 @@
 import { computed } from "vue";
 import { t } from "../shared/i18n";
 import { formatUpdatedAt } from "../shared/format";
-import type { PackageConsumption } from "../shared/usage";
+import {
+  supportedPostpaidConsumption,
+  type PackageConsumption,
+} from "../shared/usage";
 import type { Money } from "../shared/contracts";
 import PackageMoney from "./PackageMoney.vue";
 const props = defineProps<{ consumption: PackageConsumption }>();
@@ -16,7 +19,10 @@ const supported = computed(
       "images",
       "exclusive_account",
     ].includes(props.consumption.kind) &&
-    ["settled", "released", "review"].includes(props.consumption.state) &&
+    ["settled", "released", "review", "waived_unknown"].includes(
+      props.consumption.state,
+    ) &&
+    supportedPostpaidConsumption(props.consumption) &&
     (props.consumption.kind !== "exclusive_account" ||
       (Number.isSafeInteger(props.consumption.assignment_revision) &&
         props.consumption.assignment_revision! > 0)) &&
@@ -24,6 +30,23 @@ const supported = computed(
       (props.consumption.kind === "images" &&
         props.consumption.budget_basis === "image_count_only_v1")),
 );
+const postpaid = computed(
+  () => props.consumption.accounting_mode === "postpaid_g02",
+);
+const stateKey = computed(() => {
+  if (postpaid.value) {
+    if (props.consumption.state === "waived_unknown")
+      return "packages.waivedUnknown";
+    if (props.consumption.state === "released")
+      return "packages.postpaidUncharged";
+    if (props.consumption.state === "review") return "packages.postpaidReview";
+  }
+  return props.consumption.state === "settled"
+    ? "packages.settled"
+    : props.consumption.state === "released"
+      ? "packages.released"
+      : "packages.review";
+});
 const packageName = computed(() => {
   const name = props.consumption.name;
   if (typeof name === "string" && name.trim()) return name;
@@ -44,7 +67,7 @@ const countOnly = computed(
     props.consumption.budget_basis === "image_count_only_v1",
 );
 const phases = computed(() =>
-  props.consumption.kind === "exclusive_account"
+  props.consumption.kind === "exclusive_account" || postpaid.value
     ? []
     : (["reserved", "released", "review"] as const),
 );
@@ -67,15 +90,7 @@ function number(value: number | null | undefined) {
     <template v-if="supported">
       <p data-consumption-name>
         {{ packageName }} ·
-        {{
-          t(
-            consumption.state === "settled"
-              ? "packages.settled"
-              : consumption.state === "released"
-                ? "packages.released"
-                : "packages.review",
-          )
-        }}
+        {{ t(stateKey) }}
       </p>
       <p
         v-if="consumption.kind === 'exclusive_account'"
@@ -91,12 +106,14 @@ function number(value: number | null | undefined) {
       </p>
       <p
         v-if="
+          postpaid ||
           consumption.kind === 'tokens' ||
           consumption.kind === 'periodic_tokens' ||
           consumption.kind === 'exclusive_account'
         "
       >
-        {{ t("packages.consumed") }} · {{ number(consumption.tokens) }} Token
+        {{ t(postpaid ? "packages.actualUsage" : "packages.consumed") }} ·
+        {{ number(consumption.tokens) }} Token
       </p>
       <template v-if="consumption.kind === 'images'">
         <p v-if="countOnly" data-consumption-budget-basis>
@@ -148,6 +165,17 @@ function number(value: number | null | undefined) {
       <p v-if="!countOnly">
         {{ t("packages.saleValue") }} ·
         <PackageMoney :value="money(consumption.amount)" />
+      </p>
+      <p v-if="postpaid" data-consumption-charged>
+        {{ t("packages.chargedRights") }} ·
+        {{ number(consumption.charged_tokens) }} Token ·
+        <PackageMoney :value="money(consumption.charged_amount ?? null)" />
+      </p>
+      <p
+        v-if="postpaid && consumption.state === 'waived_unknown'"
+        data-consumption-waived
+      >
+        {{ t("packages.waivedUnknownHint") }}
       </p>
     </template>
     <p v-else>{{ t("common.unknown") }}</p>
