@@ -81,7 +81,9 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     result.state = text(&row["state"], 64)?;
     result.reason = text(&row["reason"], 128);
     result.next_step = text(&row["next_step"], 2000);
-    if result.state == "unavailable" && row["order_id"].is_null() {
+    if matches!(result.state.as_str(), "unavailable" | "model_unavailable")
+        && row["order_id"].is_null()
+    {
         return Some(result);
     }
     if row["kind"].as_str()? != "exclusive_account" || row["payg_fallback"] != false {
@@ -107,17 +109,20 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     }
     let wire = row.get("exclusive")?;
     let mut exclusive: ExclusiveAccountView = serde_json::from_value(wire.clone()).ok()?;
-    if !matches!(
-        exclusive.state.as_str(),
-        "awaiting_assignment"
-            | "reserved"
-            | "awaiting_acceptance"
-            | "active"
-            | "closing"
-            | "expired"
-            | "refunded"
-            | "review"
-    ) || result.state != exclusive.state
+    if exclusive.contract != "exclusive-account-v1"
+        || !matches!(
+            exclusive.state.as_str(),
+            "awaiting_assignment"
+                | "reserved"
+                | "awaiting_acceptance"
+                | "active"
+                | "closing"
+                | "expired"
+                | "refunded"
+                | "review"
+        )
+        || (!matches!(result.state.as_str(), "unavailable" | "model_unavailable")
+            && result.state != exclusive.state)
         || count(&wire["order_revision"]).is_none_or(|v| v == 0)
     {
         return None;
@@ -131,6 +136,9 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     exclusive.ends_at = nullable_utc(wire, "ends_at")?;
     exclusive.remaining_seconds = optional_count(wire, "remaining_seconds")?;
     if exclusive.starts_at.is_some() != exclusive.ends_at.is_some()
+        || exclusive.assignment_delivered == Some(true)
+            && (exclusive.assignment_revision.is_none() || exclusive.delivered_at.is_none())
+        || exclusive.state == "active" && exclusive.starts_at.is_none()
         || exclusive
             .starts_at
             .as_ref()
@@ -146,7 +154,7 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     if !matches!(
         usage.status.as_str(),
         "current" | "stale" | "unavailable" | "historical" | "failed"
-    ) || usage.windows.len() > 16
+    ) || usage.windows.len() > 32
     {
         return None;
     }
@@ -155,7 +163,14 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     if exclusive.state != "active" && matches!(usage.status.as_str(), "current" | "stale") {
         return None;
     }
-    if exclusive.delivered_at.is_none() && !usage.windows.is_empty() {
+    if (exclusive.delivered_at.is_none()
+        || matches!(
+            exclusive.state.as_str(),
+            "awaiting_assignment" | "reserved" | "awaiting_acceptance"
+        ))
+        && (!usage.windows.is_empty() || usage.read_at.is_some() || usage.updated_at.is_some())
+        || exclusive.state != "active" && !usage.windows.is_empty() && usage.status != "historical"
+    {
         return None;
     }
     let windows = usage_wire["windows"].as_array()?;
@@ -188,6 +203,18 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     .into_iter()
     .flatten()
     .any(|n| n > MAX_SAFE_COUNT)
+        || order_usage.unknown_requests > order_usage.requests
+        || match (
+            order_usage.tokens,
+            order_usage.input_tokens,
+            order_usage.output_tokens,
+        ) {
+            (Some(total), Some(input), Some(output)) => {
+                order_usage.unknown_requests != 0 || input.checked_add(output) != Some(total)
+            }
+            (None, None, None) => order_usage.unknown_requests == 0,
+            _ => true,
+        }
     {
         return None;
     }
@@ -230,7 +257,7 @@ fn map_exclusive(row: &Value, id: &str, revision: u64) -> Option<SessionPackageS
     result.payg_fallback = Some(false);
     let models: Vec<PackageModelView> = serde_json::from_value(row.get("models")?.clone()).ok()?;
     let ids = row["model_ids"].as_array()?;
-    if models.is_empty() || models.len() > 100 || ids.len() != models.len() {
+    if models.len() > 100 || ids.len() != models.len() {
         return None;
     }
     let mut model_ids = HashSet::new();
@@ -281,6 +308,11 @@ pub(crate) fn validate_package_progress(previous: &AccountView, next: &AccountVi
                     .assignment_revision
                     .zip(current.assignment_revision)
                     .is_some_and(|(a, b)| b < a)
+                || current.order_revision == prior.order_revision
+                    && prior
+                        .assignment_revision
+                        .zip(current.assignment_revision)
+                        .is_some_and(|(a, b)| a != b)
             {
                 return Err(fail("connection_conflict"));
             }
@@ -443,6 +475,7 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
         return None;
     }
     if row["contract"].as_str() == Some("session-packages-v3") {
+        count(&row["binding_revision"])?;
         return map_exclusive(row, id, revision);
     }
     let mut result = unknown(id, revision);
@@ -678,6 +711,95 @@ mod tests {
     }
     use serde_json::json;
 
+    fn v3_captured() -> Value {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/package-status-v3.json"
+        )))
+        .unwrap()
+    }
+    #[test]
+    fn package_v3_real_panel_cases_and_image_count_contract_preserve_authorized_facts() {
+        let captured = v3_captured();
+        let mut mapped = serde_json::Map::new();
+        for (name, wire) in captured.as_object().unwrap() {
+            let rows = map_session_packages(wire).unwrap();
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_ne!(row.state, "unknown", "case={name}");
+            if name == "image_count_only" {
+                assert_eq!(row.contract.as_deref(), Some("image-count-packages-v1"));
+                assert_eq!(row.budget_basis.as_deref(), Some("image_count_only_v1"));
+                assert!(row.images.is_some());
+            } else {
+                assert_eq!(row.kind.as_deref(), Some("exclusive_account"));
+                assert_eq!(row.payg_fallback, Some(false));
+                let exclusive = row.exclusive.as_ref().unwrap();
+                assert_eq!(exclusive.order_usage.tokens, Some(0));
+                if name == "active" {
+                    assert_eq!(exclusive.upstream_usage.windows[1].used_percent, Some(35.0));
+                }
+                if name == "awaiting_assignment" {
+                    assert!(row.starts_at.is_none() && exclusive.delivered_at.is_none());
+                }
+                if name == "expired" {
+                    assert_eq!(exclusive.upstream_usage.status, "historical");
+                }
+                if name == "future_handover" {
+                    assert_eq!(row.state, "reserved");
+                    assert_eq!(exclusive.assignment_delivered, Some(true));
+                }
+            }
+            mapped.insert(name.clone(), serde_json::to_value(rows).unwrap());
+        }
+        if let Ok(output) = std::env::var("ORIVELLE_MAPPED_PACKAGE_FIXTURE") {
+            std::fs::write(output, serde_json::to_string_pretty(&mapped).unwrap()).unwrap();
+        }
+    }
+    #[test]
+    fn package_v3_invalid_contracts_and_fallback_do_not_reveal_or_grant_exclusive_status() {
+        let cases = v3_captured();
+        for (path, value) in [
+            ("/payg_fallback", json!(true)),
+            ("/exclusive/contract", json!("unknown-v9")),
+            ("/exclusive/order_revision", json!(0)),
+            ("/exclusive/assignment_revision", json!(9007199254740992u64)),
+            (
+                "/exclusive/upstream_usage/windows/0/used_percent",
+                json!("35"),
+            ),
+            ("/exclusive/order_usage/tokens", json!(500)),
+        ] {
+            let mut wire = cases["active"].clone();
+            *wire["session_packages"][0].pointer_mut(path).unwrap() = value;
+            let row = map_session_packages(&wire).unwrap().remove(0);
+            assert_eq!(row.state, "unknown", "path={path}");
+            assert!(row.exclusive.is_none());
+        }
+        let mut wire = cases["active"].clone();
+        wire["session_packages"][0]["exclusive"]["credential"] = json!("private-never-export");
+        wire["session_packages"][0]["exclusive"]["upstream_usage"]["internal_identity"] =
+            json!("private-never-export");
+        assert!(
+            !serde_json::to_string(&map_session_packages(&wire).unwrap())
+                .unwrap()
+                .contains("private-never-export")
+        );
+        let mut count_only = cases["image_count_only"].clone();
+        count_only["session_packages"][0]["budget_basis"] = json!("future_unknown_basis");
+        assert_eq!(
+            map_session_packages(&count_only).unwrap()[0].state,
+            "unknown"
+        );
+        let mut pre_delivery = cases["awaiting_assignment"].clone();
+        pre_delivery["session_packages"][0]["exclusive"]["upstream_usage"] =
+            cases["active"]["session_packages"][0]["exclusive"]["upstream_usage"].clone();
+        assert_eq!(
+            map_session_packages(&pre_delivery).unwrap()[0].state,
+            "unknown"
+        );
+    }
+
     fn exclusive_wire() -> Value {
         let fixture: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -756,6 +878,7 @@ mod tests {
             row["exclusive"][field] = Value::Null;
         }
         row["exclusive"]["segments"] = json!([]);
+        row["exclusive"]["assignment_delivered"] = json!(false);
         row["exclusive"]["upstream_usage"] =
             json!({"status":"unavailable","read_at":null,"updated_at":null,"windows":[]});
         let pending = map_session_packages(&wire).unwrap();

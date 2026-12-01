@@ -85,6 +85,7 @@ impl PublicError {
             }
             "exclusive_account_draining" => "独享账号正在收尾，须由平台确认交接后才能开始新生成。",
             "exclusive_account_assignment_changed"
+            | "exclusive_account_handover_incomplete"
             | "exclusive_account_final_binding_changed"
             | "exclusive_account_identity_changed" => {
                 "独享账号配号或认证身份已变化，请刷新本单状态并联系平台核验。"
@@ -100,6 +101,10 @@ impl PublicError {
             }
             "exclusive_account_edge_upgrade_required" => {
                 "节点需升级后才能使用独享账号，请联系平台。"
+            }
+            "exclusive_account_image_stream_identity_unavailable"
+            | "exclusive_image_stream_unavailable" => {
+                "本单尚未确认多图流式能力，请改用完整响应或单张流式。"
             }
             "invalid_image" => "图片格式或内容无效。",
             "unsafe_image_content" => "SVG 含有无法安全预览的脚本或外部资源。",

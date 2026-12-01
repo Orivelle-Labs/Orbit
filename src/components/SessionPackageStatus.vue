@@ -56,10 +56,14 @@ function stateLabel(state: string) {
       :key="`${row.api_key_id}/${row.binding_revision}/${row.order_id}/${row.exclusive?.assignment_revision ?? ''}`"
       class="info-box"
     >
-      <div>
+      <div class="package-content">
         <strong
           >{{ row.name ?? t("packages.title") }} ·
-          {{ stateLabel(row.state) }}</strong
+          {{
+            row.state === "reserved" && row.exclusive?.assignment_delivered
+              ? t("exclusive.deliveredUpcoming")
+              : stateLabel(row.state)
+          }}</strong
         >
         <p class="field-hint">Key {{ row.api_key_id.slice(-8) }}</p>
         <template v-if="row.state !== 'unknown'">
@@ -257,3 +261,10 @@ function stateLabel(state: string) {
     <p class="field-hint">{{ t("packages.hint") }}</p>
   </section>
 </template>
+
+<style scoped>
+.package-content {
+  min-width: 0;
+  width: 100%;
+}
+</style>

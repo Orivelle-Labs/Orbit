@@ -46,18 +46,24 @@ export function supportedSessionPackage(
   if (row.contract == null || row.contract === "session-packages-v1")
     return row.kind === null || ["tokens", "amount", "rate"].includes(row.kind);
   if (row.contract === "session-packages-v3") {
-    if (row.state === "unavailable" && row.order_id === null) return true;
+    if (
+      ["unavailable", "model_unavailable"].includes(row.state) &&
+      row.order_id === null
+    )
+      return true;
     const exclusive = row.exclusive;
     return (
       row.kind === "exclusive_account" &&
       !!exclusive &&
+      exclusive.contract === "exclusive-account-v1" &&
       Number.isSafeInteger(exclusive.order_revision) &&
       exclusive.order_revision > 0 &&
       (exclusive.assignment_revision === null ||
         (Number.isSafeInteger(exclusive.assignment_revision) &&
           exclusive.assignment_revision > 0)) &&
       row.payg_fallback === false &&
-      row.state === exclusive.state &&
+      (row.state === exclusive.state ||
+        ["unavailable", "model_unavailable"].includes(row.state)) &&
       row.starts_at === exclusive.starts_at &&
       row.ends_at === exclusive.ends_at &&
       [
@@ -99,6 +105,13 @@ export function packageMultiImageStreaming(
   if (!apiKeyId) return rows.length ? false : null;
   const bound = rows.find((row) => row.api_key_id === apiKeyId);
   if (!bound) return null;
+  // The exclusive contract has no verified identity for multi-image SSE.
+  if (
+    bound.state !== "unknown" &&
+    supportedSessionPackage(bound) &&
+    bound.kind === "exclusive_account"
+  )
+    return false;
   return (
     bound.state !== "unknown" &&
     supportedSessionPackage(bound) &&

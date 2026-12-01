@@ -255,11 +255,15 @@ export function imageFailureMessage(
       : t("images.apiUnavailable");
   }
   const keys: Partial<Record<string, MessageKey>> = {
-    exclusive_account_unavailable: "exclusive.unavailable",
+    exclusive_account_unavailable: "exclusive.unavailableError",
     exclusive_account_reserved: "exclusive.unavailable",
     exclusive_account_draining: "exclusive.draining",
-    exclusive_account_assignment_changed: "exclusive.assignmentChanged",
-    exclusive_account_final_binding_changed: "exclusive.assignmentChanged",
+    exclusive_account_assignment_changed: "exclusive.assignmentError",
+    exclusive_account_handover_incomplete: "exclusive.assignmentError",
+    exclusive_account_final_binding_changed: "exclusive.assignmentError",
+    exclusive_account_image_stream_identity_unavailable:
+      "exclusive.streamError",
+    exclusive_image_stream_unavailable: "exclusive.streamError",
     exclusive_account_identity_changed: "exclusive.assignmentChanged",
     exclusive_account_model_unavailable: "exclusive.modelUnavailable",
     exclusive_account_health_unavailable: "exclusive.healthUnavailable",

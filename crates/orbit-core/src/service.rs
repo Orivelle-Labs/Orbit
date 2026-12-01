@@ -4270,17 +4270,6 @@ impl Service {
                     "model_unavailable",
                     "insufficient_balance",
                     "api_key_spending_limit_exceeded",
-                    "exclusive_account_unavailable",
-                    "exclusive_account_reserved",
-                    "exclusive_account_draining",
-                    "exclusive_account_assignment_changed",
-                    "exclusive_account_final_binding_changed",
-                    "exclusive_account_identity_changed",
-                    "exclusive_account_model_unavailable",
-                    "exclusive_account_health_unavailable",
-                    "exclusive_account_edge_upgrade_required",
-                    "exclusive_account_member_forbidden",
-                    "exclusive_account_source_conflict",
                     "session_package_period_capacity_unavailable",
                     "session_package_window_capacity_unavailable",
                     "session_package_image_capacity_unavailable",
@@ -4300,6 +4289,7 @@ impl Service {
                     "session_package_edge_upgrade_required",
                 ]
                 .contains(&error.code.as_str())
+                    || crate::images::exclusive_preflight_code(&error.code)
                 {
                     "failed"
                 } else {
