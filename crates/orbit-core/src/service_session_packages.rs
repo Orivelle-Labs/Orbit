@@ -551,39 +551,26 @@ fn map_row(row: &Value, id: &str, revision: u64) -> Option<SessionPackageStatusV
     ) {
         return None;
     }
+    // Execution capability and this read-only contract evolve separately.
+    // Panel projects the ordinary bounded sources without enabling postpaid.
+    let allowed_sources: &[&str] = if kind == "images" {
+        &["codex_images", "sub2api_images"]
+    } else {
+        &[
+            "openai_api",
+            "openai_subscription",
+            "deepseek_api",
+            "messages_api",
+            "sub2api_responses",
+        ]
+    };
     let sources = row["sources"]
         .as_array()
-        .filter(|a| !a.is_empty() && a.len() <= if postpaid { 5 } else { 3 })?;
-    if postpaid
-        && sources
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<HashSet<_>>()
-            .len()
-            != sources.len()
-    {
-        return None;
-    }
+        .filter(|a| !a.is_empty() && a.len() <= allowed_sources.len())?;
+    let mut seen_sources = HashSet::new();
     if !sources.iter().all(|v| {
-        if postpaid {
-            matches!(
-                v.as_str(),
-                Some(
-                    "openai_api"
-                        | "openai_subscription"
-                        | "deepseek_api"
-                        | "messages_api"
-                        | "sub2api_responses"
-                )
-            )
-        } else if kind == "images" {
-            matches!(v.as_str(), Some("codex_images" | "sub2api_images"))
-        } else {
-            matches!(
-                v.as_str(),
-                Some("openai_api" | "deepseek_api" | "messages_api")
-            )
-        }
+        v.as_str()
+            .is_some_and(|source| allowed_sources.contains(&source) && seen_sources.insert(source))
     }) {
         return None;
     }
@@ -835,8 +822,74 @@ mod tests {
         old["sources"] = json!(["openai_subscription"]);
         assert_eq!(
             map_session_packages(&postpaid_wire(old)).unwrap()[0].state,
-            "unknown"
+            "active"
         );
+    }
+
+    #[test]
+    fn ordinary_panel_status_keeps_bounded_subscription_and_gateway_sources_without_postpaid() {
+        // Real safe Panel projections after product save, purchase and Key binding.
+        let cases: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/ordinary-package-status.json"
+        )))
+        .unwrap();
+        for (kind, row) in cases.as_object().unwrap() {
+            let projected = map_session_packages(&postpaid_wire(row.clone()))
+                .unwrap()
+                .remove(0);
+            assert_eq!(projected.state, "active", "{kind}");
+            assert_eq!(projected.kind.as_deref(), Some(kind.as_str()));
+            assert_eq!(projected.models.len(), 1);
+            assert!(projected.g02_postpaid.is_none());
+            assert_eq!(projected.name.as_deref(), row["name"].as_str());
+            if kind == "periodic_tokens" {
+                assert_eq!(projected.period.as_ref().unwrap().remaining, Some(4400));
+                assert_eq!(projected.window.as_ref().unwrap().remaining, 2200);
+            } else {
+                assert_eq!(projected.remaining_tokens, Some(2200));
+            }
+            let restored: SessionPackageStatusView =
+                serde_json::from_value(serde_json::to_value(projected).unwrap()).unwrap();
+            assert_eq!(restored.state, "active");
+            assert!(restored.g02_postpaid.is_none());
+
+            for source in [
+                "openai_api",
+                "openai_subscription",
+                "deepseek_api",
+                "messages_api",
+                "sub2api_responses",
+            ] {
+                let mut known = row.clone();
+                known["sources"] = json!([source]);
+                assert_eq!(
+                    map_session_packages(&postpaid_wire(known)).unwrap()[0].state,
+                    "active",
+                    "{kind}: {source}"
+                );
+            }
+            for invalid in [
+                json!([]),
+                json!(["future_source"]),
+                json!(["codex_images"]),
+                json!(["openai_subscription", "openai_subscription"]),
+                json!(["openai_api", "sub2api_responses", "future_source"]),
+            ] {
+                let mut bad = row.clone();
+                bad["sources"] = invalid;
+                assert_eq!(
+                    map_session_packages(&postpaid_wire(bad)).unwrap()[0].state,
+                    "unknown"
+                );
+            }
+            let mut unknown_contract = row.clone();
+            unknown_contract["contract"] = json!("session-packages-v9");
+            assert_eq!(
+                map_session_packages(&postpaid_wire(unknown_contract)).unwrap()[0].state,
+                "unknown"
+            );
+        }
     }
     #[test]
     fn image_count_contract_keeps_budget_semantics_closed_without_changing_legacy_images() {

@@ -476,6 +476,7 @@ const zh = {
   "access.checkConfiguration":
     "本地配置检查尚未通过，请确认使用默认配置目录后刷新。",
   "access.waitModels": "正在加载获准模型。",
+  "access.modelsUnavailable": "模型加载失败，请点击“刷新数据”重试。",
   "access.noCompatibleModels":
     "当前账户和节点没有兼容模型，请检查模型权限或切换节点。",
   "access.completeMapping": "请为 Sonnet、Opus、Haiku 分别选择实际调用的模型。",
@@ -1423,6 +1424,8 @@ const en: Record<keyof typeof zh, string> = {
   "access.checkConfiguration":
     "Local configuration checks have not passed. Check the default configuration directory, then refresh.",
   "access.waitModels": "Loading authorized models…",
+  "access.modelsUnavailable":
+    "Models could not be loaded. Select Refresh data to try again.",
   "access.noCompatibleModels":
     "No compatible models are available for this account and node. Check model access or select another node.",
   "access.completeMapping":

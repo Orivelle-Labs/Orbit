@@ -68,6 +68,103 @@ function consumption(
   return structuredClone(fixture.consumptions[name]) as PackageConsumption;
 }
 
+function renewalSnapshot(index: number, revision: number) {
+  const row = status("periodic_tokens");
+  const order = `postpaid-period-${index}`;
+  const starts = new Date(Date.UTC(2026, 11, 1, index)).toISOString();
+  const ends = new Date(Date.UTC(2026, 11, 1, index + 1)).toISOString();
+  Object.assign(row, {
+    order_id: order,
+    starts_at: starts,
+    ends_at: ends,
+    remaining_tokens: row.period!.limit,
+    reserved_tokens: 0,
+    reserved_generations: 0,
+  });
+  Object.assign(row.period!, {
+    id: order,
+    index,
+    starts_at: starts,
+    ends_at: ends,
+    consumed: 0,
+    reserved: 0,
+    remaining: row.period!.limit,
+  });
+  Object.assign(row.window!, {
+    id: `postpaid-window-${index}`,
+    index: 0,
+    starts_at: starts,
+    ends_at: ends,
+    consumed: 0,
+    reserved: 0,
+    remaining: row.window!.limit,
+    next_recovery_at: null,
+  });
+  row.chain = { id: "postpaid-chain", current_order_id: order, pending: [] };
+  const value = snapshot(row);
+  value.state_revision = revision;
+  return value;
+}
+
+it("advances a postpaid periodic renewal without rebinding and still rejects a replayed older period", async () => {
+  vi.setSystemTime(new Date("2026-12-01T00:59:59Z"));
+  const store = useOrbitStore();
+  store.acceptState(renewalSnapshot(0, 1));
+  await flushPromises();
+  expect(store.sessionPackages[0]!.state).toBe("active");
+  const binding = store.sessionPackages[0]!.binding_revision;
+  await vi.advanceTimersByTimeAsync(1001);
+  store.acceptState(renewalSnapshot(1, 2));
+  await flushPromises();
+  expect(store.sessionPackages[0]!.state).toBe("active");
+  expect(store.sessionPackages[0]!.order_id).toBe("postpaid-period-1");
+  expect(store.sessionPackages[0]!.binding_revision).toBe(binding);
+  expect(store.sessionPackages[0]!.g02_postpaid!.contract).toBe(
+    "session-packages-postpaid-v1",
+  );
+  await vi.advanceTimersByTimeAsync(10);
+  store.acceptState(renewalSnapshot(0, 3));
+  await flushPromises();
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
+  await vi.advanceTimersByTimeAsync(10);
+  store.acceptState(renewalSnapshot(1, 4));
+  await flushPromises();
+  expect(store.sessionPackages[0]!.state).toBe("active");
+  expect(store.sessionPackages[0]!.order_id).toBe("postpaid-period-1");
+});
+
+it.each([
+  "different chain",
+  "non-increasing period",
+  "overlapping period",
+  "replayed capture",
+  "downgraded contract",
+  "unknown contract",
+] as const)("rejects a postpaid renewal with %s", async (invalid) => {
+  vi.setSystemTime(new Date("2026-12-01T00:59:59Z"));
+  const store = useOrbitStore();
+  const previous = renewalSnapshot(0, 1);
+  store.acceptState(previous);
+  await flushPromises();
+  expect(store.sessionPackages[0]!.state).toBe("active");
+  await vi.advanceTimersByTimeAsync(1001);
+  const next = renewalSnapshot(1, 2);
+  const row = next.session.account!.session_packages![0]!;
+  if (invalid === "different chain") row.chain!.id = "other-chain";
+  if (invalid === "non-increasing period") row.period!.index = 0;
+  if (invalid === "overlapping period")
+    row.period!.starts_at = "2026-12-01T00:59:59.999Z";
+  if (invalid === "replayed capture")
+    next.session.account!.session_package_freshness!.captured_at =
+      previous.session.account!.session_package_freshness!.captured_at;
+  if (invalid === "downgraded contract") row.contract = "session-packages-v2";
+  if (invalid === "unknown contract")
+    row.contract = "future-contract" as SessionPackageStatusView["contract"];
+  store.acceptState(next);
+  await flushPromises();
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
+});
+
 it.each(["tokens", "amount", "rate", "periodic_tokens"] as const)(
   "shows explicit %s opt-in facts inside the existing status card, retaining ordinary bounds",
   async (kind) => {

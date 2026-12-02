@@ -109,6 +109,7 @@ export const useOrbitStore = defineStore("orbit", () => {
   const native = ref(nativeAvailable());
   const models = ref<ModelView[]>([]);
   const modelsLoading = ref(false);
+  const modelsStatus = ref<"idle" | "ready" | "error">("idle");
   const packageRows = ref<SessionPackageStatusView[]>([]);
   const packagesFresh = ref(false);
   const sessionPackages = computed(() =>
@@ -450,6 +451,7 @@ export const useOrbitStore = defineStore("orbit", () => {
       modelScopeGeneration++;
       clearModelPriceTimer();
       models.value = [];
+      modelsStatus.value = "idle";
       void loadModels({ silent: refreshFeedback });
     }
     if (
@@ -548,7 +550,10 @@ export const useOrbitStore = defineStore("orbit", () => {
       // capture and an actual next period; caches cannot rewind this identity.
       const nextPeriod =
         prior &&
-        row.contract === "session-packages-v2" &&
+        ["session-packages-v2", "session-packages-postpaid-status-v1"].includes(
+          row.contract ?? "",
+        ) &&
+        supportedSessionPackage(row) &&
         row.kind === "periodic_tokens" &&
         row.period &&
         row.chain &&
@@ -865,12 +870,16 @@ export const useOrbitStore = defineStore("orbit", () => {
     const capturedScope = scope.value;
     const generation = ++modelGeneration;
     if (!connection || state.value.session.status !== "authenticated") {
-      if (state.value.session.status !== "refreshing") models.value = [];
+      if (state.value.session.status !== "refreshing") {
+        models.value = [];
+        modelsStatus.value = "idle";
+      }
       modelsLoading.value = false;
       return false;
     }
     if (!connection.node_id) {
       models.value = [];
+      modelsStatus.value = "idle";
       modelsLoading.value = false;
       if (!options.silent) notify(t("access.chooseNodeFirst"), "warning");
       return false;
@@ -890,10 +899,12 @@ export const useOrbitStore = defineStore("orbit", () => {
         requestedAt,
         options.cached === true,
       );
+      modelsStatus.value = "ready";
       if (!options.cached) scheduleCurrentPrices();
       return true;
     } catch (error) {
       if (generation === modelGeneration && capturedScope === scope.value) {
+        modelsStatus.value = "error";
         if (!options.silent) report(error);
         if (!options.cached) {
           expireCurrentPrices();
@@ -1299,6 +1310,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     native,
     models,
     modelsLoading,
+    modelsStatus,
     imagePreviewTaskId,
     imageDraft,
     imageDraftScope,
