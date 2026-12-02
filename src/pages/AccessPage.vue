@@ -170,6 +170,8 @@ function connectReason(kind: ClientKind): MessageKey | null {
     return "client.configurationBlocked";
   if (!previewAllowed(kind)) return "access.checkConfiguration";
   if (store.modelsLoading) return "access.waitModels";
+  if (store.modelsStatus === "error") return "access.modelsUnavailable";
+  if (store.modelsStatus !== "ready") return "access.waitModels";
   if (kind === "codex" && !codexModelsAvailable.value)
     return "access.noCompatibleModels";
   if (kind === "claude" && !claudeModels.value.length)
@@ -561,10 +563,7 @@ onMounted(async () => {
           <p v-if="client.client === 'codex'" class="muted">
             {{ t("access.allCodexModels") }}
           </p>
-          <div
-            class="access-connect-actions"
-            :class="{ 'claude-connect-actions': client.client === 'claude' }"
-          >
+          <div class="access-connect-actions">
             <button
               class="button primary access-client-action"
               :aria-describedby="
