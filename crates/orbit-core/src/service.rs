@@ -5145,6 +5145,8 @@ fn map_price(value: &Value, reference: bool) -> Result<Option<PriceView>> {
                 "input",
                 "cached_input",
                 "cache_write",
+                "cache_write_5m",
+                "cache_write_1h",
                 "cache_write_30m",
                 "cache_write_12h",
                 "output",
@@ -5590,6 +5592,7 @@ mod tests {
     mod package_images;
     #[cfg(target_os = "macos")]
     mod panel_acceptance;
+    mod panel_response_compatibility;
     mod pricing_freshness;
     mod release_check;
     use crate::{

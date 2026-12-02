@@ -3,6 +3,45 @@ import { apiKeyPage } from "../api-key-fixtures";
 import { bootstrap, syntheticCodexModel } from "../fixtures";
 import { calls, fixture } from "./native-fixture";
 
+test("access hints stay beside both client actions across window widths", async ({
+  page,
+}) => {
+  await fixture(page, { models: [] });
+  await page.goto("/#/access");
+  for (const width of [1280, 800, 640, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const client of ["codex", "claude"]) {
+      const card = page.locator(`#client-${client}`);
+      const hint = card.locator(`#connect-reason-${client}`);
+      const button = card.getByRole("button", {
+        name: "接入 Orbit",
+        exact: true,
+      });
+      await expect(hint).toContainText("没有兼容模型");
+      await expect(button).toBeDisabled();
+      const hintBox = await hint.boundingBox();
+      const buttonBox = await button.boundingBox();
+      expect(hintBox).not.toBeNull();
+      expect(buttonBox).not.toBeNull();
+      expect(hintBox!.x + hintBox!.width).toBeLessThanOrEqual(buttonBox!.x);
+      expect(hintBox!.y).toBeLessThan(buttonBox!.y + buttonBox!.height);
+      expect(buttonBox!.y).toBeLessThan(hintBox!.y + hintBox!.height);
+      expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(width);
+    }
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+  }
+  await page.setViewportSize({ width: 1120, height: 900 });
+  await page.screenshot({
+    path: ".cache/panel-codex-compatibility/screenshots/access-inline-hints.png",
+    fullPage: true,
+  });
+  expect(await calls(page, "apply_client_config")).toBe(0);
+});
+
 test("Claude mapping shows the confirmed binding", async ({ page }) => {
   const state = bootstrap();
   state.clients = state.clients.filter((client) => client.client === "claude");
