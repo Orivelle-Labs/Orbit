@@ -2,9 +2,15 @@
 import { useOrbitStore } from "../stores/orbit";
 import { t } from "../shared/i18n";
 import { formatUpdatedAt } from "../shared/format";
+import type { SessionPackageStatusView } from "../shared/contracts";
 import PackageMoney from "./PackageMoney.vue";
 import ExclusiveAccountUsage from "./ExclusiveAccountUsage.vue";
 const store = useOrbitStore();
+function sourceInputUnavailable(row: SessionPackageStatusView) {
+  return (
+    row.state === "unavailable" && row.reason === "source_input_incompatible"
+  );
+}
 function tokens(value: number | null | undefined) {
   return value == null
     ? t("common.unknown")
@@ -107,12 +113,22 @@ function stateLabel(state: string) {
               {{ t("packages.reserved") }} {{ tokens(row.window.reserved) }}
             </p>
             <p class="field-hint" data-package-recovery>
-              {{ t("packages.recovery") }} ·
+              {{
+                t(
+                  sourceInputUnavailable(row)
+                    ? "packages.windowReset"
+                    : "packages.recovery",
+                )
+              }}
+              ·
               {{
                 row.window?.next_recovery_at
                   ? formatUpdatedAt(row.window.next_recovery_at)
                   : t("packages.noRecovery")
               }}
+            </p>
+            <p v-if="sourceInputUnavailable(row)" class="field-hint">
+              {{ t("packages.windowResetDoesNotRestorePath") }}
             </p>
             <p class="field-hint">
               {{ t("packages.expiry") }} ·

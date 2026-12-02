@@ -1,0 +1,328 @@
+{
+  "amount": {
+    "api_key_id": "01m8vkjhfb8vp9r3nhg2hjwxz1",
+    "available_concurrency": null,
+    "binding_revision": 1,
+    "budget_basis": null,
+    "chain": null,
+    "concurrency": null,
+    "contract": "session-packages-v1",
+    "ends_at": "2026-12-02T11:00:00.000Z",
+    "exclusive": null,
+    "images": null,
+    "kind": "amount",
+    "models": [
+      {
+        "display_name": "Synthetic billing model",
+        "id": "01m8vkjhf6jfxxj3633h2bs2ak",
+        "image_stream_identity_contract": null,
+        "slug": "subaccount-billing-01m8vkjhf5q63va1vq08bzw5xv"
+      }
+    ],
+    "name": "Source compatibility amount",
+    "next_step": "当前冻结来源与输入规格没有兼容执行路径，请联系平台更新商品；符合原规则时可申请原钱包退款。",
+    "order_id": "01m8vkjhfqpsy59m33e99sbz87",
+    "payg_fallback": false,
+    "period": null,
+    "reason": "source_input_incompatible",
+    "remaining_amount": {
+      "amount": "100.00000000",
+      "currency": "USD",
+      "status": "known"
+    },
+    "remaining_rpm": null,
+    "remaining_tokens": null,
+    "reserved_amount": {
+      "amount": "0.00000000",
+      "currency": "USD",
+      "status": "known"
+    },
+    "reserved_generations": 0,
+    "reserved_tokens": 0,
+    "retry_at": null,
+    "review": null,
+    "rpm": null,
+    "starts_at": "2026-12-02T09:59:00.000Z",
+    "state": "unavailable",
+    "window": null
+  },
+  "periodic_tokens": {
+    "api_key_id": "01m8vkjhkw35rma042fajzkxew",
+    "available_concurrency": null,
+    "binding_revision": 1,
+    "budget_basis": null,
+    "chain": {
+      "current_order_id": "01m8vkjhm8ver2kg4hhkwv7m69",
+      "id": "01m8vkjhm8ver2kg4hhkwv7m69",
+      "pending": []
+    },
+    "concurrency": null,
+    "contract": "session-packages-v2",
+    "ends_at": "2026-12-02T11:00:00.000Z",
+    "exclusive": null,
+    "images": null,
+    "kind": "periodic_tokens",
+    "models": [
+      {
+        "display_name": "Synthetic billing model",
+        "id": "01m8vkjhkrxw7zbaptbtq3ecgd",
+        "image_stream_identity_contract": null,
+        "slug": "subaccount-billing-01m8vkjhkp660g0a89pkka32d8"
+      }
+    ],
+    "name": "Source compatibility periodic_tokens",
+    "next_step": "当前冻结来源与输入规格没有兼容执行路径，请联系平台更新商品；符合原规则时可申请原钱包退款。",
+    "order_id": "01m8vkjhm8ver2kg4hhkwv7m69",
+    "payg_fallback": false,
+    "period": {
+      "consumed": 0,
+      "ends_at": "2026-12-02T11:00:00.000Z",
+      "id": "01m8vkjhm8ver2kg4hhkwv7m69",
+      "index": 0,
+      "limit": 500000,
+      "remaining": 500000,
+      "reserved": 0,
+      "starts_at": "2026-12-02T10:00:00.000Z"
+    },
+    "reason": "source_input_incompatible",
+    "remaining_amount": null,
+    "remaining_rpm": null,
+    "remaining_tokens": 500000,
+    "reserved_amount": {
+      "amount": "0.00000000",
+      "currency": "USD",
+      "status": "known"
+    },
+    "reserved_generations": 0,
+    "reserved_tokens": 0,
+    "retry_at": null,
+    "review": {
+      "generations": 0,
+      "images": 0,
+      "tokens": 0
+    },
+    "rpm": null,
+    "starts_at": "2026-12-02T10:00:00.000Z",
+    "state": "unavailable",
+    "window": {
+      "consumed": 0,
+      "ends_at": "2026-12-02T10:05:00.000Z",
+      "id": "28eaf440cb639f0c867053d0269f7a302afb01c3e9b870abd959f644e8c70746",
+      "index": 0,
+      "limit": 250000,
+      "next_recovery_at": "2026-12-02T10:05:00.000Z",
+      "remaining": 250000,
+      "reserved": 0,
+      "starts_at": "2026-12-02T10:00:00.000Z"
+    }
+  },
+  "postpaid_periodic_tokens": {
+    "api_key_id": "01m8vkjhrdby3a8tpvmer0dhbk",
+    "available_concurrency": null,
+    "binding_revision": 1,
+    "budget_basis": null,
+    "chain": {
+      "current_order_id": "01m8vkjhrtgd3avd038dpxveqy",
+      "id": "01m8vkjhrtgd3avd038dpxveqy",
+      "pending": []
+    },
+    "concurrency": null,
+    "contract": "session-packages-postpaid-status-v1",
+    "ends_at": "2026-12-02T11:00:00.000Z",
+    "exclusive": null,
+    "g02_postpaid": {
+      "contract": "session-packages-postpaid-v1",
+      "features": ["automatic_compaction", "hosted_tools"],
+      "max_concurrent_tasks": 1
+    },
+    "images": null,
+    "kind": "periodic_tokens",
+    "models": [
+      {
+        "display_name": "Synthetic billing model",
+        "id": "01m8vkjhr91vmwsw1y70hmbnwk",
+        "image_stream_identity_contract": null,
+        "slug": "subaccount-billing-01m8vkjhr756acem3q63z6p1vy"
+      }
+    ],
+    "name": "Source compatibility periodic_tokens",
+    "next_step": "当前冻结来源与输入规格没有兼容执行路径，请联系平台更新商品；符合原规则时可申请原钱包退款。",
+    "order_id": "01m8vkjhrtgd3avd038dpxveqy",
+    "payg_fallback": false,
+    "period": {
+      "consumed": 0,
+      "ends_at": "2026-12-02T11:00:00.000Z",
+      "id": "01m8vkjhrtgd3avd038dpxveqy",
+      "index": 0,
+      "limit": 500000,
+      "remaining": 500000,
+      "reserved": 0,
+      "starts_at": "2026-12-02T10:00:00.000Z"
+    },
+    "reason": "source_input_incompatible",
+    "remaining_amount": null,
+    "remaining_rpm": null,
+    "remaining_tokens": 500000,
+    "reserved_amount": {
+      "amount": "0.00000000",
+      "currency": "USD",
+      "status": "known"
+    },
+    "reserved_generations": 0,
+    "reserved_tokens": 0,
+    "retry_at": null,
+    "review": {
+      "generations": 0,
+      "images": 0,
+      "tokens": 0
+    },
+    "rpm": null,
+    "starts_at": "2026-12-02T10:00:00.000Z",
+    "state": "unavailable",
+    "window": {
+      "consumed": 0,
+      "ends_at": "2026-12-02T10:05:00.000Z",
+      "id": "64f28c8c902ce34b632b408685578c4745075489308941e35d7f626ac1195eec",
+      "index": 0,
+      "limit": 250000,
+      "next_recovery_at": "2026-12-02T10:05:00.000Z",
+      "remaining": 250000,
+      "reserved": 0,
+      "starts_at": "2026-12-02T10:00:00.000Z"
+    }
+  },
+  "postpaid_tokens": {
+    "api_key_id": "01m8vkjhp67dc6xa9z1pbht566",
+    "available_concurrency": null,
+    "binding_revision": 1,
+    "budget_basis": null,
+    "chain": null,
+    "concurrency": null,
+    "contract": "session-packages-postpaid-status-v1",
+    "ends_at": "2026-12-02T11:00:00.000Z",
+    "exclusive": null,
+    "g02_postpaid": {
+      "contract": "session-packages-postpaid-v1",
+      "features": ["automatic_compaction", "hosted_tools"],
+      "max_concurrent_tasks": 1
+    },
+    "images": null,
+    "kind": "tokens",
+    "models": [
+      {
+        "display_name": "Synthetic billing model",
+        "id": "01m8vkjhp2swkff46hxvv67qw4",
+        "image_stream_identity_contract": null,
+        "slug": "subaccount-billing-01m8vkjhp1n861rjyhjw2dq1vt"
+      }
+    ],
+    "name": "Source compatibility tokens",
+    "next_step": "当前冻结来源与输入规格没有兼容执行路径，请联系平台更新商品；符合原规则时可申请原钱包退款。",
+    "order_id": "01m8vkjhpjmgs0y4qaxnxb5fke",
+    "payg_fallback": false,
+    "period": null,
+    "reason": "source_input_incompatible",
+    "remaining_amount": null,
+    "remaining_rpm": null,
+    "remaining_tokens": 300000,
+    "reserved_amount": {
+      "amount": "0.00000000",
+      "currency": "USD",
+      "status": "known"
+    },
+    "reserved_generations": 0,
+    "reserved_tokens": 0,
+    "retry_at": null,
+    "review": null,
+    "rpm": null,
+    "starts_at": "2026-12-02T09:59:00.000Z",
+    "state": "unavailable",
+    "window": null
+  },
+  "rate": {
+    "api_key_id": "01m8vkjhhjfj48s89f8veq7dha",
+    "available_concurrency": 2,
+    "binding_revision": 1,
+    "budget_basis": null,
+    "chain": null,
+    "concurrency": 2,
+    "contract": "session-packages-v1",
+    "ends_at": "2026-12-02T11:00:00.000Z",
+    "exclusive": null,
+    "images": null,
+    "kind": "rate",
+    "models": [
+      {
+        "display_name": "Synthetic billing model",
+        "id": "01m8vkjhheyw95x41y1bh55hgw",
+        "image_stream_identity_contract": null,
+        "slug": "subaccount-billing-01m8vkjhhd86zt2zhwrwt1h418"
+      }
+    ],
+    "name": "Source compatibility rate",
+    "next_step": "当前冻结来源与输入规格没有兼容执行路径，请联系平台更新商品；符合原规则时可申请原钱包退款。",
+    "order_id": "01m8vkjhhyd97nb4wx31mtm4g8",
+    "payg_fallback": false,
+    "period": null,
+    "reason": "source_input_incompatible",
+    "remaining_amount": null,
+    "remaining_rpm": 20,
+    "remaining_tokens": null,
+    "reserved_amount": {
+      "amount": "0.00000000",
+      "currency": "USD",
+      "status": "known"
+    },
+    "reserved_generations": 0,
+    "reserved_tokens": 0,
+    "retry_at": null,
+    "review": null,
+    "rpm": 20,
+    "starts_at": "2026-12-02T09:59:00.000Z",
+    "state": "unavailable",
+    "window": null
+  },
+  "tokens": {
+    "api_key_id": "01m8vkjhd3frwdrgf5tetv4t5y",
+    "available_concurrency": null,
+    "binding_revision": 1,
+    "budget_basis": null,
+    "chain": null,
+    "concurrency": null,
+    "contract": "session-packages-v1",
+    "ends_at": "2026-12-02T11:00:00.000Z",
+    "exclusive": null,
+    "images": null,
+    "kind": "tokens",
+    "models": [
+      {
+        "display_name": "Synthetic billing model",
+        "id": "01m8vkjhcwyxt05ekt5g24qrqr",
+        "image_stream_identity_contract": null,
+        "slug": "subaccount-billing-01m8vkjhct227trjsc88ts16fy"
+      }
+    ],
+    "name": "Source compatibility tokens",
+    "next_step": "当前冻结来源与输入规格没有兼容执行路径，请联系平台更新商品；符合原规则时可申请原钱包退款。",
+    "order_id": "01m8vkjhdfvn2qg4zhhrbt28tr",
+    "payg_fallback": false,
+    "period": null,
+    "reason": "source_input_incompatible",
+    "remaining_amount": null,
+    "remaining_rpm": null,
+    "remaining_tokens": 300000,
+    "reserved_amount": {
+      "amount": "0.00000000",
+      "currency": "USD",
+      "status": "known"
+    },
+    "reserved_generations": 0,
+    "reserved_tokens": 0,
+    "retry_at": null,
+    "review": null,
+    "rpm": null,
+    "starts_at": "2026-12-02T09:59:00.000Z",
+    "state": "unavailable",
+    "window": null
+  }
+}

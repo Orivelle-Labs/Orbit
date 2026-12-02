@@ -716,6 +716,58 @@ pub(crate) fn map_session_packages(value: &Value) -> Result<Vec<SessionPackageSt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_input_unavailable_real_panel_projection_survives_mapper_and_native_dto() {
+        // Captured from the Panel source-compatibility HTTP regression's real
+        // keyProjection, including ordinary, periodic and postpaid contracts.
+        let cases: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/contracts/source-input-unavailable-status.json"
+        )))
+        .unwrap();
+        let mut mapped = serde_json::Map::new();
+        for (name, wire) in cases.as_object().unwrap() {
+            let raw = &wire["session_packages"][0];
+            let rows = map_session_packages(wire).unwrap();
+            assert_eq!(rows.len(), 1, "{name}");
+            let row = &rows[0];
+            assert_eq!(row.state, "unavailable", "{name}");
+            assert_eq!(row.reason.as_deref(), Some("source_input_incompatible"));
+            assert_eq!(row.next_step.as_deref(), raw["next_step"].as_str());
+            assert!(row.retry_at.is_none());
+            assert_eq!(row.order_id.as_deref(), raw["order_id"].as_str());
+            assert_eq!(row.payg_fallback, Some(false));
+            assert_eq!(row.models.len(), 1);
+            assert_eq!(row.reserved_tokens, Some(0));
+            assert_eq!(row.remaining_tokens, raw["remaining"]["tokens"].as_u64());
+            assert_eq!(row.g02_postpaid.is_some(), name.starts_with("postpaid_"));
+            if row.kind.as_deref() == Some("periodic_tokens") {
+                assert_eq!(row.period.as_ref().unwrap().remaining, Some(500000));
+                assert_eq!(row.window.as_ref().unwrap().remaining, 250000);
+            }
+            let restored: SessionPackageStatusView =
+                serde_json::from_value(serde_json::to_value(row).unwrap()).unwrap();
+            assert_eq!(restored.state, "unavailable");
+            assert_eq!(restored.reason, row.reason);
+            mapped.insert(name.clone(), serde_json::to_value(row).unwrap());
+
+            let mut unknown = wire.clone();
+            unknown["session_packages"][0]["contract"] = json!("future-status-v9");
+            let rejected = map_session_packages(&unknown).unwrap().remove(0);
+            assert_eq!(rejected.state, "unknown");
+            assert!(rejected.order_id.is_none());
+            assert!(rejected.next_step.is_none());
+        }
+        if let Ok(output) = std::env::var("ORIVELLE_MAPPED_SOURCE_STATUS_FIXTURE") {
+            std::fs::write(
+                output,
+                serde_json::to_string_pretty(&mapped).unwrap() + "\n",
+            )
+            .unwrap();
+        }
+    }
+
     fn postpaid_fixture() -> Value {
         serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
