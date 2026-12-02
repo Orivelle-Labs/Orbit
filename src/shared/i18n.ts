@@ -69,6 +69,8 @@ const zh = {
   "packages.window": "短窗 Token",
   "packages.notApplicable": "不适用",
   "packages.recovery": "下次恢复",
+  "packages.windowReset": "短窗重置",
+  "packages.windowResetDoesNotRestorePath": "短窗重置不会恢复当前执行路径。",
   "packages.noRecovery": "无自动恢复",
   "packages.expiry": "整期到期",
   "packages.standard": "标准档图片",
@@ -975,6 +977,9 @@ const en: Record<keyof typeof zh, string> = {
   "packages.window": "Short-window tokens",
   "packages.notApplicable": "Not applicable",
   "packages.recovery": "Next recovery",
+  "packages.windowReset": "Window reset",
+  "packages.windowResetDoesNotRestorePath":
+    "A window reset will not restore the current execution path.",
   "packages.noRecovery": "No automatic recovery",
   "packages.expiry": "Period expires",
   "packages.standard": "Standard images",
