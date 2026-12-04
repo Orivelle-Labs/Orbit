@@ -97,6 +97,8 @@ pub struct UsageMoney {
     #[serde(default)]
     pub pending_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverified_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -343,6 +345,18 @@ pub struct UsagePage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn money_completeness_round_trips_without_inventing_legacy_zero_or_rounding_amounts() {
+        for wire in [
+            serde_json::json!({"amount":"0.00000001","currency":"USD","known_amount":"0.00000001","pending_count":0}),
+            serde_json::json!({"amount":"0.00000001","currency":"JPY","known_amount":"0.00000001","pending_count":0,"unverified_count":0}),
+            serde_json::json!({"amount":null,"currency":"USD","known_amount":"0.00000001","pending_count":0,"unverified_count":3}),
+            serde_json::json!({"amount":"-0.00000001","currency":"EUR","known_amount":"-0.00000001","pending_count":0}),
+        ] {
+            let money: UsageMoney = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(money).unwrap(), wire);
+        }
+    }
     fn postpaid_cases() -> serde_json::Value {
         serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
