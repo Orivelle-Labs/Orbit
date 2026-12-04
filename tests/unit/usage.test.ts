@@ -94,8 +94,41 @@ describe("platform usage", () => {
     expect(cards[1]!.get("strong").text()).toBe("1.23M");
     const card = cards[2]!;
     expect(card.findAll("strong")).toHaveLength(2);
-    expect(card.text()).toContain("EUR 2.0000");
-    expect(card.text()).toContain("USD 9,007,199,254,740,993.1235");
+    expect(card.text()).toContain("EUR 2.00000001");
+    expect(card.text()).toContain("USD 9,007,199,254,740,993.12345678");
+  });
+
+  it("shows the exact recorded microcharge instead of rounding it into a free call", async () => {
+    const summary = usageSummary();
+    summary.summary.charges = [
+      { currency: "USD", amount: "0.00000001", pending_count: 0 },
+      { currency: "EUR", amount: "-0.00000001", pending_count: 0 },
+      { currency: "GBP", amount: null, pending_count: 0, unverified_count: 2 },
+    ];
+    const records = usagePage();
+    records.data[0]!.charges = [
+      { currency: "USD", amount: "0.00000001", pending_count: 0 },
+    ];
+    bridge.call.mockImplementation((command) =>
+      command === "read_usage_summary"
+        ? summary
+        : command === "list_usage_records"
+          ? records
+          : [],
+    );
+    show();
+    await flushPromises();
+    expect(wrapper!.findAll(".usage-stat")[2]!.text()).toContain(
+      "USD 0.00000001",
+    );
+    expect(wrapper!.findAll(".usage-stat")[2]!.text()).toContain(
+      "EUR -0.00000001",
+    );
+    expect(wrapper!.findAll(".usage-stat")[2]!.text()).toContain("未知");
+    expect(wrapper!.get("[data-financial-unverified]").text()).toContain(
+      "2 笔历史调用的费用完整性未核实",
+    );
+    expect(wrapper!.get(".usage-charge").text()).toBe("USD 0.00000001");
   });
 
   it("lets read-only accounts query compact usage without inference access and keeps pending charges in records", async () => {
@@ -341,7 +374,7 @@ it("consumes the frozen package name in actual usage record details without expo
   show();
   await flushPromises();
   await wrapper!.get(".usage-table .icon-button").trigger("click");
-  expect(wrapper!.get(".usage-charge").text()).toBe("USD 0.0000");
+  expect(wrapper!.get(".usage-charge").text()).toBe("USD 0.00");
   expect(wrapper!.get(".usage-charge").findAll("span")).toHaveLength(1);
   const consumption = wrapper!.get("[data-package-consumption]");
   expect(consumption.get("[data-consumption-name]").text()).toContain(

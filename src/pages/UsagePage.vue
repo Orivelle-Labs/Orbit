@@ -88,15 +88,18 @@ function number(value: number | undefined) {
   return `${value.toLocaleString(locale.value, { maximumFractionDigits: 2 })}${units[unit]}`;
 }
 const total = computed(() => summary.value?.summary);
+const unverified = computed(() =>
+  (total.value?.charges ?? []).reduce(
+    (sum, charge) => sum + (charge.unverified_count ?? 0),
+    0,
+  ),
+);
 function money(charge: UsageMoney, known = false) {
-  return formatMoney(
-    {
-      amount: known ? (charge.known_amount ?? charge.amount) : charge.amount,
-      currency: charge.currency,
-      status: "known",
-    },
-    4,
-  );
+  return formatMoney({
+    amount: known ? (charge.known_amount ?? charge.amount) : charge.amount,
+    currency: charge.currency,
+    status: "known",
+  });
 }
 function quantity(value: UsageQuantity | null | undefined) {
   return value?.value == null ? "—" : number(value.value);
@@ -135,6 +138,7 @@ const points = computed(() =>
             ? money(charge, true)
             : `${chartCurrency.value} 0`,
       pending: charge?.pending_count ?? 0,
+      unverified: charge?.unverified_count ?? 0,
     };
   }),
 );
@@ -336,6 +340,9 @@ function duration(value: number | null) {
         ><strong v-if="!total?.charges.length">—</strong>
       </article>
     </section>
+    <p v-if="unverified" class="field-hint" data-financial-unverified>
+      {{ unverified }} {{ t("usage.unverifiedHint") }}
+    </p>
     <section class="usage-panel usage-trend" :aria-busy="summaryLoading">
       <div class="usage-panel-heading">
         <div>
@@ -396,6 +403,9 @@ function duration(value: number | null) {
             ><strong>{{ points[hovered]!.label }}</strong
             ><small v-if="points[hovered]!.pending"
               >{{ t("usage.pending") }} · {{ points[hovered]!.pending }}</small
+            ><small v-if="points[hovered]!.unverified"
+              >{{ points[hovered]!.unverified }}
+              {{ t("usage.unverifiedHint") }}</small
             >
           </div>
           <svg
