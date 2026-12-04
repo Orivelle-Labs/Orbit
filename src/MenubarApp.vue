@@ -53,6 +53,12 @@ const charges = computed(() => summary.value?.summary.charges ?? []);
 const pending = computed(() =>
   charges.value.reduce((total, charge) => total + charge.pending_count, 0),
 );
+const unverified = computed(() =>
+  charges.value.reduce(
+    (total, charge) => total + (charge.unverified_count ?? 0),
+    0,
+  ),
+);
 const initial = computed(
   () => account.value?.label.trim().slice(0, 1).toUpperCase() || "O",
 );
@@ -87,7 +93,7 @@ const taskDetail = computed(() => {
     ? `${label} · ${Math.max(0, Math.floor((now.value - started) / 1000))} ${t("menubar.seconds")}`
     : label;
 });
-function parts(value: Money | null | undefined, digits = 2) {
+function parts(value: Money | null | undefined, digits?: number) {
   const amount =
     value?.status === "known" && value.amount !== null
       ? formatDecimal(value.amount, digits)
@@ -97,16 +103,13 @@ function parts(value: Money | null | undefined, digits = 2) {
     : { currency: value?.currency ?? t("common.unknown"), amount };
 }
 function chargeParts(charge: (typeof charges.value)[number]) {
-  return parts(
-    {
-      amount: charge.known_amount ?? charge.amount,
-      currency: charge.currency,
-      status: "known",
-    },
-    4,
-  );
+  return parts({
+    amount: charge.known_amount ?? charge.amount,
+    currency: charge.currency,
+    status: "known",
+  });
 }
-const budget = computed(() => parts(balance.value));
+const budget = computed(() => parts(balance.value, 2));
 function status(client: (typeof state.value.clients)[number]) {
   return clientStatus(client, connection.value, panel.initialized.value);
 }
@@ -273,6 +276,9 @@ onUnmounted(() => {
         </div>
         <p v-if="pending" class="mb-finance-hint">
           {{ pending }} {{ t("usage.pendingHint") }}
+        </p>
+        <p v-if="unverified" class="mb-finance-hint" data-financial-unverified>
+          {{ unverified }} {{ t("usage.unverifiedHint") }}
         </p>
         <p v-if="usageFailed" class="mb-finance-hint" role="status">
           {{ t("menubar.usageStale") }}

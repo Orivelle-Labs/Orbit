@@ -23,6 +23,7 @@ export type UsageMoney = {
   currency: string | null;
   known_amount?: string | null;
   pending_count: number;
+  unverified_count?: number;
   request_id?: string;
 };
 export type UsageRange = {
