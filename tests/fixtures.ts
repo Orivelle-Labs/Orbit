@@ -127,6 +127,7 @@ export function syntheticCodexModel(id = "synthetic-text"): ModelView {
     ...imageModel(id),
     category: "text",
     capabilities: [CAPABILITIES.responses, CAPABILITIES.messages],
+    execution_profile: null,
     image_parameters: null,
     image_billing_mode: null,
     sales_price: null,

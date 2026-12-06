@@ -698,7 +698,7 @@ impl Service {
             .iter()
             .find(|model| {
                 model.id == model_id
-                    && model.category == "text"
+                    && model.is_conversation_model()
                     && model.support_status != "unsupported"
             })
             .ok_or_else(|| fail("model_unavailable"))?;
@@ -750,7 +750,7 @@ impl Service {
                     .iter()
                     .find(|model| {
                         model.id == id
-                            && model.category == "text"
+                            && model.is_conversation_model()
                             && model.support_status != "unsupported"
                     })
                     .map(|model| model.label.as_str())
@@ -1559,7 +1559,7 @@ impl Service {
             .models
             .iter()
             .filter(|model| {
-                model.category == "text"
+                model.is_conversation_model()
                     && model.support_status != "unsupported"
                     && model
                         .capabilities

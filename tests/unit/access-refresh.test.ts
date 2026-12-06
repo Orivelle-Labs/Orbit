@@ -30,6 +30,7 @@ function claudeModel(revision = "R1"): ModelView {
     ...imageModel("synthetic-claude"),
     category: "text",
     capabilities: [CAPABILITIES.messages],
+    execution_profile: null,
     revision,
     image_parameters: null,
     image_billing_mode: null,

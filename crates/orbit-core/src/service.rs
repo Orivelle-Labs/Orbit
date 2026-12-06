@@ -2498,7 +2498,7 @@ impl Service {
             .models
             .iter()
             .filter(|model| {
-                model.category == "text"
+                model.is_conversation_model()
                     && model.support_status != "unsupported"
                     && model
                         .capabilities
@@ -3077,7 +3077,9 @@ impl Service {
         let model = cache
             .models
             .iter()
-            .find(|m| m.id == model_id && m.category == "text" && m.support_status != "unsupported")
+            .find(|m| {
+                m.id == model_id && m.is_conversation_model() && m.support_status != "unsupported"
+            })
             .ok_or_else(|| fail("model_unavailable"))?;
         let context = self.context(&record, &cache, model)?;
         let catalog_context = planned

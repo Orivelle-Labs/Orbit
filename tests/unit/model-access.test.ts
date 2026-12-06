@@ -66,12 +66,28 @@ it("retains the account catalog across providers and exposes only compatible Cla
     ...imageModel("other-image"),
     provider_id: "other-image-provider",
   };
+  const imageWithTextCategory = {
+    ...imageModel("image-with-text-category"),
+    category: "text" as const,
+    capabilities: [
+      CAPABILITIES.responses,
+      CAPABILITIES.messages,
+      CAPABILITIES.imageGeneration,
+    ],
+  };
   const unsupported = {
     ...deepseek,
     id: "unsupported",
     support_status: "unsupported" as const,
   };
-  models = [deepseek, anthropic, chat, image, unsupported];
+  models = [
+    deepseek,
+    anthropic,
+    chat,
+    image,
+    imageWithTextCategory,
+    unsupported,
+  ];
   const page = await showAccess();
   expect(useOrbitStore().models.map((model) => model.id)).toEqual(
     models.map((model) => model.id),
@@ -85,7 +101,12 @@ it("retains the account catalog across providers and exposes only compatible Cla
     .map((option) => option.attributes("value"));
   expect(options).toContain(deepseek.id);
   expect(options).toContain(anthropic.id);
-  for (const excluded of [chat.id, image.id, unsupported.id])
+  for (const excluded of [
+    chat.id,
+    image.id,
+    imageWithTextCategory.id,
+    unsupported.id,
+  ])
     expect(options).not.toContain(excluded);
   await page.get("#claude-sonnet").setValue(deepseek.id);
   await page.get("#claude-opus").setValue(anthropic.id);
@@ -98,6 +119,27 @@ it("retains the account catalog across providers and exposes only compatible Cla
     page.get<HTMLButtonElement>("#client-codex .button.primary").element
       .disabled,
   ).toBe(false);
+});
+
+it("does not enable conversation access for image models with a stale text category", async () => {
+  models = [
+    {
+      ...imageModel("image-only"),
+      category: "text",
+      capabilities: [
+        CAPABILITIES.responses,
+        CAPABILITIES.messages,
+        CAPABILITIES.imageGeneration,
+      ],
+    },
+  ];
+  const page = await showAccess();
+  expect(useOrbitStore().textModels).toEqual([]);
+  for (const client of ["codex", "claude"])
+    expect(
+      page.get<HTMLButtonElement>(`#client-${client} .button.primary`).element
+        .disabled,
+    ).toBe(true);
 });
 
 it("disables Codex access after the account loses its only compatible Responses model", async () => {

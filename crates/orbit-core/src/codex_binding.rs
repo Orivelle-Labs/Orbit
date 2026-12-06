@@ -258,7 +258,7 @@ pub fn compile_scope(scope: &CatalogScope<'_>, selected: &str) -> Result<Planned
         .models
         .iter()
         .filter(|model| {
-            model.category == "text"
+            model.is_conversation_model()
                 && model.support_status != "unsupported"
                 && model
                     .capabilities
