@@ -26,6 +26,7 @@ import type {
   UpdateView,
   UpdateProgress,
 } from "../shared/contracts";
+import { CAPABILITIES } from "../shared/contracts";
 import {
   sessionPackageMonotonicDeadline,
   supportedSessionPackage,
@@ -294,7 +295,18 @@ export const useOrbitStore = defineStore("orbit", () => {
   const textModels = computed(() =>
     models.value.filter(
       (model) =>
-        model.category === "text" && model.support_status !== "unsupported",
+        model.category === "text" &&
+        model.support_status !== "unsupported" &&
+        !model.image_parameters &&
+        !model.image_api_parameters &&
+        !["codex-images-json-v1", "sub2api-images-json-v1"].includes(
+          model.execution_profile ?? "",
+        ) &&
+        !model.capabilities.some(
+          (capability) =>
+            capability === CAPABILITIES.imageGeneration ||
+            capability === CAPABILITIES.imageEdit,
+        ),
     ),
   );
   const imageModels = computed(() =>

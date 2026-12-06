@@ -3,6 +3,39 @@ use crate::config::ClaudeContext;
 use std::fs;
 
 #[test]
+fn claude_preview_rejects_image_generation_models_with_stale_text_categories() {
+    let f = tests::policy_fixture(ClientKind::Claude);
+    let mut cache = f.service.account_cache(&f.record).unwrap();
+    let model = cache
+        .models
+        .iter_mut()
+        .find(|model| model.id == f.model)
+        .unwrap();
+    model.capabilities.push("openai.images.generations".into());
+    f.service
+        .store
+        .put(
+            "account-cache",
+            &f.record.view.id,
+            &f.record.view.account_id,
+            &cache,
+        )
+        .unwrap();
+    assert_eq!(
+        f.service
+            .preview_client_config(
+                &f.record.view.id,
+                f.record.view.revision,
+                ClientKind::Claude,
+                &f.model
+            )
+            .unwrap_err()
+            .code,
+        "model_unavailable"
+    );
+}
+
+#[test]
 fn claude_core_flow_bootstrap_qualifies_legacy_state_and_replaces_obsolete_guidance() {
     let f = tests::policy_fixture(ClientKind::Claude);
     let mut paths = f.service.paths.clone();

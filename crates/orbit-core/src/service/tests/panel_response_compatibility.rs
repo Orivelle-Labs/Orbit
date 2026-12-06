@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn image_models_with_stale_text_categories_are_excluded_from_conversation_catalogs() {
+    let f = policy_fixture(ClientKind::Codex);
+    let mut cache = f.service.account_cache(&f.record).unwrap();
+    cache.models[0].capabilities.push("vision".into());
+    let mut image = golden()["bootstrap_reply"]["data"]["models"][0].clone();
+    image["id"] = json!("synthetic-image-alias");
+    image["model_category"] = json!("text");
+    image["capabilities"] = json!([
+        "openai.responses",
+        "anthropic.messages",
+        "openai.images.generations"
+    ]);
+    cache
+        .models
+        .push(map_model(&image, "synthetic-model-revision").unwrap());
+    assert!(
+        cache
+            .models
+            .iter()
+            .any(|model| model.id == "synthetic-image-alias")
+    );
+    assert!(
+        f.service
+            .codex_inputs(&cache)
+            .iter()
+            .all(|model| model.id != "synthetic-image-alias")
+    );
+    let plan = f.service.plan_codex(&f.record, &cache, &f.model).unwrap();
+    assert!(plan.catalog().main_aliases().contains(&f.model));
+    assert!(
+        !plan
+            .catalog()
+            .main_aliases()
+            .contains(&"synthetic-image-alias".into())
+    );
+}
+
+#[test]
 fn panel_cache_write_meters_preserve_current_and_legacy_tariffs() {
     for name in [
         "cache_write_5m",
