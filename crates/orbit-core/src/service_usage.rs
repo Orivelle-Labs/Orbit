@@ -91,6 +91,50 @@ mod tests {
             "range":{"date_from":"2026-11-01","date_to":"2026-11-13","timezone":"Asia/Shanghai","defaulted":false,"max_days":90}})
     }
     #[tokio::test]
+    async fn summary_money_completeness_survives_native_service_and_command_serialization() {
+        for unverified in [None, Some(0), Some(3)] {
+            let (_dir, service, _vault, record, _) = super::super::tests::setup();
+            let amount = if unverified == Some(3) {
+                Value::Null
+            } else {
+                json!("0.00000001")
+            };
+            let mut charge = json!({"amount":amount,"currency":"USD","known_amount":"0.00000001","pending_count":0});
+            if let Some(count) = unverified {
+                charge["unverified_count"] = json!(count);
+            }
+            let charges = json!([charge,{"amount":"-0.00000001","currency":"EUR","known_amount":"-0.00000001","pending_count":0}]);
+            let counts = json!({"requests":3,"succeeded":3,"failed":0,"cancelled":0,"rejected":0,"interrupted":0});
+            let mut totals = counts.clone();
+            totals["usage"] = json!({"tokens":{"state":"complete","total":{"value":3,"status":"known"},"input":{"value":3,"status":"known"},"cached_input":{"value":0,"status":"known"},"cache_write":{"value":0,"status":"known"},"output":{"value":0,"status":"known"},"reasoning":{"value":0,"status":"known"}},"image_count":null,"reconciliation_pending_count":0});
+            totals["charges"] = charges.clone();
+            let mut day = counts;
+            day["date"] = json!("2026-11-13");
+            day["charges"] = charges.clone();
+            let reply = json!({"range":{"date_from":"2026-11-01","date_to":"2026-11-13","timezone":"Asia/Shanghai","defaulted":false,"max_days":90},
+                "summary":totals,"days":[day],"has_legacy_semantics":false,"updated_at":null,"generated_at":"2026-11-13T12:00:00Z"});
+            service.http.scripted(Arc::new(move |r| {
+                let reply = reply.clone();
+                Box::pin(async move {
+                    assert_eq!(r.method, Method::GET);
+                    assert!(r.url.contains("/usage/summary?"));
+                    assert!(r.body.is_empty());
+                    Ok(RemoteResponse {
+                        status: 200,
+                        request_id: None,
+                        bytes: serde_json::to_vec(&json!({"data":reply})).unwrap(),
+                    })
+                })
+            }));
+            let summary = service.read_usage_summary(&request(&record)).await.unwrap();
+            // The Tauri command returns this same typed DTO; Serialize supplies
+            // its bridge payload after the HTTP response was deserialized.
+            let bridge = serde_json::to_value(&summary).unwrap();
+            assert_eq!(bridge["summary"]["charges"], charges);
+            assert_eq!(bridge["days"][0]["charges"], charges);
+        }
+    }
+    #[tokio::test]
     async fn readonly_usage_keeps_cursor_metadata_and_rejects_late_actor_changes() {
         let (_dir, service, _vault, mut record, _) = super::super::tests::setup();
         record.view.permission_state = "readonly".into();

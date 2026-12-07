@@ -511,6 +511,24 @@ pub struct ModelView {
     pub pricing_freshness: Option<PricingFreshnessView>,
     pub official_price: Option<PriceView>,
 }
+
+impl ModelView {
+    pub(crate) fn is_conversation_model(&self) -> bool {
+        self.category == "text"
+            && self.image_parameters.is_none()
+            && self.image_api_parameters.is_none()
+            && !matches!(
+                self.execution_profile.as_deref(),
+                Some("codex-images-json-v1" | "sub2api-images-json-v1")
+            )
+            && !self.capabilities.iter().any(|capability| {
+                matches!(
+                    capability.as_str(),
+                    "openai.images.generations" | "openai.images.edits"
+                )
+            })
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImageInput {
     pub id: String,

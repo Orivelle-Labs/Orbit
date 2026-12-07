@@ -120,15 +120,42 @@ describe("macOS menu bar panel", () => {
     });
     await show();
     expect(wrapper!.get(".mb-spend").text()).toContain(
-      "USD9,007,199,254,740,993.1235",
+      "USD9,007,199,254,740,993.12345678",
     );
-    expect(wrapper!.get(".mb-spend").text()).toContain("EUR2.0000");
+    expect(wrapper!.get(".mb-spend").text()).toContain("EUR2.00");
     expect(wrapper!.text()).toContain("笔调用等待完整费用记录");
     expect(
       bridge.call.mock.calls.some(([command]) =>
         ["list_models", "check_update", "probe_nodes"].includes(command),
       ),
     ).toBe(false);
+  });
+
+  it("preserves a recorded microcharge in the daily subtotal", async () => {
+    const data = usageSummary();
+    data.summary.charges = [
+      { currency: "USD", amount: "0.00000001", pending_count: 0 },
+      { currency: "EUR", amount: "-0.00000001", pending_count: 0 },
+      { currency: "GBP", amount: null, pending_count: 0, unverified_count: 2 },
+    ];
+    bridge.call.mockImplementation(async (command, request) => {
+      if (command === "bootstrap" || command === "refresh_account")
+        return current;
+      if (command === "read_usage_summary") return data;
+      if (command === "menubar_control" && request.action === "ready")
+        bridge.opened?.();
+      return null;
+    });
+    await show();
+    const amounts = wrapper!.findAll(".mb-spend-money");
+    expect(amounts[0]!.get("strong").text()).toBe("0.00000001");
+    expect(amounts[0]!.get(".mb-currency").text()).toBe("USD");
+    expect(amounts[1]!.get("strong").text()).toBe("-0.00000001");
+    expect(amounts[1]!.get(".mb-currency").text()).toBe("EUR");
+    expect(amounts[2]!.get("strong").text()).toBe("未知");
+    expect(wrapper!.get("[data-financial-unverified]").text()).toContain(
+      "2 笔历史调用的费用完整性未核实",
+    );
   });
 
   it("discards late usage and task data from the previous account", async () => {
