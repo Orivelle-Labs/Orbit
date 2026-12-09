@@ -8,7 +8,21 @@ $app = 'orivelle-orbit.exe'
 $root = $null
 $server = $null
 $policyAdded = $false
+$proxyBefore = @{}
+$proxyChanged = $false
 try {
+    # NSIS restarts through the Windows shell, which need not inherit the
+    # original app process's proxy environment. Scope it to this disposable
+    # runner user as well, then restore every value in finally.
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    try { $env:ORBIT_UPDATER_PROXY_PORT = $listener.LocalEndpoint.Port.ToString() }
+    finally { $listener.Stop() }
+    $proxyUrl = 'http://127.0.0.1:' + $env:ORBIT_UPDATER_PROXY_PORT
+    $proxyValues = @{ HTTP_PROXY = $proxyUrl; HTTPS_PROXY = $proxyUrl; ALL_PROXY = $proxyUrl; NO_PROXY = '127.0.0.1,localhost' }
+    foreach ($name in $proxyValues.Keys) { $proxyBefore[$name] = [Environment]::GetEnvironmentVariable($name, 'User') }
+    $proxyChanged = $true
+    foreach ($name in $proxyValues.Keys) { [Environment]::SetEnvironmentVariable($name, $proxyValues[$name], 'User') }
     if (-not (Test-Path $policy)) { New-Item $policy -Force | Out-Null }
     if ((Get-Item $policy).GetValueNames() -contains $app) { throw 'An existing Orbit debug policy must not be replaced.' }
     New-ItemProperty -Path $policy -Name $app -PropertyType String -Value '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222' | Out-Null
@@ -32,6 +46,9 @@ try {
     # This runner belongs to this test alone; stop only the installed test app.
     if ($env:ORBIT_UPDATER_EXECUTABLE) {
         Get-Process orivelle-orbit -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:ORBIT_UPDATER_EXECUTABLE } | Stop-Process -Force
+    }
+    if ($proxyChanged) {
+        foreach ($name in $proxyBefore.Keys) { [Environment]::SetEnvironmentVariable($name, $proxyBefore[$name], 'User') }
     }
     if ($policyAdded) { Remove-ItemProperty -Path $policy -Name $app -ErrorAction SilentlyContinue }
     if ($server) { Remove-Item ("Cert:\LocalMachine\My\" + $server.Thumbprint) -Force -ErrorAction SilentlyContinue }

@@ -4,9 +4,11 @@ import { connect } from "node:net";
 
 // Route the production updater hostname to the controlled TLS peer without
 // depending on OS DNS/hosts or changing the application's trusted DoH resolver.
-export async function createUpdaterProxy(port) {
+export async function createUpdaterProxy(port, listenPort = 0) {
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("A loopback TLS peer port is required.");
+  if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535)
+    throw new Error("A valid loopback proxy port is required.");
   const sockets = new Set();
   const tunnels = [];
   const track = (socket) => {
@@ -41,7 +43,7 @@ export async function createUpdaterProxy(port) {
       peer.pipe(client);
     });
   });
-  server.listen(0, "127.0.0.1");
+  server.listen(listenPort, "127.0.0.1");
   await once(server, "listening");
   let closing;
   return {

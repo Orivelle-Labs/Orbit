@@ -189,7 +189,10 @@ async function download() {
 try {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  proxy = await createUpdaterProxy(server.address().port);
+  proxy = await createUpdaterProxy(
+    server.address().port,
+    Number(process.env.ORBIT_UPDATER_PROXY_PORT ?? 0),
+  );
   Object.assign(appEnvironment, {
     HTTP_PROXY: proxy.url,
     HTTPS_PROXY: proxy.url,
@@ -419,7 +422,18 @@ try {
   await expect(page.locator(".settings-current-version strong")).toHaveText(
     "0.3.0",
   );
-  assert.equal((await invoke("check_update")).status, "up_to_date");
+  const manifestsBeforeRestartCheck = requests.filter(
+    (request) => request.path === manifestUrl.pathname,
+  ).length;
+  const restartedUpdate = await invoke("check_update");
+  receipt.restarted_update = restartedUpdate;
+  assert.equal(
+    requests.filter((request) => request.path === manifestUrl.pathname).length,
+    manifestsBeforeRestartCheck + 1,
+    "The restarted updater must still use the controlled HTTPS peer.",
+  );
+  assert.equal(restartedUpdate.current_version, "0.3.0");
+  assert.equal(restartedUpdate.status, "up_to_date");
   const updated = await invoke("bootstrap");
   assert.deepEqual(updated.settings, settings);
   assert.equal(updated.maintenance_active, false);

@@ -12,7 +12,7 @@ const key = await readFile(new URL("server-key.pem", fixture));
 const cert = await readFile(new URL("server.pem", fixture));
 const ca = await readFile(new URL("ca.pem", fixture));
 
-async function peer(t) {
+async function peer(t, proxyPort) {
   const requests = [];
   const server = createServer({ key, cert }, (request, response) => {
     requests.push({
@@ -24,7 +24,7 @@ async function peer(t) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const proxy = await createUpdaterProxy(server.address().port);
+  const proxy = await createUpdaterProxy(server.address().port, proxyPort);
   t.after(async () => {
     await proxy.close();
     server.closeAllConnections();
@@ -136,4 +136,17 @@ test("closing the updater proxy tears down stalled tunnels and is repeatable", a
   await proxy.close();
   await closed;
   await proxy.close();
+});
+
+test("a reserved proxy port remains stable across application launches", async (t) => {
+  const reservation = createServer();
+  reservation.listen(0, "127.0.0.1");
+  await once(reservation, "listening");
+  const port = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
+  const { proxy } = await peer(t, port);
+  assert.equal(new URL(proxy.url).port, String(port));
+  const reply = await tunnel(proxy);
+  assert.equal(reply.status, 200);
+  reply.socket.destroy();
 });
