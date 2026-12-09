@@ -45,6 +45,8 @@ for (const run of runs) {
     !changes.every(
       (file) =>
         file === "tests/windows/updater.mjs" ||
+        file === "tests/windows/updater-proxy.mjs" ||
+        file === "tests/build/updater-proxy.test.mjs" ||
         file === "tests/windows/with-updater-fixture.ps1" ||
         file === "tests/windows/reuse-updater.mjs" ||
         file.startsWith("docs/") ||
