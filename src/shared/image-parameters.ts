@@ -310,6 +310,7 @@ export function imageFailureMessage(
     image_response_incomplete: "images.errorResponse",
     generation_response_failed: "images.errorResponse",
     result_unconfirmed: "images.cancelHint",
+    secure_dns_unavailable: "common.secureDnsFailed",
   };
   return t(keys[code] ?? "common.failed");
 }

@@ -8,6 +8,7 @@ export function updateFailureMessage(
   operation: "check" | "download" | "install",
 ): string {
   const code = error instanceof OrbitError ? error.code : "operation_failed";
+  if (code === "secure_dns_unavailable") return t("common.secureDnsFailed");
   if (code === "update_download_cancelled")
     return t("settings.downloadCancelled");
   if (code === "update_busy") return t("settings.updateBlocked");

@@ -14,11 +14,29 @@ vi.mock("../../src/shared/bridge", async (original) => ({
 import SettingsPage from "../../src/pages/SettingsPage.vue";
 import { useOrbitStore } from "../../src/stores/orbit";
 import { OrbitError } from "../../src/shared/bridge";
-import { UPDATE_CHECK_INTERVAL_MS } from "../../src/shared/updates";
+import {
+  UPDATE_CHECK_INTERVAL_MS,
+  updateFailureMessage,
+} from "../../src/shared/updates";
 import type { UpdateProgress, UpdateView } from "../../src/shared/contracts";
 import { bootstrap, orbitSelectStub } from "../fixtures";
 
 let view: VueWrapper | undefined;
+
+it("uses the secure DNS message for update operations without exposing network details", () => {
+  for (const operation of ["check", "download", "install"] as const) {
+    expect(
+      updateFailureMessage(
+        new OrbitError(
+          "secure_dns_unavailable",
+          "SYNTHETIC_PRIVATE_DNS_DETAIL",
+        ),
+        operation,
+      ),
+    ).toBe("安全域名解析失败，请检查网络后重试。");
+  }
+});
+
 function state(supported = true, automatic = false) {
   const value = bootstrap();
   value.session.status = "logged_out";

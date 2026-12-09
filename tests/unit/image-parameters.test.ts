@@ -114,4 +114,13 @@ describe("declared static image parameters", () => {
       "unrecognized_private_error",
     );
   });
+  it("explains secure DNS failure without reporting a sent generation or exposing network details", () => {
+    const failure = publicFailure({
+      code: "secure_dns_unavailable",
+      message: "SYNTHETIC_PRIVATE_DNS_DETAIL",
+    });
+    expect(failure.message).toBe("安全域名解析失败，请检查网络后重试。");
+    expect(imageFailureMessage(failure.code)).toBe(failure.message);
+    expect(failure.message).not.toMatch(/SYNTHETIC|已发送|待确认/);
+  });
 });

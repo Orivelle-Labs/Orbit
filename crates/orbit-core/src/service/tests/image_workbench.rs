@@ -1,5 +1,54 @@
 use super::*;
 
+#[tokio::test]
+async fn secure_dns_failure_marks_images_failed_without_replaying_or_weakening_ambiguous_errors() {
+    for stream in [false, true] {
+        for (code, state) in [
+            ("secure_dns_unavailable", "failed"),
+            ("result_unconfirmed", "unconfirmed"),
+        ] {
+            let (_dir, service, _vault, mut record, install) = setup();
+            service
+                .accept_credential(
+                    &mut record,
+                    &install,
+                    serde_json::from_value(golden()["credential_reply"]["data"].clone()).unwrap(),
+                )
+                .unwrap();
+            let mut snapshot = task_snapshot(&record);
+            snapshot.task.state = "queued".into();
+            snapshot.task.request_id = None;
+            snapshot.task.parameters.stream = Some(stream);
+            service.persist_task(&snapshot).unwrap();
+            let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let observed = count.clone();
+            service.http.scripted(Arc::new(move |_| {
+                observed.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move { Err(fail(code)) })
+            }));
+            service.clone().execute_image(snapshot.clone()).await;
+            let persisted = service.scoped_task(&snapshot.task.id).unwrap();
+            assert_eq!(persisted.task.state, state, "{code}, stream={stream}");
+            assert_eq!(persisted.task.error.unwrap().code, code);
+            assert!(persisted.task.request_id.is_none());
+            assert_eq!(count.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                service
+                    .send_image_once(&mut snapshot)
+                    .await
+                    .unwrap_err()
+                    .code,
+                "task_state_conflict"
+            );
+            assert_eq!(
+                count.load(Ordering::SeqCst),
+                1,
+                "a DNS failure must not replay the paid POST"
+            );
+        }
+    }
+}
+
 #[test]
 fn local_image_preparation_does_not_require_a_key_node_or_inference_permission() {
     let (dir, service, _vault, mut record, _install) = setup();

@@ -904,6 +904,7 @@ const zh = {
   "common.unavailable": "暂不可用",
   "common.desktopRequired": "请在 Orbit 桌面应用中使用此功能。",
   "common.failed": "操作未完成，请查看连接状态或诊断报告。",
+  "common.secureDnsFailed": "安全域名解析失败，请检查网络后重试。",
   "common.saved": "已保存",
   "common.copied": "图片已复制",
   "common.deleted": "本地历史已删除",
@@ -1915,6 +1916,8 @@ const en: Record<keyof typeof zh, string> = {
   "common.seconds": "s",
   "common.unavailable": "Unavailable",
   "common.desktopRequired": "Open Orbit desktop to use this feature.",
+  "common.secureDnsFailed":
+    "Secure DNS resolution failed. Check your connection and try again.",
   "common.failed":
     "The operation did not complete. Check the connection or diagnostic report.",
   "common.saved": "Saved",

@@ -28,6 +28,7 @@ impl PublicError {
             "api_key_expired" => "请先更新密钥有效期，再进行轮换。",
             "invalid_api_key_request" => "请检查密钥名称、有效期、速度策略与限额设置。",
             "panel_origin_not_allowed" => "此版本仅连接 Orivelle 官方服务，请重新登录。",
+            "secure_dns_unavailable" => "安全域名解析失败，请检查网络后重试。",
             "configuration_conflict" => "配置已被其他程序修改，需协调冲突。",
             "schema_unverified" => "Claude 自动写入合同尚未启用；诊断候选仅供核查。",
             "integration_authorization_required" => "此系统集成尚未取得测试授权。",
