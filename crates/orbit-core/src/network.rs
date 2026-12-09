@@ -1,5 +1,6 @@
 use crate::{
     claude_mapping::{ForwardPermit, ProtocolHeaders},
+    dns::{TrustedDns, is_dns_error},
     error::{Result, fail},
     identity::{Installation, ProofInput, canonical_origin, sign_proof, uuid},
     vault::Vault,
@@ -64,7 +65,12 @@ impl Http {
         Self::build(false)
     }
     fn build(allow_loopback: bool) -> Result<Self> {
+        let dns = TrustedDns::new().map_err(|_| fail("network_unavailable"))?;
+        Self::build_with_dns(allow_loopback, dns)
+    }
+    fn build_with_dns(allow_loopback: bool, dns: TrustedDns) -> Result<Self> {
         let client = Client::builder()
+            .dns_resolver(dns.clone())
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(10))
@@ -74,6 +80,7 @@ impl Http {
         // The mapping is an explicit native-only HTTPS route. It does not use
         // environment proxy settings or permit caller-selected redirects.
         let mapping_client = Client::builder()
+            .dns_resolver(dns)
             .https_only(true)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -275,7 +282,7 @@ impl Http {
         let response = tokio::time::timeout(Duration::from_secs(120), request.send())
             .await
             .map_err(|_| fail("result_unconfirmed"))?
-            .map_err(|_| fail("result_unconfirmed"))?;
+            .map_err(request_network_error)?;
         Ok(MappingResponse {
             status: response.status().as_u16(),
             headers: response.headers().clone(),
@@ -382,10 +389,7 @@ impl Http {
         for (name, value) in headers {
             request = request.header(name, value);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|_| fail("result_unconfirmed"))?;
+        let response = request.send().await.map_err(request_network_error)?;
         let status = response.status().as_u16();
         let request_id = response
             .headers()
@@ -499,8 +503,7 @@ impl Http {
                     source = cause.source();
                 }
             }
-            let _ = error;
-            fail("result_unconfirmed")
+            request_network_error(error)
         })?;
         // All redirects are terminal. In particular, 307/308 never replay a paid POST.
         let status = response.status().as_u16();
@@ -732,8 +735,17 @@ pub struct RemoteResponse {
     pub bytes: Vec<u8>,
 }
 
+fn request_network_error(error: reqwest::Error) -> crate::error::PublicError {
+    fail(if is_dns_error(&error) {
+        "secure_dns_unavailable"
+    } else {
+        "result_unconfirmed"
+    })
+}
 fn update_network_error(error: reqwest::Error) -> crate::error::PublicError {
-    fail(if error.is_timeout() {
+    fail(if is_dns_error(&error) {
+        "secure_dns_unavailable"
+    } else if error.is_timeout() {
         "update_request_timeout"
     } else {
         "update_request_failed"
@@ -882,6 +894,56 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[tokio::test]
+    async fn encrypted_dns_failure_is_explicit_before_any_business_request() {
+        let mut http = Http::build_with_dns(false, TrustedDns::unavailable()).unwrap();
+        // Exercise direct consumers regardless of the test process's proxy env.
+        http.client = http.mapping_client.clone();
+        let url = "https://localhost/business";
+        let error = http
+            .request(
+                Method::POST,
+                url,
+                vec![],
+                vec![],
+                1024,
+                Duration::from_secs(2),
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "secure_dns_unavailable");
+        let observation = Arc::new(std::sync::Mutex::new(None));
+        let error = http
+            .request_images_stream(
+                url,
+                vec![],
+                vec![],
+                1024,
+                Duration::from_secs(2),
+                observation.clone(),
+                |_| Ok(()),
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "secure_dns_unavailable");
+        assert!(observation.lock().unwrap().is_none());
+        let error = http
+            .get_update(
+                Url::parse(url).unwrap(),
+                "application/json",
+                1024,
+                Duration::from_secs(2),
+                |_, _| false,
+                None,
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "secure_dns_unavailable");
+    }
 
     struct CountingVault(AtomicUsize);
     impl Vault for CountingVault {
