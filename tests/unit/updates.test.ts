@@ -286,7 +286,7 @@ describe("automatic update downloads", () => {
     );
   });
 
-  it("checks every six hours and reuses a verified package without downloading or notifying again", async () => {
+  it("checks every two hours and reuses a verified package without downloading or notifying again", async () => {
     let checks = 0;
     bridge.call.mockImplementation(async (command) => {
       if (command === "bootstrap") return state(true, true);
