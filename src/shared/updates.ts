@@ -1,6 +1,8 @@
 import { OrbitError } from "./bridge";
 import { t } from "./i18n";
 
+export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
 export function updateFailureMessage(
   error: unknown,
   operation: "check" | "download" | "install",

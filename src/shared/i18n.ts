@@ -853,7 +853,9 @@ const zh = {
     "真正退出与崩溃后不承诺继续生成，未确认的任务会保留待确认状态。",
   "settings.updates": "更新",
   "settings.currentVersion": "当前版本",
-  "settings.autoCheck": "启动时检查更新",
+  "settings.autoCheck": "自动检查并下载更新",
+  "settings.autoCheckHint":
+    "启动时及每 6 小时检查新版本并在后台下载，安装前需要你的确认。",
   "settings.check": "检查更新",
   "settings.download": "下载并更新",
   "settings.cancelDownload": "取消下载",
@@ -1855,7 +1857,9 @@ const en: Record<keyof typeof zh, string> = {
     "Generation is not guaranteed to continue after quitting or crashing. Unconfirmed tasks retain that status.",
   "settings.updates": "Updates",
   "settings.currentVersion": "Current version",
-  "settings.autoCheck": "Check updates on startup",
+  "settings.autoCheck": "Automatically check for and download updates",
+  "settings.autoCheckHint":
+    "Check on startup and every 6 hours, and download new versions in the background. Installation requires your confirmation.",
   "settings.check": "Check updates",
   "settings.download": "Download and update",
   "settings.cancelDownload": "Cancel download",

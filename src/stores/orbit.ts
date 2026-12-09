@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, reactive, ref } from "vue";
+import { computed, onScopeDispose, reactive, ref, watch } from "vue";
 import { defineStore } from "pinia";
 import {
   call,
@@ -35,7 +35,10 @@ import {
 import type { PackageReadStart } from "../shared/session-packages";
 import { locale, t } from "../shared/i18n";
 import { configPolicyMessage } from "../shared/format";
-import { updateFailureMessage } from "../shared/updates";
+import {
+  UPDATE_CHECK_INTERVAL_MS,
+  updateFailureMessage,
+} from "../shared/updates";
 
 // These failures leave the confirmed catalog without a compatible model and
 // require model configuration changes. Network retries and provider switches
@@ -179,6 +182,8 @@ export const useOrbitStore = defineStore("orbit", () => {
   const updateProgress = ref<UpdateProgress | null>(null);
   const updateCancelling = ref(false);
   let updateDownloadId: string | null = null;
+  let updateCheckTimer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribeUpdateSchedule: (() => void) | undefined;
   const inAppUpdates = computed(
     () =>
       native.value &&
@@ -1066,10 +1071,16 @@ export const useOrbitStore = defineStore("orbit", () => {
         unsubscribeErrors = await subscribeErrors(acceptError);
         unsubscribeAuthorization =
           await subscribeAuthorization(acceptAuthorization);
+        unsubscribeUpdateSchedule = watch(
+          () =>
+            inAppUpdates.value && state.value.settings.check_updates_on_start,
+          scheduleUpdateCheck,
+        );
         await refresh(true);
         if (inAppUpdates.value && state.value.settings.check_updates_on_start) {
           void checkUpdates(true);
         }
+        scheduleUpdateCheck();
       } catch (error) {
         report(error);
       } finally {
@@ -1083,6 +1094,9 @@ export const useOrbitStore = defineStore("orbit", () => {
     modelGeneration++;
     modelScopeGeneration++;
     clearModelPriceTimer();
+    clearTimeout(updateCheckTimer);
+    unsubscribeUpdateSchedule?.();
+    unsubscribeUpdateSchedule = undefined;
     ++packageGeneration;
     clearTimeout(packageTimer);
     packagesFresh.value = false;
@@ -1162,8 +1176,22 @@ export const useOrbitStore = defineStore("orbit", () => {
     }
     return result;
   }
+  function scheduleUpdateCheck() {
+    clearTimeout(updateCheckTimer);
+    if (
+      disposed ||
+      !inAppUpdates.value ||
+      !state.value.settings.check_updates_on_start
+    )
+      return;
+    updateCheckTimer = setTimeout(() => {
+      updateCheckTimer = undefined;
+      void checkUpdates(true).finally(scheduleUpdateCheck);
+    }, UPDATE_CHECK_INTERVAL_MS);
+  }
   async function checkUpdates(silent = false) {
     if (
+      disposed ||
       !inAppUpdates.value ||
       busy.value.has("update") ||
       state.value.maintenance_active
@@ -1172,33 +1200,53 @@ export const useOrbitStore = defineStore("orbit", () => {
     updateOperation.value = "check";
     updateCheckFailed.value = false;
     updateInstallError.value = null;
+    const previousVerifiedVersion =
+      update.value?.status === "verified" ? update.value.version : null;
+    let result: UpdateView | undefined;
     try {
-      const result = await perform(
+      result = await perform(
         "update",
         "check_update",
         {},
         {
           onError: (error) => {
-            if (!silent) notify(updateFailureMessage(error, "check"), "error");
+            if (!silent && !disposed)
+              notify(updateFailureMessage(error, "check"), "error");
           },
         },
       );
+      if (disposed) return undefined;
       if (result) update.value = result;
       else updateCheckFailed.value = true;
-      if (result?.status === "available")
+      if (result?.status === "available" && !silent)
         notify(
           `${t("settings.updateAvailable")} · ${result.version}`,
           "success",
         );
       else if (result?.status === "up_to_date" && !silent)
         notify(t("settings.upToDate"), "success", 4000);
-      return result;
+      else if (
+        result?.status === "verified" &&
+        (!silent || result.version !== previousVerifiedVersion)
+      )
+        notify(
+          `${t("settings.updateVerified")} · ${result.version}`,
+          "success",
+        );
     } finally {
       updateOperation.value = null;
     }
-  }
-  async function downloadUpdate() {
     if (
+      silent &&
+      result?.status === "available" &&
+      state.value.settings.check_updates_on_start
+    )
+      await downloadUpdate(true);
+    return result;
+  }
+  async function downloadUpdate(silent = false) {
+    if (
+      disposed ||
       !inAppUpdates.value ||
       update.value?.status !== "available" ||
       !update.value.version ||
@@ -1207,7 +1255,8 @@ export const useOrbitStore = defineStore("orbit", () => {
     )
       return undefined;
     const requestId = crypto.randomUUID();
-    clearNotice();
+    const version = update.value.version;
+    if (!silent) clearNotice();
     updateOperation.value = "download";
     updateInstallError.value = null;
     busy.value.add("update");
@@ -1223,26 +1272,32 @@ export const useOrbitStore = defineStore("orbit", () => {
     try {
       // Listen before starting, so even the first native progress event is kept.
       unsubscribeProgress = await subscribeUpdateProgress((progress) => {
-        if (progress.request_id === updateDownloadId)
+        if (!disposed && progress.request_id === updateDownloadId)
           updateProgress.value = progress;
       });
+      if (disposed) return undefined;
       const result = await call("download_update", {
-        version: update.value.version,
+        version,
         confirmed: true,
         request_id: requestId,
       });
+      if (disposed) return undefined;
       update.value = result;
-      if (updateCancelling.value && result.status === "verified")
-        notify(t("settings.updateVerified"));
+      if ((silent || updateCancelling.value) && result.status === "verified")
+        notify(
+          `${t("settings.updateVerified")} · ${result.version}`,
+          "success",
+        );
       return updateCancelling.value ? undefined : result;
     } catch (error) {
       const cancelled =
         error instanceof OrbitError &&
         error.code === "update_download_cancelled";
-      notify(
-        updateFailureMessage(error, "download"),
-        cancelled ? "neutral" : "error",
-      );
+      if (!disposed && (!silent || cancelled))
+        notify(
+          updateFailureMessage(error, "download"),
+          cancelled ? "neutral" : "error",
+        );
       return undefined;
     } finally {
       unsubscribeProgress?.();
