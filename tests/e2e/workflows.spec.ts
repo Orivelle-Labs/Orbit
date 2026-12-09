@@ -809,7 +809,7 @@ test("manual update builds hide unavailable controls", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "检查更新", exact: true }),
   ).toHaveCount(0);
-  await expect(page.getByLabel("启动时检查更新")).toHaveCount(0);
+  await expect(page.getByLabel("自动检查并下载更新")).toHaveCount(0);
   expect(await calls(page, "check_update")).toBe(0);
 });
 
@@ -840,11 +840,59 @@ test("startup update checking runs once and its result survives page navigation"
   expect(await calls(page, "install_update")).toBe(0);
 });
 
+test("startup downloads continue across page navigation and wait for installation confirmation", async ({
+  page,
+}) => {
+  const state = bootstrap();
+  state.settings.check_updates_on_start = true;
+  await fixture(page, { state, updateAvailable: true });
+  await page.goto("/");
+  await expect.poll(() => calls(page, "download_update")).toBe(1);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "设置", exact: true })
+    .click();
+  await expect(
+    page.getByRole("progressbar", { name: "更新下载进度" }),
+  ).toBeVisible();
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "首页", exact: true })
+    .click();
+  await page.evaluate(() =>
+    (
+      window as unknown as { __ORBIT_TEST__: FixtureControl }
+    ).__ORBIT_TEST__.finishUpdateDownload(),
+  );
+  await expect(page.locator(".toast")).toHaveText(
+    "更新已准备好，可以安装 · 0.2.0",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "设置", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "下载并更新", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "安装并重启", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "安装并重启", exact: true }),
+  ).toBeVisible();
+  expect(await calls(page, "check_update")).toBe(1);
+  expect(await calls(page, "download_update")).toBe(1);
+  expect(await calls(page, "install_update")).toBe(0);
+});
+
 test("update download shows progress, cancels, retries and asks before restarting", async ({
   page,
 }) => {
-  await fixture(page, { updateAvailable: true });
+  const state = bootstrap();
+  state.settings.check_updates_on_start = false;
+  await fixture(page, { state, updateAvailable: true });
   await page.goto("/#/settings");
+  expect(await calls(page, "check_update")).toBe(0);
   await page.getByRole("button", { name: "检查更新", exact: true }).click();
   await expect(page.locator(".toast")).toHaveText("发现新版本 · 0.2.0");
   const download = page.getByRole("button", {
@@ -894,7 +942,9 @@ test("update download shows progress, cancels, retries and asks before restartin
 test("unfinished configuration stays visible in the install dialog and settings after failure", async ({
   page,
 }) => {
-  await fixture(page, { updateAvailable: true });
+  const state = bootstrap();
+  state.settings.check_updates_on_start = false;
+  await fixture(page, { state, updateAvailable: true });
   await page.goto("/#/settings");
   await page.evaluate(() => {
     const native = (
@@ -942,7 +992,9 @@ test("unfinished configuration stays visible in the install dialog and settings 
 test("update timeout is readable and leaves download available", async ({
   page,
 }) => {
-  await fixture(page, { updateAvailable: true });
+  const state = bootstrap();
+  state.settings.check_updates_on_start = false;
+  await fixture(page, { state, updateAvailable: true });
   await page.goto("/#/settings");
   await page.getByRole("button", { name: "检查更新", exact: true }).click();
   const download = page.getByRole("button", {
