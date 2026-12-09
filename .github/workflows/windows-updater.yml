@@ -26,6 +26,7 @@ on:
       - "src/shared/updates.ts"
       - "src/pages/SettingsPage.vue"
       - "tests/windows/*updater*"
+      - "tests/build/updater-proxy.test.mjs"
       - "Cargo.toml"
       - "Cargo.lock"
 
@@ -85,8 +86,9 @@ jobs:
 
       - name: Check the current updater assertions
         run: |
-          node node_modules/eslint/bin/eslint.js tests/windows/build-updater.mjs tests/windows/reuse-updater.mjs tests/windows/updater.mjs --max-warnings 0
-          node node_modules/prettier/bin/prettier.cjs --check tests/windows/build-updater.mjs tests/windows/reuse-updater.mjs tests/windows/updater.mjs
+          node node_modules/eslint/bin/eslint.js tests/windows/build-updater.mjs tests/windows/reuse-updater.mjs tests/windows/updater.mjs tests/windows/updater-proxy.mjs tests/build/updater-proxy.test.mjs --max-warnings 0
+          node node_modules/prettier/bin/prettier.cjs --check tests/windows/build-updater.mjs tests/windows/reuse-updater.mjs tests/windows/updater.mjs tests/windows/updater-proxy.mjs tests/build/updater-proxy.test.mjs
+          node --test --test-timeout=10000 tests/build/updater-proxy.test.mjs
 
       - name: Parse the updater fixture
         shell: pwsh

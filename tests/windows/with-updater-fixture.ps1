@@ -3,14 +3,11 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'
     throw 'Run updater installation acceptance only on a GitHub-hosted Windows runner.'
 }
 $directory = Join-Path $PWD 'runtime/updater-acceptance'
-$hostsPath = Join-Path $env:SystemRoot 'System32/drivers/etc/hosts'
-$hostsBefore = [IO.File]::ReadAllBytes($hostsPath)
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
 $app = 'orivelle-orbit.exe'
 $root = $null
 $server = $null
 $policyAdded = $false
-$hostsChanged = $false
 try {
     if (-not (Test-Path $policy)) { New-Item $policy -Force | Out-Null }
     if ((Get-Item $policy).GetValueNames() -contains $app) { throw 'An existing Orbit debug policy must not be replaced.' }
@@ -25,12 +22,6 @@ try {
     $env:ORBIT_UPDATER_PASSPHRASE = [Guid]::NewGuid().ToString('N')
     $password = ConvertTo-SecureString $env:ORBIT_UPDATER_PASSPHRASE -AsPlainText -Force
     Export-PfxCertificate -Cert $server -FilePath $env:ORBIT_UPDATER_PFX -Password $password -CryptoAlgorithmOption AES256_SHA256 | Out-Null
-    $hostsChanged = $true
-    [IO.File]::AppendAllText($hostsPath, "`r`n127.0.0.1 github.com # Orbit updater acceptance`r`n", [Text.Encoding]::ASCII)
-    Clear-DnsClientCache
-    $addresses = [Net.Dns]::GetHostAddresses('github.com')
-    if (-not $addresses -or ($addresses | Where-Object { $_.IPAddressToString -ne '127.0.0.1' })) { throw 'Updater requests would leave the controlled HTTPS peer.' }
-    $env:NO_PROXY = 'github.com,127.0.0.1,localhost'
     $installation = Join-Path $env:RUNNER_TEMP 'Orbit updater acceptance'
     $install = Start-Process -FilePath (Join-Path $directory 'base-setup.exe') -ArgumentList '/S',"/D=$installation" -Wait -PassThru
     if ($install.ExitCode -ne 0) { throw "Baseline installation failed: $($install.ExitCode)." }
@@ -42,7 +33,6 @@ try {
     if ($env:ORBIT_UPDATER_EXECUTABLE) {
         Get-Process orivelle-orbit -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:ORBIT_UPDATER_EXECUTABLE } | Stop-Process -Force
     }
-    if ($hostsChanged) { [IO.File]::WriteAllBytes($hostsPath, $hostsBefore); Clear-DnsClientCache }
     if ($policyAdded) { Remove-ItemProperty -Path $policy -Name $app -ErrorAction SilentlyContinue }
     if ($server) { Remove-Item ("Cert:\LocalMachine\My\" + $server.Thumbprint) -Force -ErrorAction SilentlyContinue }
     if ($root) {

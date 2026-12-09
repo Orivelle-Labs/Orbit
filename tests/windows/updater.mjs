@@ -15,6 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { releaseNames, updateEndpoint } from "../../scripts/github-release.mjs";
+import { createUpdaterProxy } from "./updater-proxy.mjs";
 
 assert.equal(process.platform, "win32");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -99,7 +100,8 @@ for (const key of Object.keys(appEnvironment)) {
   if (
     /^(ORBIT_UPDATER_|TAURI_SIGNING_|ORBIT_RELEASE_|GH_TOKEN$|GITHUB_TOKEN$)/i.test(
       key,
-    )
+    ) ||
+    /^(https?_proxy|all_proxy|no_proxy)$/i.test(key)
   )
     delete appEnvironment[key];
 }
@@ -107,6 +109,7 @@ const profile = await mkdtemp(
   path.join(process.env.RUNNER_TEMP, "orbit-updater-webview-"),
 );
 let app;
+let proxy;
 let browser;
 let page;
 const invoke = async (command, request = {}) => {
@@ -184,8 +187,15 @@ async function download() {
   });
 }
 try {
-  server.listen(443, "127.0.0.1");
+  server.listen(0, "127.0.0.1");
   await once(server, "listening");
+  proxy = await createUpdaterProxy(server.address().port);
+  Object.assign(appEnvironment, {
+    HTTP_PROXY: proxy.url,
+    HTTPS_PROXY: proxy.url,
+    ALL_PROXY: proxy.url,
+    NO_PROXY: "127.0.0.1,localhost",
+  });
   assert.equal(
     hash(await readFile(executable)),
     build.packages.base.executable_sha256,
@@ -456,11 +466,13 @@ try {
   throw error;
 } finally {
   receipt.requests = requests;
+  receipt.proxy_tunnels = proxy?.tunnels ?? [];
   await writeFile(
     path.join(evidence, "acceptance.json"),
     JSON.stringify(receipt, null, 2) + "\n",
   );
   await browser?.close().catch(() => undefined);
+  await proxy?.close();
   server.closeAllConnections();
   server.close();
 }
