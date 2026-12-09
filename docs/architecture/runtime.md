@@ -25,7 +25,7 @@ Edge 执行模型请求。Orbit 管理桌面授权、本地配置、Claude 转�
 
 原生 HTTP 共用[进程内 DoH 解析器](../../crates/orbit-core/src/dns.rs)，覆盖 Panel API、
 图片请求、更新检查与下载，以及 Claude 本地映射的外连。直连域名不读取系统 DNS 或
-hosts；主服务使用 AliDNS，失败后尝试 Cloudflare。两者均预置 IPv4/IPv6 引导地址，
+hosts；主服务使用 Cloudflare，失败后尝试 Google Public DNS。两者均预置 IPv4/IPv6 引导地址，
 DoH 引导连接直连，只接受指定解析器身份，并保留 TLS 域名和证书校验。解析器地址随
 应用版本维护，业务服务地址仍按 DNS 动态更新。
 
@@ -39,8 +39,9 @@ DoH 引导连接直连，只接受指定解析器身份，并保留 TLS 域名�
 解析目标域名，该部分不宣称受到本地 DoH 的保护；独立浏览器、Codex 等进程也不会继承
 Orbit 的解析器。HTTPS 始终以原域名校验证书，不将业务 URL 改写为 IP。
 
-引导地址参考 [AliDNS 官方说明](https://www.alidns.com/)和
-[Cloudflare 端点清单](https://developers.cloudflare.com/1.1.1.1/infrastructure/network-operators/)。
+引导地址参考 [Cloudflare 端点清单](https://developers.cloudflare.com/1.1.1.1/infrastructure/network-operators/)和
+[Google Public DNS 地址](https://developers.google.com/speed/public-dns/docs/using)，
+Google 使用其[标准 DoH 端点](https://developers.google.com/speed/public-dns/docs/doh)。
 [原生 DNS 测试](../../crates/orbit-core/src/dns/tests.rs)使用独立本地 HTTPS peer，
 公开解析器连通性用例默认 ignored，需明确选中后运行；本地通过不代表公开服务或 Windows 原生验收。
 

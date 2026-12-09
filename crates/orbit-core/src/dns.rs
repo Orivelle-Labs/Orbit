@@ -145,21 +145,21 @@ impl TrustedDns {
         // The URL retains its hostname for SNI and normal certificate validation.
         let upstreams = [
             (
-                "https://dns.alidns.com/dns-query",
-                &[
-                    "223.5.5.5",
-                    "223.6.6.6",
-                    "2400:3200::1",
-                    "2400:3200:baba::1",
-                ][..],
-            ),
-            (
                 "https://cloudflare-dns.com/dns-query",
                 &[
                     "1.1.1.1",
                     "1.0.0.1",
                     "2606:4700:4700::1111",
                     "2606:4700:4700::1001",
+                ][..],
+            ),
+            (
+                "https://dns.google/dns-query",
+                &[
+                    "8.8.8.8",
+                    "8.8.4.4",
+                    "2001:4860:4860::8888",
+                    "2001:4860:4860::8844",
                 ][..],
             ),
         ]
