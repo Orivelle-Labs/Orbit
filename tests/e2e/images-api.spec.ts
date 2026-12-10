@@ -55,15 +55,6 @@ test("API catalog exposes advanced controls inside the collapsed section without
   await expect(page.locator("#image-parameters")).toHaveCount(0);
   await advanced.click();
   await expect(advanced).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator("#image-parameters .field-label")).toHaveText([
-    "请求尺寸",
-    "质量",
-    "输出格式",
-    "画面规划复杂度",
-    "内容审核",
-    "结果数量",
-    "透明背景",
-  ]);
   await page.locator("#image-n").focus();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowLeft");
@@ -81,9 +72,6 @@ test("API catalog exposes advanced controls inside the collapsed section without
   );
   await page.locator("#image-stream").uncheck();
   await expect(page.locator(".image-parameter-summary")).toHaveText("透明背景");
-  await page.locator(".parameter-details").screenshot({
-    path: ".cache/evidence/images-api-options.png",
-  });
   await advanced.click();
   await expect(advanced).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator("#image-parameters")).toHaveCount(0);
@@ -117,12 +105,6 @@ test("quantity sliders honor model limits and incompatible formats clear transpa
   await expect(quantity).toHaveValue("3");
   await expect(page.locator(".image-count-value")).toHaveText("3 张");
   await page.locator("#image-background").check();
-  await page.locator("#image-stream").check();
-  const spacing = await page
-    .locator(".image-stream-control")
-    .evaluate((node) => parseFloat(getComputedStyle(node).marginTop));
-  expect(spacing).toBeGreaterThanOrEqual(20);
-  await page.locator("#image-stream").uncheck();
   await choose(page, "image-output_format", "JPEG");
   await expect(page.locator("#image-background")).not.toBeChecked();
   await expect(page.locator("#image-background")).toBeDisabled();

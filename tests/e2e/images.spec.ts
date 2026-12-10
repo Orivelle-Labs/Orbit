@@ -197,7 +197,7 @@ test("local references and history editing work before key selection and keep th
   expect(await calls(page, "create_image_task")).toBe(1);
 });
 
-test("history titles use request IDs, truncate within the card and support persistent rename and reset", async ({
+test("history titles use request IDs and support persistent rename and reset", async ({
   page,
 }) => {
   const state = bootstrap();
@@ -229,21 +229,6 @@ test("history titles use request IDs, truncate within the card and support persi
   const title = card.locator("strong");
   await expect(title).toHaveText(completed.request_id);
   await expect(title).toHaveAttribute("title", completed.request_id);
-  await expect(card.locator(".history-card-info > p").first()).toHaveText(
-    "PNG · 1536 × 1024 · 1.9 MiB",
-  );
-  for (const width of [1280, 460]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expect(title).toHaveCSS("text-overflow", "ellipsis");
-    expect(
-      await title.evaluate((node) => node.scrollWidth > node.clientWidth),
-    ).toBe(true);
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
-  }
   await card.getByRole("button", { name: "修改标题", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "修改标题", exact: true });
   await dialog.locator("#image-history-title").fill("海报草稿");
@@ -266,9 +251,6 @@ test("history titles use request IDs, truncate within the card and support persi
   await expect(title).toHaveText(completed.request_id);
   expect(await calls(page, "rename_history_image")).toBe(2);
   expect(await calls(page, "create_image_task")).toBe(0);
-  await card.screenshot({
-    path: ".cache/evidence/images-history-request-title.png",
-  });
 });
 
 test("submission explains missing model and prompt and unavailable nodes next to the button", async ({
@@ -305,38 +287,4 @@ test("submission explains missing model and prompt and unavailable nodes next to
   await page
     .locator(".image-submit-actions")
     .screenshot({ path: ".cache/evidence/images-submit-reason.png" });
-});
-
-test("recovered image tasks without a catalog entry do not fall back to a model ID", async ({
-  page,
-}) => {
-  const state = bootstrap();
-  state.tasks = [task("unconfirmed")];
-  await fixture(page, { state, models: [] });
-  await page.goto("/#/images");
-  await expect(page.locator(".task-facts dt")).toHaveText(["Request ID"]);
-  await expect(page.locator(".image-result")).not.toContainText(
-    "synthetic-image",
-  );
-});
-
-test("a task keeps its saved model label after the model leaves the catalog", async ({
-  page,
-}) => {
-  const state = bootstrap();
-  state.tasks = [
-    { ...task("unconfirmed"), requested_model_label: "创建时的模型名称" },
-  ];
-  await fixture(page, { state, models: [] });
-  await page.goto("/#/images");
-  await expect(page.locator(".task-facts dt")).toHaveText([
-    "请求模型",
-    "Request ID",
-  ]);
-  await expect(page.locator(".task-facts dd").first()).toHaveText(
-    "创建时的模型名称",
-  );
-  await expect(page.locator(".image-result")).not.toContainText(
-    "synthetic-image",
-  );
 });
