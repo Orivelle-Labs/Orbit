@@ -1,0 +1,265 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "repository": "Orbit",
+  "scope": "Bounded review of formal stable tag v1.0.16 to the pinned develop candidate and directly affected old paths; 31 changed files before this receipt",
+  "baseline": {
+    "tag": "v1.0.16",
+    "tag_object": "681a5d4de5aee6f16309967c6b3a1f666750cd3f",
+    "commit": "cabb224494704e37446e7450be48c60975c6bda4"
+  },
+  "candidate": {
+    "branch": "develop",
+    "commit": "1d761c846134bca733ae6c696b82ca59759dacf2",
+    "tree": "126c0202587969b3c2dc5142f0dc6cbb04b1df3e"
+  },
+  "task_branch": "feature/launch-readiness",
+  "product_changes": "None. No confirmed release blocker found in the reviewed Orbit delta; this task adds only this verification receipt.",
+  "reviewed_behavior": [
+    "TrustedDns bootstrap pinning, strict resolver TLS, bounded wire parsing/cache, CNAME and negative TTL, A/AAAA fallback, HTTP Age, no OS DNS fallback and original business hostname/SNI",
+    "Http consumers for Panel, images, updates and Claude mapping; explicit proxy CONNECT retains remote hostname and existing mapping direct-connect policy",
+    "Automatic startup/two-hour checks, background download, duplicate exclusion, preference disable/dispose/maintenance, late completions, cancellation/retry and explicit installation confirmation",
+    "Verified update cache retained only for exact version/target/URL/signature and revalidated file hash/signature; tampered or missing artifacts require download",
+    "Image secure-DNS failures fail before paid POST replay; ambiguous result_unconfirmed remains unconfirmed; frontend/native IPC error consumers and parameter UI",
+    "Windows updater fixture CONNECT restrictions, strict TLS, reserved proxy port across installer restart, environment restoration and unchanged package reuse allowlist"
+  ],
+  "compatibility_and_upgrade": [
+    "Existing check_updates_on_start boolean and persisted settings schema remain compatible. Candidate expands the already implemented preference into startup and two-hour background checks/downloads; installation still requires confirmation.",
+    "Existing verified candidate schema, signature trust, target binding, package hash and pre-install guards remain required. No database migration or installer/restart implementation is changed by this Orbit release delta.",
+    "Direct native hostname resolution now intentionally fails closed if both trusted DoH providers fail. Existing business environment-proxy behavior remains; remote proxy target resolution and external Codex/browser processes are outside local DoH guarantees.",
+    "Panel/Edge endpoint, request/response and authentication contracts are unchanged by this Orbit delta; no new credentials or system permissions are introduced.",
+    "Existing exact-candidate Windows CI exercises a real installed application with signed synthetic versions and data preservation. It is not an official v1.0.16 artifact-to-candidate upgrade or a production/macOS installer claim."
+  ],
+  "platform": {
+    "host": "macOS arm64",
+    "node": "24.18.0",
+    "npm": "11.16.0",
+    "rust": "1.97.1",
+    "sdk": "existing CommandLineTools MacOSX.sdk; process-local ORBIT_DEVELOPER_DIR/ORBIT_MAC_SDK only",
+    "dependencies": "Cloned existing node_modules, target and project .cache/cargo registry; offline; no dependencies installed or downloaded",
+    "browser": "Existing Chrome, synthetic test-only IPC; no native app or real account"
+  },
+  "local_verification": [
+    {
+      "command": "npm run check",
+      "state": "passed",
+      "test_files": 27,
+      "tests_passed": 326,
+      "includes": [
+        "format",
+        "lint",
+        "typecheck",
+        "unit",
+        "production build",
+        "fixture exclusion"
+      ],
+      "evidence": {
+        "path": "output/launch-readiness/orbit/web-check.log",
+        "sha256": "95bd4a2b331ead4f6a06f5729a8940355afd13e4da49f366cada0f6d63467021"
+      }
+    },
+    {
+      "command": "node --test tests/build/*.test.mjs",
+      "state": "passed",
+      "tests_passed": 90,
+      "tests_failed": 0,
+      "evidence": {
+        "path": "output/launch-readiness/orbit/build-tests-prepared.log",
+        "sha256": "78fcbc7efe7d43a00cb8c513b79196338f752c6cc53c0a3a77e4182039e42c7c"
+      }
+    },
+    {
+      "command": "npm run test:e2e -- --reporter=line --retries=1 --max-failures=3",
+      "state": "passed",
+      "tests_passed": 74,
+      "retries_used": 0,
+      "workers": 1,
+      "evidence": {
+        "path": "output/launch-readiness/orbit/e2e.log",
+        "sha256": "bb4328e05a8a78830ee963cc46a1f2e2c2aba90a99e112d9af072bf977a5910b"
+      }
+    },
+    {
+      "command": "CARGO_NET_OFFLINE=true ORBIT_DEVELOPER_DIR=/Library/Developer/CommandLineTools ORBIT_MAC_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk node scripts/native-workflow.mjs check",
+      "state": "passed",
+      "rust_fmt": "passed",
+      "core_tests_passed": 417,
+      "core_tests_failed": 0,
+      "core_tests_ignored": 11,
+      "integration_tests_ignored": 2,
+      "helper_tests_passed": 2,
+      "tauri_locked_check": "passed",
+      "evidence": {
+        "path": "output/launch-readiness/orbit/native-check-project-cache.log",
+        "sha256": "6871777249253bec24a8375b0839166b324389ac2091e38c1c93f270f31741a0"
+      }
+    }
+  ],
+  "existing_exact_candidate_ci": {
+    "fetched_at": "2026-12-09T09:10:24.287Z",
+    "head_sha": "1d761c846134bca733ae6c696b82ca59759dacf2",
+    "triggered_by_this_task": false,
+    "runs": [
+      {
+        "id": 48238786616,
+        "name": "Orbit CI",
+        "state": "completed/success",
+        "url": "https://github.com/Orivelle-Labs/Orbit/actions/runs/48238786616",
+        "jobs": [
+          {
+            "id": 148080417993,
+            "name": "Test macOS arm64",
+            "conclusion": "success"
+          },
+          {
+            "id": 148080418213,
+            "name": "Test Windows x64",
+            "conclusion": "success"
+          }
+        ],
+        "package_job": "skipped by develop branch policy"
+      },
+      {
+        "id": 48238786766,
+        "name": "Windows Updater Acceptance",
+        "state": "completed/success",
+        "url": "https://github.com/Orivelle-Labs/Orbit/actions/runs/48238786766",
+        "job_id": 148080418588,
+        "installed_application_updater_step": "success",
+        "fixture_parse_and_assertions": "success",
+        "test_package_build": "skipped: existing test packages reused by workflow verification",
+        "artifact": {
+          "name": "orbit-windows-updater-acceptance",
+          "id": 16254410009,
+          "expired": false,
+          "expires_at": "2026-12-23T05:51:12Z"
+        },
+        "artifact_downloaded_by_this_task": false
+      }
+    ],
+    "evidence": [
+      {
+        "path": "output/launch-readiness/orbit/github-runs.json",
+        "sha256": "996237eb7118bacdb7033926d93909435ca81e0f6f7f2374c3bd9d90a61b1ff3"
+      },
+      {
+        "path": "output/launch-readiness/orbit/github-ci-jobs.json",
+        "sha256": "ac898ca09a31ca0eb3f7b26bad4e377a3eb57320d0ba0629e1afe3b344208143"
+      },
+      {
+        "path": "output/launch-readiness/orbit/github-updater-jobs.json",
+        "sha256": "7df4b8ae5c4ce6d1c041a5bd176eb208ef16d297c1f0af3d0bcbbf85da701fb9"
+      },
+      {
+        "path": "output/launch-readiness/orbit/github-updater-artifacts.json",
+        "sha256": "7b97403c786678d4fb2daaf15635ed91208b717b0c59572ec017aff6eb6630f6"
+      }
+    ]
+  },
+  "recovered_environment_failures": [
+    {
+      "command": "node --test tests/build/*.test.mjs before native preflight",
+      "result": "76 passed / 14 failed because runtime/tmp did not exist. Corrected CI execution order by preparing the native preflight directories; unchanged complete group then passed 90/90.",
+      "evidence": {
+        "path": "output/launch-readiness/orbit/build-tests.log",
+        "sha256": "553528c924c4aa25e04570b9b307a3ef846d42bb3b5fa7090e0d906529c84ce4"
+      }
+    },
+    {
+      "command": "native-workflow check with only cloned global Cargo cache",
+      "result": "Offline resolution failed: base64 missing in rsproxy-sparse. Reused the already installed original Orbit project .cache/cargo registry; unchanged exact locked native workflow then passed.",
+      "evidence": {
+        "path": "output/launch-readiness/orbit/native-check.log",
+        "sha256": "014eafd8b3d91e832835e6aeec933eb6c9322b78b118e6ddccab1df906a7e35c"
+      }
+    }
+  ],
+  "ignored_tests": [
+    {
+      "test": "dns::tests::public_doh_providers_return_both_address_families",
+      "reason": "contacts both public DoH providers using strict TLS and pinned bootstrap addresses"
+    },
+    {
+      "test": "service::tests::image_live_demo::local_docker_image_once",
+      "reason": "requires an owned Docker demo and an explicitly approved image budget"
+    },
+    {
+      "test": "service::tests::macos_config_roundtrip::native_macos_service_config_roundtrip",
+      "reason": "Writes the actual shared default Codex config and four fresh Keychain refs; Root-reviewed explicit opt-in required"
+    },
+    {
+      "test": "service::tests::panel_acceptance::real_local_panel_pkce_key_permissions_and_revocation",
+      "reason": "Requires local Panel/MySQL/TLS with a one-shot lost-ACK proxy and private project input; no system Vault or client writes"
+    },
+    {
+      "test": "service::tests::panel_response_compatibility::captured_panel_bootstrap_maps_the_complete_account_catalog",
+      "reason": "replays an explicitly supplied private Panel bootstrap capture without network or Vault access"
+    },
+    {
+      "test": "service::tests::release_check::local_release_check_api_mask_edit_once",
+      "reason": "requires an owned synthetic local Panel/Edge/upstream fixture"
+    },
+    {
+      "test": "service::tests::release_check::local_release_check_api_stream_once",
+      "reason": "requires an owned synthetic local Panel/Edge/upstream fixture"
+    },
+    {
+      "test": "service::tests::release_check::local_release_check_cache_usage_readonly",
+      "reason": "requires owned synthetic settled usage, real Panel/MySQL/TLS and a guarded session provisioner"
+    },
+    {
+      "test": "service::tests::release_check::local_release_check_package_usage_readonly",
+      "reason": "requires an owned synthetic Panel/MySQL/TLS fixture and guarded session provisioner"
+    },
+    {
+      "test": "service::tests::release_check::local_release_check_subscription_png_once",
+      "reason": "requires an owned synthetic local Panel/Edge/upstream fixture"
+    },
+    {
+      "test": "system::tests::macos_installed_clients_qualify_review_and_confirmation_in_a_fixture_home",
+      "reason": "requires both signed macOS installations; uses a temporary configuration home"
+    },
+    {
+      "test": "native_keychain_roundtrip",
+      "reason": "requires the authorized real macOS NativeVault preflight"
+    },
+    {
+      "test": "synthetic_cli_signed_artifact",
+      "reason": "requires the project-local locked CLI synthetic signer probe"
+    }
+  ],
+  "not_run_in_this_task": [
+    "Public DoH provider live requests; existing opt-in remains ignored (controlled local TLS transport tests passed)",
+    "Real Keychain, installed Codex/Claude configuration writes/qualification and private Panel capture",
+    "Orbit opt-in local Panel/Edge/upstream service cases; root real local Panel-Edge-controlled-upstream evidence is separate and must name actual components",
+    "Official v1.0.16 artifact-to-candidate upgrade; fresh macOS install, rollback/uninstall or a new Windows native run. Existing exact-candidate Windows CI is read-only reused evidence.",
+    "Production, real inference providers/credentials, real release signing/publishing, push/tag/deployment"
+  ],
+  "visual_evidence": [
+    {
+      "scope": "Actual synthetic browser update progress render, automatic-check hint, cancellation control; visually inspected",
+      "path": "output/launch-readiness/orbit/settings-update-progress.png",
+      "sha256": "33ba5c3d002902a97e350e5dbf52ff19f472cfcd61314a1801805667d67588e3"
+    },
+    {
+      "scope": "Actual 390px browser settings render, visually inspected; test-only UI capability",
+      "path": "output/launch-readiness/orbit/settings-narrow.png",
+      "sha256": "f3ce6f4c0458f5afac57e4e50a75091601fcf5acf8b84e3e0bfe1c4447a89698"
+    }
+  ],
+  "independent_review": {
+    "report": "output/launch-readiness/independent-review.json",
+    "authority": "The separate independent reviewer report is authoritative for its findings and status; this Orbit receipt does not declare its outcome."
+  },
+  "evidence_location": "Raw logs and GitHub API snapshots are retained under output/launch-readiness/orbit in the original sub2api workspace; hashes above pin them.",
+  "delivery": "Root coordinates local commit, branch retention and same-HEAD clean detach after independent review; no push, merge or tag changes authorized.",
+  "cross_component_evidence": {
+    "report": "output/launch-readiness/integration/acceptance.json",
+    "actual_components": [
+      "Real local Panel",
+      "Real local Edge main executable",
+      "Controlled test upstream"
+    ],
+    "scope": "Owned synthetic local integration evidence. The actual Orbit native client did not participate in this chain, and the chain does not verify production DoH or production services."
+  }
+}

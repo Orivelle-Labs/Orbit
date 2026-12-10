@@ -2,12 +2,20 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:https";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { releaseNames, updateEndpoint } from "../../scripts/github-release.mjs";
+import { createUpdaterProxy } from "./updater-proxy.mjs";
 
 assert.equal(process.platform, "win32");
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
@@ -92,7 +100,8 @@ for (const key of Object.keys(appEnvironment)) {
   if (
     /^(ORBIT_UPDATER_|TAURI_SIGNING_|ORBIT_RELEASE_|GH_TOKEN$|GITHUB_TOKEN$)/i.test(
       key,
-    )
+    ) ||
+    /^(https?_proxy|all_proxy|no_proxy)$/i.test(key)
   )
     delete appEnvironment[key];
 }
@@ -100,6 +109,7 @@ const profile = await mkdtemp(
   path.join(process.env.RUNNER_TEMP, "orbit-updater-webview-"),
 );
 let app;
+let proxy;
 let browser;
 let page;
 const invoke = async (command, request = {}) => {
@@ -177,8 +187,18 @@ async function download() {
   });
 }
 try {
-  server.listen(443, "127.0.0.1");
+  server.listen(0, "127.0.0.1");
   await once(server, "listening");
+  proxy = await createUpdaterProxy(
+    server.address().port,
+    Number(process.env.ORBIT_UPDATER_PROXY_PORT ?? 0),
+  );
+  Object.assign(appEnvironment, {
+    HTTP_PROXY: proxy.url,
+    HTTPS_PROXY: proxy.url,
+    ALL_PROXY: proxy.url,
+    NO_PROXY: "127.0.0.1,localhost",
+  });
   assert.equal(
     hash(await readFile(executable)),
     build.packages.base.executable_sha256,
@@ -201,6 +221,30 @@ try {
   receipt.checks.push(
     "Signed Windows build exposes in-app updates and checks the pinned channel on startup",
   );
+  await page.evaluate(() => {
+    window.location.hash = "/settings";
+  });
+  await expect(
+    page.getByRole("button", { name: "安装并重启", exact: true }),
+  ).toBeEnabled({ timeout: 60_000 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  assert.equal(
+    hash(await readFile(executable)),
+    build.packages.base.executable_sha256,
+  );
+  const startupDownloads = requests.filter(
+    (request) => request.path === new URL(artifactUrl).pathname,
+  ).length;
+  assert.equal(startupDownloads, 1);
+  assert.equal((await invoke("check_update")).status, "verified");
+  assert.equal(
+    requests.filter((request) => request.path === new URL(artifactUrl).pathname)
+      .length,
+    startupDownloads,
+  );
+  receipt.checks.push(
+    "Startup downloads without installation confirmation; another check reuses the verified installer without downloading again",
+  );
   await invoke("update_settings", {
     patch: { locale: "en", theme: "dark", check_updates_on_start: false },
   });
@@ -210,6 +254,11 @@ try {
     sentinel,
     "Existing application data must survive the NSIS update.\n",
   );
+  // Force the following download rejection cases to fetch the fixture bytes.
+  for (const name of await readdir(path.join(data, "updates"))) {
+    if (name.endsWith(".artifact"))
+      await unlink(path.join(data, "updates", name));
+  }
   for (const [nextMode, code] of [
     ["corrupt", "invalid_update_signature"],
     ["wrong-version", "update_version_signature_mismatch"],
@@ -373,7 +422,18 @@ try {
   await expect(page.locator(".settings-current-version strong")).toHaveText(
     "0.3.0",
   );
-  assert.equal((await invoke("check_update")).status, "up_to_date");
+  const manifestsBeforeRestartCheck = requests.filter(
+    (request) => request.path === manifestUrl.pathname,
+  ).length;
+  const restartedUpdate = await invoke("check_update");
+  receipt.restarted_update = restartedUpdate;
+  assert.equal(
+    requests.filter((request) => request.path === manifestUrl.pathname).length,
+    manifestsBeforeRestartCheck + 1,
+    "The restarted updater must still use the controlled HTTPS peer.",
+  );
+  assert.equal(restartedUpdate.current_version, "0.3.0");
+  assert.equal(restartedUpdate.status, "up_to_date");
   const updated = await invoke("bootstrap");
   assert.deepEqual(updated.settings, settings);
   assert.equal(updated.maintenance_active, false);
@@ -420,11 +480,13 @@ try {
   throw error;
 } finally {
   receipt.requests = requests;
+  receipt.proxy_tunnels = proxy?.tunnels ?? [];
   await writeFile(
     path.join(evidence, "acceptance.json"),
     JSON.stringify(receipt, null, 2) + "\n",
   );
   await browser?.close().catch(() => undefined);
+  await proxy?.close();
   server.closeAllConnections();
   server.close();
 }

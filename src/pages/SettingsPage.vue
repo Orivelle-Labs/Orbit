@@ -272,6 +272,9 @@ async function downloadUpdate() {
           "
         />{{ t("settings.autoCheck") }}</label
       >
+      <p v-if="store.inAppUpdates" class="field-hint">
+        {{ t("settings.autoCheckHint") }}
+      </p>
       <p
         class="update-status"
         :class="store.updateInstallError ? 'error-text' : 'muted'"

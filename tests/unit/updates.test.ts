@@ -14,10 +14,29 @@ vi.mock("../../src/shared/bridge", async (original) => ({
 import SettingsPage from "../../src/pages/SettingsPage.vue";
 import { useOrbitStore } from "../../src/stores/orbit";
 import { OrbitError } from "../../src/shared/bridge";
+import {
+  UPDATE_CHECK_INTERVAL_MS,
+  updateFailureMessage,
+} from "../../src/shared/updates";
 import type { UpdateProgress, UpdateView } from "../../src/shared/contracts";
 import { bootstrap, orbitSelectStub } from "../fixtures";
 
 let view: VueWrapper | undefined;
+
+it("uses the secure DNS message for update operations without exposing network details", () => {
+  for (const operation of ["check", "download", "install"] as const) {
+    expect(
+      updateFailureMessage(
+        new OrbitError(
+          "secure_dns_unavailable",
+          "SYNTHETIC_PRIVATE_DNS_DETAIL",
+        ),
+        operation,
+      ),
+    ).toBe("安全域名解析失败，请检查网络后重试。");
+  }
+});
+
 function state(supported = true, automatic = false) {
   const value = bootstrap();
   value.session.status = "logged_out";
@@ -59,7 +78,7 @@ describe("update capability and lifecycle", () => {
     useOrbitStore().acceptState(state());
     const page = show();
     expect(page.get(".update-status").text()).toBe("尚未检查更新");
-    expect(page.text()).toContain("启动时检查更新");
+    expect(page.text()).toContain("自动检查并下载更新");
     expect(page.text()).not.toContain("发布渠道尚未配置");
     expect(bridge.call).not.toHaveBeenCalled();
   });
@@ -70,7 +89,7 @@ describe("update capability and lifecycle", () => {
     expect(page.get(".update-status").text()).toBe(
       "当前版本需手动下载安装包更新",
     );
-    expect(page.text()).not.toContain("启动时检查更新");
+    expect(page.text()).not.toContain("自动检查并下载更新");
     expect(
       page.findAll("button").some((button) => button.text() === "检查更新"),
     ).toBe(false);
@@ -164,7 +183,7 @@ describe("update capability and lifecycle", () => {
       "当前版本需手动下载安装包更新",
     );
     expect(page.text()).not.toContain("internal build details");
-    expect(page.text()).not.toContain("启动时检查更新");
+    expect(page.text()).not.toContain("自动检查并下载更新");
   });
 });
 
@@ -235,6 +254,203 @@ function button(page: VueWrapper, label: string) {
     );
   })!;
 }
+
+describe("automatic update downloads", () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  it("downloads at startup without interrupting notices or opening installation confirmation", async () => {
+    let finish!: (result: UpdateView) => void;
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "bootstrap") return state(true, true);
+      if (command === "check_update") return available();
+      if (command === "download_update")
+        return new Promise<UpdateView>((resolve) => {
+          finish = resolve;
+        });
+      throw new Error(`Unexpected command: ${command}`);
+    });
+    const store = useOrbitStore();
+    store.notify("Another operation completed", "success");
+    await store.initialize();
+    await flushPromises();
+    const page = show();
+    expect(store.notice?.text).toBe("Another operation completed");
+    expect(store.updateOperation).toBe("download");
+    expect(bridge.call).toHaveBeenCalledWith("download_update", {
+      version: "0.2.0",
+      confirmed: true,
+      request_id: expect.any(String),
+    });
+    await store.checkUpdates();
+    await store.initialize();
+    expect(bridge.call.mock.calls.map(([command]) => command)).toEqual([
+      "bootstrap",
+      "check_update",
+      "download_update",
+    ]);
+    const dialog = page.findAllComponents({ name: "OrbitDialog" }).at(-1)!;
+    expect(dialog.props("open")).toBe(false);
+    finish({ ...available(), status: "verified" });
+    await flushPromises();
+    expect(store.updateOperation).toBeNull();
+    expect(store.busy.has("update")).toBe(false);
+    expect(store.notice?.text).toBe("更新已准备好，可以安装 · 0.2.0");
+    expect(dialog.props("open")).toBe(false);
+    await button(page, "安装并重启").trigger("click");
+    expect(dialog.props("open")).toBe(true);
+    expect(bridge.call).not.toHaveBeenCalledWith(
+      "install_update",
+      expect.anything(),
+    );
+  });
+
+  it("checks every two hours and reuses a verified package without downloading or notifying again", async () => {
+    let checks = 0;
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "bootstrap") return state(true, true);
+      if (command === "check_update") {
+        checks++;
+        return checks === 1
+          ? latest()
+          : checks === 2
+            ? available()
+            : { ...available(), status: "verified" };
+      }
+      if (command === "download_update")
+        return { ...available(), status: "verified" };
+      throw new Error(`Unexpected command: ${command}`);
+    });
+    const store = useOrbitStore();
+    await store.initialize();
+    await flushPromises();
+    expect(checks).toBe(1);
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS - 1);
+    expect(checks).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(checks).toBe(2);
+    expect(store.update?.status).toBe("verified");
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS);
+    expect(checks).toBe(3);
+    expect(store.notice).toBeNull();
+    expect(bridge.call.mock.calls.map(([command]) => command)).toEqual([
+      "bootstrap",
+      "check_update",
+      "check_update",
+      "download_update",
+      "check_update",
+    ]);
+  });
+
+  it("keeps background download failures silent and retryable, then retries at the next check", async () => {
+    let downloads = 0;
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "bootstrap") return state(true, true);
+      if (command === "check_update") return available();
+      if (command === "download_update") {
+        if (++downloads === 1)
+          throw new OrbitError("update_request_timeout", "private detail");
+        return { ...available(), status: "verified" };
+      }
+      throw new Error(`Unexpected command: ${command}`);
+    });
+    const store = useOrbitStore();
+    await store.initialize();
+    await flushPromises();
+    expect(store.notice).toBeNull();
+    expect(store.update?.status).toBe("available");
+    expect(store.busy.has("update")).toBe(false);
+    expect(button(show(), "下载并更新").attributes("disabled")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS);
+    expect(downloads).toBe(2);
+    expect(store.update?.status).toBe("verified");
+  });
+
+  it("stops and resumes scheduled checks when the preference changes and clears the timer on disposal", async () => {
+    bridge.call.mockImplementation(async (command, request) => {
+      if (command === "bootstrap") return state(true, true);
+      if (command === "check_update") return latest();
+      if (command === "update_settings")
+        return { ...state().settings, ...request.patch };
+      throw new Error(`Unexpected command: ${command}`);
+    });
+    const store = useOrbitStore();
+    await store.initialize();
+    await flushPromises();
+    await store.saveSettings({ check_updates_on_start: false });
+    await vi.advanceTimersByTimeAsync(2 * UPDATE_CHECK_INTERVAL_MS);
+    expect(
+      bridge.call.mock.calls.filter(([c]) => c === "check_update"),
+    ).toHaveLength(1);
+    await store.saveSettings({ check_updates_on_start: true });
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS);
+    expect(
+      bridge.call.mock.calls.filter(([c]) => c === "check_update"),
+    ).toHaveLength(2);
+    store.dispose();
+    await vi.advanceTimersByTimeAsync(2 * UPDATE_CHECK_INTERVAL_MS);
+    expect(
+      bridge.call.mock.calls.filter(([c]) => c === "check_update"),
+    ).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["disabled", "disposed"])(
+    "does not start a download from a late check after automatic updates are %s",
+    async (action) => {
+      let finish!: (result: UpdateView) => void;
+      bridge.call.mockImplementation(async (command, request) => {
+        if (command === "bootstrap") return state(true, true);
+        if (command === "update_settings")
+          return { ...state().settings, ...request.patch };
+        if (command === "check_update")
+          return new Promise<UpdateView>((resolve) => {
+            finish = resolve;
+          });
+        throw new Error(`Unexpected command: ${command}`);
+      });
+      const store = useOrbitStore();
+      await store.initialize();
+      if (action === "disabled")
+        await store.saveSettings({ check_updates_on_start: false });
+      else store.dispose();
+      finish(available());
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS);
+      expect(bridge.call).not.toHaveBeenCalledWith(
+        "download_update",
+        expect.anything(),
+      );
+      expect(store.notice).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("skips periodic checks during an active update or maintenance and resumes afterward", async () => {
+    let finish!: (result: UpdateView) => void;
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "bootstrap") return state(true, true);
+      if (command === "check_update")
+        return new Promise<UpdateView>((resolve) => {
+          finish = resolve;
+        });
+      throw new Error(`Unexpected command: ${command}`);
+    });
+    const store = useOrbitStore();
+    await store.initialize();
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS);
+    expect(bridge.call).toHaveBeenCalledTimes(2);
+    finish(latest());
+    await flushPromises();
+    store.state.maintenance_active = true;
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS);
+    expect(bridge.call).toHaveBeenCalledTimes(2);
+    store.state.maintenance_active = false;
+    bridge.call.mockResolvedValue(latest());
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS);
+    expect(bridge.call).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("update installation failures", () => {
   it.each([
     ["zh-CN", "客户端配置尚未完成，请先在接入页面处理配置冲突，再安装更新"],

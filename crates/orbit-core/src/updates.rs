@@ -336,11 +336,32 @@ pub async fn check(http: &Http, store: &Store) -> Result<UpdateView> {
         hash: None,
         verified: false,
     };
-    store.put("update-candidate", version, "local", &candidate)?;
+    cache_candidate(store, candidate, trust.public_key)
+}
+
+fn cache_candidate(store: &Store, candidate: Candidate, public_key: &str) -> Result<UpdateView> {
+    let cached = store.get::<Candidate>("update-candidate", &candidate.version)?;
+    let verified = cached.is_some_and(|cached| {
+        cached.version == candidate.version
+            && cached.target == candidate.target
+            && cached.url == candidate.url
+            && cached.signature == candidate.signature
+            && read_verified_candidate(
+                store,
+                cached,
+                public_key,
+                &candidate.version,
+                &candidate.target,
+            )
+            .is_ok()
+    });
+    if !verified {
+        store.put("update-candidate", &candidate.version, "local", &candidate)?;
+    }
     Ok(UpdateView {
-        status: "available".into(),
+        status: if verified { "verified" } else { "available" }.into(),
         current_version: CURRENT_VERSION.into(),
-        version: Some(version.into()),
+        version: Some(candidate.version),
         reason: None,
     })
 }
@@ -453,8 +474,17 @@ pub fn verified_local_candidate(store: &Store, version: &str) -> Result<Verified
     let candidate = store
         .get::<Candidate>("update-candidate", version)?
         .ok_or_else(|| fail("update_not_available"))?;
+    read_verified_candidate(store, candidate, trust.public_key, version, target()?)
+}
+fn read_verified_candidate(
+    store: &Store,
+    candidate: Candidate,
+    public_key: &str,
+    version: &str,
+    expected_target: &str,
+) -> Result<VerifiedArtifact> {
     if !candidate.verified
-        || candidate.target != target()?
+        || candidate.target != expected_target
         || candidate.version != version
         || version_parts(version)? <= version_parts(CURRENT_VERSION)?
     {
@@ -470,7 +500,7 @@ pub fn verified_local_candidate(store: &Store, version: &str) -> Result<Verified
     if candidate.hash.as_deref() != Some(&sha256(&bytes)) {
         return Err(fail("update_artifact_changed"));
     }
-    verify_artifact(trust.public_key, &candidate.signature, version, &bytes)?;
+    verify_artifact(public_key, &candidate.signature, version, &bytes)?;
     Ok(VerifiedArtifact { candidate, bytes })
 }
 /// Helpers hold a shared lock for their lifetime; update and helper replacement require
@@ -861,6 +891,121 @@ mod tests {
             .replace("version:0.2.0", "version:0.3.0");
         assert!(verify_artifact(key, &STANDARD.encode(tampered), "0.3.0", &bytes).is_err());
     }
+
+    fn cached_fixture(store: &Store) -> (Candidate, String) {
+        let wire: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/updater-wire.json")).unwrap();
+        let bytes = STANDARD
+            .decode(wire["artifact_base64"].as_str().unwrap())
+            .unwrap();
+        let candidate = Candidate {
+            version: "0.2.0".into(),
+            target: "darwin-aarch64".into(),
+            url: GITHUB_ASSET.into(),
+            signature: wire["signature"].as_str().unwrap().into(),
+            file_name: Some("cached.artifact".into()),
+            hash: Some(sha256(&bytes)),
+            verified: true,
+        };
+        fs::write(store.root.join("updates/cached.artifact"), bytes).unwrap();
+        store
+            .put("update-candidate", "0.2.0", "local", &candidate)
+            .unwrap();
+        (candidate, wire["public_key"].as_str().unwrap().into())
+    }
+
+    fn manifest_candidate(cached: &Candidate) -> Candidate {
+        Candidate {
+            file_name: None,
+            hash: None,
+            verified: false,
+            ..cached.clone()
+        }
+    }
+
+    #[test]
+    fn repeated_checks_preserve_verified_packages_across_store_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let (cached, key) = cached_fixture(&store);
+        let manifest = manifest_candidate(&cached);
+        drop(store);
+        let reopened = Store::open(dir.path()).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                cache_candidate(&reopened, manifest.clone(), &key)
+                    .unwrap()
+                    .status,
+                "verified"
+            );
+            let retained = reopened
+                .get::<Candidate>("update-candidate", "0.2.0")
+                .unwrap()
+                .unwrap();
+            assert!(retained.verified);
+            assert_eq!(retained.file_name, cached.file_name);
+            assert_eq!(retained.hash, cached.hash);
+        }
+    }
+
+    #[test]
+    fn changed_release_metadata_requires_a_new_download() {
+        for field in ["url", "signature", "target", "version"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(dir.path()).unwrap();
+            let (cached, key) = cached_fixture(&store);
+            let mut manifest = manifest_candidate(&cached);
+            match field {
+                "url" => manifest.url = GITHUB_ASSET.replace("macos", "replacement"),
+                "signature" => manifest.signature = "changed signature".into(),
+                "target" => manifest.target = "windows-x86_64".into(),
+                "version" => manifest.version = "0.3.0".into(),
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                cache_candidate(&store, manifest, &key).unwrap().status,
+                "available",
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn cached_packages_are_revalidated_before_reporting_ready() {
+        for invalid in ["missing", "tampered", "signature", "unverified"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(dir.path()).unwrap();
+            let (mut cached, key) = cached_fixture(&store);
+            let artifact = store.root.join("updates/cached.artifact");
+            match invalid {
+                "missing" => fs::remove_file(&artifact).unwrap(),
+                "tampered" => {
+                    fs::write(&artifact, b"changed artifact").unwrap();
+                    cached.hash = Some(sha256(b"changed artifact"));
+                }
+                "signature" => cached.signature = "invalid signature".into(),
+                "unverified" => cached.verified = false,
+                _ => unreachable!(),
+            }
+            store
+                .put("update-candidate", "0.2.0", "local", &cached)
+                .unwrap();
+            assert_eq!(
+                cache_candidate(&store, manifest_candidate(&cached), &key)
+                    .unwrap()
+                    .status,
+                "available",
+                "{invalid}"
+            );
+            let saved = store
+                .get::<Candidate>("update-candidate", "0.2.0")
+                .unwrap()
+                .unwrap();
+            assert!(!saved.verified);
+            assert!(saved.file_name.is_none());
+        }
+    }
+
     #[test]
     fn verified_artifact_does_not_reopen_replaced_source_path() {
         let dir = tempfile::tempdir().unwrap();

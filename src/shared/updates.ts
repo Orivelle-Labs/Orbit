@@ -1,11 +1,14 @@
 import { OrbitError } from "./bridge";
 import { t } from "./i18n";
 
+export const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000;
+
 export function updateFailureMessage(
   error: unknown,
   operation: "check" | "download" | "install",
 ): string {
   const code = error instanceof OrbitError ? error.code : "operation_failed";
+  if (code === "secure_dns_unavailable") return t("common.secureDnsFailed");
   if (code === "update_download_cancelled")
     return t("settings.downloadCancelled");
   if (code === "update_busy") return t("settings.updateBlocked");

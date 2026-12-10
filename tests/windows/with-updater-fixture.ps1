@@ -3,15 +3,26 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'
     throw 'Run updater installation acceptance only on a GitHub-hosted Windows runner.'
 }
 $directory = Join-Path $PWD 'runtime/updater-acceptance'
-$hostsPath = Join-Path $env:SystemRoot 'System32/drivers/etc/hosts'
-$hostsBefore = [IO.File]::ReadAllBytes($hostsPath)
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
 $app = 'orivelle-orbit.exe'
 $root = $null
 $server = $null
 $policyAdded = $false
-$hostsChanged = $false
+$proxyBefore = @{}
+$proxyChanged = $false
 try {
+    # NSIS restarts through the Windows shell, which need not inherit the
+    # original app process's proxy environment. Scope it to this disposable
+    # runner user as well, then restore every value in finally.
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    try { $env:ORBIT_UPDATER_PROXY_PORT = $listener.LocalEndpoint.Port.ToString() }
+    finally { $listener.Stop() }
+    $proxyUrl = 'http://127.0.0.1:' + $env:ORBIT_UPDATER_PROXY_PORT
+    $proxyValues = @{ HTTP_PROXY = $proxyUrl; HTTPS_PROXY = $proxyUrl; ALL_PROXY = $proxyUrl; NO_PROXY = '127.0.0.1,localhost' }
+    foreach ($name in $proxyValues.Keys) { $proxyBefore[$name] = [Environment]::GetEnvironmentVariable($name, 'User') }
+    $proxyChanged = $true
+    foreach ($name in $proxyValues.Keys) { [Environment]::SetEnvironmentVariable($name, $proxyValues[$name], 'User') }
     if (-not (Test-Path $policy)) { New-Item $policy -Force | Out-Null }
     if ((Get-Item $policy).GetValueNames() -contains $app) { throw 'An existing Orbit debug policy must not be replaced.' }
     New-ItemProperty -Path $policy -Name $app -PropertyType String -Value '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222' | Out-Null
@@ -25,12 +36,6 @@ try {
     $env:ORBIT_UPDATER_PASSPHRASE = [Guid]::NewGuid().ToString('N')
     $password = ConvertTo-SecureString $env:ORBIT_UPDATER_PASSPHRASE -AsPlainText -Force
     Export-PfxCertificate -Cert $server -FilePath $env:ORBIT_UPDATER_PFX -Password $password -CryptoAlgorithmOption AES256_SHA256 | Out-Null
-    $hostsChanged = $true
-    [IO.File]::AppendAllText($hostsPath, "`r`n127.0.0.1 github.com # Orbit updater acceptance`r`n", [Text.Encoding]::ASCII)
-    Clear-DnsClientCache
-    $addresses = [Net.Dns]::GetHostAddresses('github.com')
-    if (-not $addresses -or ($addresses | Where-Object { $_.IPAddressToString -ne '127.0.0.1' })) { throw 'Updater requests would leave the controlled HTTPS peer.' }
-    $env:NO_PROXY = 'github.com,127.0.0.1,localhost'
     $installation = Join-Path $env:RUNNER_TEMP 'Orbit updater acceptance'
     $install = Start-Process -FilePath (Join-Path $directory 'base-setup.exe') -ArgumentList '/S',"/D=$installation" -Wait -PassThru
     if ($install.ExitCode -ne 0) { throw "Baseline installation failed: $($install.ExitCode)." }
@@ -42,7 +47,9 @@ try {
     if ($env:ORBIT_UPDATER_EXECUTABLE) {
         Get-Process orivelle-orbit -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:ORBIT_UPDATER_EXECUTABLE } | Stop-Process -Force
     }
-    if ($hostsChanged) { [IO.File]::WriteAllBytes($hostsPath, $hostsBefore); Clear-DnsClientCache }
+    if ($proxyChanged) {
+        foreach ($name in $proxyBefore.Keys) { [Environment]::SetEnvironmentVariable($name, $proxyBefore[$name], 'User') }
+    }
     if ($policyAdded) { Remove-ItemProperty -Path $policy -Name $app -ErrorAction SilentlyContinue }
     if ($server) { Remove-Item ("Cert:\LocalMachine\My\" + $server.Thumbprint) -Force -ErrorAction SilentlyContinue }
     if ($root) {

@@ -21,6 +21,30 @@ Edge 执行模型请求。Orbit 管理桌面授权、本地配置、Claude 转�
 目录、真实用户路径和系统 vault，并校验部署的 helper 摘要；普通隔离构建使用仓库 runtime
 路径和 DeniedVault。开发 UI 或测试替身不能据此取得真实安全存储及用户配置写权限。
 
+## 原生网络与安全解析
+
+原生 HTTP 共用[进程内 DoH 解析器](../../crates/orbit-core/src/dns.rs)，覆盖 Panel API、
+图片请求、更新检查与下载，以及 Claude 本地映射的外连。直连域名不读取系统 DNS 或
+hosts；主服务使用 Cloudflare，失败后尝试 Google Public DNS。两者均预置 IPv4/IPv6 引导地址，
+DoH 引导连接直连，只接受指定解析器身份，并保留 TLS 域名和证书校验。解析器地址随
+应用版本维护，业务服务地址仍按 DNS 动态更新。
+
+解析采用 RFC 8484 的 `application/dns-message`，同时查询 A/AAAA，限制单次请求为
+2.5 秒、响应为 65,535 字节，不跟随重定向。仅接纳查询名称或其 CNAME 链的地址，
+缓存遵循记录/CNAME TTL 并扣除 HTTP Age，最长 300 秒、最多 256 个名称与类型条目。
+有效 NXDOMAIN/NODATA 按权威 SOA 的负缓存期限处理；一族不可用仍可使用另一族。
+全部可信服务失败时明确报安全域名解析失败，不降级到系统或明文 DNS，也不重放业务 POST。
+
+普通业务请求保留原有环境代理行为，Claude 映射继续直连。HTTP 代理通道可能由代理端
+解析目标域名，该部分不宣称受到本地 DoH 的保护；独立浏览器、Codex 等进程也不会继承
+Orbit 的解析器。HTTPS 始终以原域名校验证书，不将业务 URL 改写为 IP。
+
+引导地址参考 [Cloudflare 端点清单](https://developers.cloudflare.com/1.1.1.1/infrastructure/network-operators/)和
+[Google Public DNS 地址](https://developers.google.com/speed/public-dns/docs/using)，
+Google 使用其[标准 DoH 端点](https://developers.google.com/speed/public-dns/docs/doh)。
+[原生 DNS 测试](../../crates/orbit-core/src/dns/tests.rs)使用独立本地 HTTPS peer，
+公开解析器连通性用例默认 ignored，需明确选中后运行；本地通过不代表公开服务或 Windows 原生验收。
+
 ## 当前价格与目录刷新
 
 Panel 的模型目录在 `meta.pricing_freshness` 返回本次 UTC 观测时刻与刷新预算，

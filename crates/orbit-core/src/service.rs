@@ -4256,6 +4256,7 @@ impl Service {
             } else if snapshot.task.image_ids.is_empty() && error.code != "local_save_failed" {
                 if [
                     "credential_missing",
+                    "secure_dns_unavailable",
                     "binding_disabled",
                     "connection_conflict",
                     "image_limit_exceeded",

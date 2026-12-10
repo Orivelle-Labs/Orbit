@@ -14,6 +14,7 @@ mod codex_config;
 #[cfg(all(test, target_os = "macos"))]
 mod codex_runtime;
 pub mod config;
+mod dns;
 pub mod dto;
 pub mod error;
 pub mod helper_artifact;
