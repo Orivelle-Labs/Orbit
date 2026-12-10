@@ -756,6 +756,7 @@ pub fn swap_macos_bundle(current: &Path, staged: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
 
     const GITHUB_MANIFEST: &str =
         "https://github.com/Owner/Orbit/releases/latest/download/latest.json";
@@ -892,26 +893,56 @@ mod tests {
         assert!(verify_artifact(key, &STANDARD.encode(tampered), "0.3.0", &bytes).is_err());
     }
 
+    fn newer_version(version: &str) -> String {
+        let [major, minor, patch] = version_parts(version).unwrap();
+        format!("{major}.{minor}.{}", patch.checked_add(1).unwrap())
+    }
+
     fn cached_fixture(store: &Store) -> (Candidate, String) {
+        cached_fixture_version(store, &newer_version(CURRENT_VERSION))
+    }
+
+    fn cached_fixture_version(store: &Store, version: &str) -> (Candidate, String) {
         let wire: serde_json::Value =
             serde_json::from_str(include_str!("../tests/fixtures/updater-wire.json")).unwrap();
         let bytes = STANDARD
             .decode(wire["artifact_base64"].as_str().unwrap())
             .unwrap();
+        // Public synthetic key and signature of the fixture payload's BLAKE2b-512 hash.
+        // Re-sign the trusted version comment so release builds exercise a newer update too.
+        let signing = SigningKey::from_bytes(&[42; 32]);
+        let payload_signature = STANDARD
+            .decode("SjDbwkQrRsLeeJV2A7EiqqbTSx1Tgtz8GkaAzaCIVqG7dFnGb7wJlNvhBg4yJmFuExS7ae+vU3dnxtFDhZDVDQ==")
+            .unwrap();
+        let key_id = b"test-key";
+        let comment = format!("timestamp:1\tfile:cached.artifact\tversion:{version}");
+        let global_signature =
+            signing.sign(&[payload_signature.as_slice(), comment.as_bytes()].concat());
+        let key = STANDARD.encode(format!(
+            "untrusted comment: public synthetic test key\n{}\n",
+            STANDARD
+                .encode([b"Ed".as_slice(), key_id, signing.verifying_key().as_bytes()].concat())
+        ));
+        let signature = STANDARD.encode(format!(
+            "untrusted comment: public synthetic test signature\n{}\ntrusted comment: {comment}\n{}\n",
+            STANDARD.encode([b"ED".as_slice(), key_id, payload_signature.as_slice()].concat()),
+            STANDARD.encode(global_signature.to_bytes())
+        ));
+        verify_artifact(&key, &signature, version, &bytes).unwrap();
         let candidate = Candidate {
-            version: "0.2.0".into(),
+            version: version.into(),
             target: "darwin-aarch64".into(),
-            url: GITHUB_ASSET.into(),
-            signature: wire["signature"].as_str().unwrap().into(),
+            url: GITHUB_ASSET.replace("0.2.0", version),
+            signature,
             file_name: Some("cached.artifact".into()),
             hash: Some(sha256(&bytes)),
             verified: true,
         };
         fs::write(store.root.join("updates/cached.artifact"), bytes).unwrap();
         store
-            .put("update-candidate", "0.2.0", "local", &candidate)
+            .put("update-candidate", version, "local", &candidate)
             .unwrap();
-        (candidate, wire["public_key"].as_str().unwrap().into())
+        (candidate, key)
     }
 
     fn manifest_candidate(cached: &Candidate) -> Candidate {
@@ -939,7 +970,7 @@ mod tests {
                 "verified"
             );
             let retained = reopened
-                .get::<Candidate>("update-candidate", "0.2.0")
+                .get::<Candidate>("update-candidate", &cached.version)
                 .unwrap()
                 .unwrap();
             assert!(retained.verified);
@@ -959,7 +990,7 @@ mod tests {
                 "url" => manifest.url = GITHUB_ASSET.replace("macos", "replacement"),
                 "signature" => manifest.signature = "changed signature".into(),
                 "target" => manifest.target = "windows-x86_64".into(),
-                "version" => manifest.version = "0.3.0".into(),
+                "version" => manifest.version = newer_version(&cached.version),
                 _ => unreachable!(),
             }
             assert_eq!(
@@ -988,7 +1019,7 @@ mod tests {
                 _ => unreachable!(),
             }
             store
-                .put("update-candidate", "0.2.0", "local", &cached)
+                .put("update-candidate", &cached.version, "local", &cached)
                 .unwrap();
             assert_eq!(
                 cache_candidate(&store, manifest_candidate(&cached), &key)
@@ -998,11 +1029,30 @@ mod tests {
                 "{invalid}"
             );
             let saved = store
-                .get::<Candidate>("update-candidate", "0.2.0")
+                .get::<Candidate>("update-candidate", &cached.version)
                 .unwrap()
                 .unwrap();
             assert!(!saved.verified);
             assert!(saved.file_name.is_none());
+        }
+    }
+
+    #[test]
+    fn cached_packages_at_or_below_current_version_are_rejected() {
+        for version in [CURRENT_VERSION, "0.0.0"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(dir.path()).unwrap();
+            let (cached, key) = cached_fixture_version(&store, version);
+            assert!(
+                read_verified_candidate(&store, cached.clone(), &key, version, &cached.target,)
+                    .is_err()
+            );
+            assert_eq!(
+                cache_candidate(&store, manifest_candidate(&cached), &key)
+                    .unwrap()
+                    .status,
+                "available"
+            );
         }
     }
 
