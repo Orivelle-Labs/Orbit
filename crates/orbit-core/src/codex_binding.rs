@@ -749,6 +749,38 @@ mod tests {
     }
 
     #[test]
+    fn public_summary_without_private_route_keeps_evidenced_catalog_fields() {
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/gpt63-astra-compat-v1.json"
+        ))
+        .unwrap();
+        let mut public = contract["model_capabilities"].clone();
+        public.as_object_mut().unwrap().remove("upstream_model");
+        let mut compatible = model("public/customer-alias", "gpt-5.5");
+        compatible.codex_catalog_binding = None;
+        compatible.model_capabilities = crate::model_capabilities::normalize(Some(&public));
+        assert!(
+            compatible
+                .model_capabilities
+                .as_ref()
+                .unwrap()
+                .upstream_model
+                .is_none()
+        );
+        let planned = compile_scope(&scope(&[compatible.clone()]), &compatible.id).unwrap();
+        let output: Value = serde_json::from_slice(planned.catalog().bytes()).unwrap();
+        assert_eq!(output["models"][0]["slug"], compatible.id);
+        assert_eq!(output["models"][0]["context_window"], 272000);
+        assert_eq!(
+            output["models"][0]["input_modalities"],
+            json!(["text", "image", "audio"])
+        );
+        assert_eq!(output["models"][0]["shell_type"], "unified_exec");
+        assert_eq!(output["models"][0]["use_responses_lite"], true);
+        assert!(output["models"][0].get("upstream_model").is_none());
+    }
+
+    #[test]
     fn evidenced_capabilities_project_media_context_and_client_without_guessing_aliases() {
         let contract: Value = serde_json::from_str(include_str!(
             "../../../docs/contracts/gpt63-astra-compat-v1.json"

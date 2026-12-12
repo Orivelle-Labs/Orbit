@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 pub struct ModelCapabilities {
     pub contract: String,
     pub status: String,
-    pub upstream_model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_model: Option<String>,
     pub fixed_efforts: Option<Vec<String>>,
     pub reasoning_modes: Option<Vec<String>>,
     pub service_tiers: Option<Vec<String>>,
@@ -89,9 +90,11 @@ impl ModelCapabilities {
         };
         self.contract == "orivelle.model-capabilities.v1"
             && matches!(self.status.as_str(), "known" | "unknown")
-            && !self.upstream_model.is_empty()
-            && self.upstream_model.len() <= 128
-            && self.upstream_model.bytes().all(|b| b.is_ascii_graphic())
+            && self.upstream_model.as_deref().is_none_or(|model| {
+                !model.is_empty()
+                    && model.len() <= 128
+                    && model.bytes().all(|b| b.is_ascii_graphic())
+            })
             && list(
                 &self.fixed_efforts,
                 &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
@@ -179,6 +182,115 @@ mod tests {
             contract["model_capabilities"]["reasoning_modes"],
             serde_json::json!(["fixed", "persistent"])
         );
+    }
+
+    #[test]
+    fn public_summaries_preserve_capabilities_without_private_route_identity() {
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/gpt63-astra-compat-v1.json"
+        ))
+        .unwrap();
+        let mut value = contract["model_capabilities"].clone();
+        value.as_object_mut().unwrap().remove("upstream_model");
+        value["context"]["codex"]["max_window"] = Value::Null;
+        value["channels"]["codex_oauth"]["native_media"] = serde_json::json!("unknown");
+        value["service_tiers"] = serde_json::json!([]);
+        value["tools"]["clock"] = serde_json::json!(false);
+        value["codex_client"]["supports_reasoning_effort_updates"] = serde_json::json!(false);
+        let model = normalize(Some(&value)).unwrap();
+        assert!(model.known());
+        assert!(model.upstream_model.is_none());
+        assert_eq!(
+            model
+                .context
+                .as_ref()
+                .unwrap()
+                .codex
+                .as_ref()
+                .unwrap()
+                .window,
+            Some(272000)
+        );
+        assert_eq!(
+            model
+                .context
+                .as_ref()
+                .unwrap()
+                .codex
+                .as_ref()
+                .unwrap()
+                .max_window,
+            None
+        );
+        assert!(
+            model
+                .input_modalities
+                .as_ref()
+                .unwrap()
+                .contains(&"audio".to_owned())
+        );
+        assert_eq!(
+            model.codex_client.as_ref().unwrap().use_responses_lite,
+            Some(true)
+        );
+        assert_eq!(
+            model
+                .channels
+                .as_ref()
+                .unwrap()
+                .codex_oauth
+                .as_ref()
+                .unwrap()
+                .native_media
+                .as_deref(),
+            Some("unknown")
+        );
+        assert_eq!(model.service_tiers, Some(vec![]));
+        assert_eq!(model.tools.as_ref().unwrap().clock, Some(false));
+        assert_eq!(
+            model
+                .codex_client
+                .as_ref()
+                .unwrap()
+                .supports_reasoning_effort_updates,
+            Some(false)
+        );
+        assert!(
+            serde_json::to_value(&model)
+                .unwrap()
+                .get("upstream_model")
+                .is_none()
+        );
+
+        value["status"] = serde_json::json!("unknown");
+        let unknown = normalize(Some(&value)).unwrap();
+        assert!(!unknown.known());
+        assert_eq!(unknown.context, model.context);
+        assert_eq!(unknown.input_modalities, model.input_modalities);
+        assert_eq!(unknown.codex_client, model.codex_client);
+    }
+
+    #[test]
+    fn supplied_legacy_route_identity_still_requires_bounded_ascii() {
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/gpt63-astra-compat-v1.json"
+        ))
+        .unwrap();
+        let original = contract["model_capabilities"].clone();
+        assert!(normalize(Some(&original)).unwrap().upstream_model.is_some());
+        for invalid in [
+            "".to_owned(),
+            "x".repeat(129),
+            "private route".to_owned(),
+            "模型".to_owned(),
+        ] {
+            let mut value = original.clone();
+            value["upstream_model"] = serde_json::json!(invalid);
+            assert!(normalize(Some(&value)).is_none());
+        }
+        let mut boundary = original;
+        boundary["upstream_model"] = serde_json::json!("x".repeat(128));
+        assert!(normalize(Some(&boundary)).is_some());
     }
 
     #[test]

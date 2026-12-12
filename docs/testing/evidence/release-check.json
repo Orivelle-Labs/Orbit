@@ -1,0 +1,146 @@
+{
+  "date": "2026-12-12",
+  "timezone": "Asia/Shanghai",
+  "scope": "Remote formal stable release to local develop candidate; local validation only",
+  "baseline": {
+    "tag": "v1.0.17",
+    "remote_tag_object": "f4b479b477766921e2c0ff767e837a42b139ce9d",
+    "commit": "a1d57b3b0f20f74ed5758b9f170ec9d8c2e6e7a6",
+    "local_tag_was_stale_and_unchanged": true
+  },
+  "candidate": {
+    "branch": "develop",
+    "commit": "694f54c256da730516d32688551edce3dc5a88dc",
+    "task_branch": "feature/release-check"
+  },
+  "confirmed_product_blockers": [
+    {
+      "root_cause": "The new optional capability reader required a private upstream route identity. Restoring the existing public catalog privacy boundary would discard every otherwise valid capability summary in Orbit.",
+      "fix": "Make upstream_model optional in Rust and TypeScript; keep strict validation whenever a legacy value is present. Public aliases, independently evidenced capabilities and existing permissions remain authoritative.",
+      "scope": "Coordinated with Panel public catalog allowlist projection; machine Edge declarations keep real route identities."
+    }
+  ],
+  "product_code_changed": true,
+  "reviewed_paths": {
+    "codex_binding_and_catalog": "Declared legacy templates retain old immutable material; current Responses catalogs intersect reasoning permissions and fixed efforts, preserving aliases and distinguishing persistent mode from fixed efforts.",
+    "capability_reader": "Optional public capability objects omit private upstream identity; known/unknown/partial/negative capability evidence remains intact. Present legacy identity retains nonempty bounded ASCII validation and the object remains limited to 16 KiB.",
+    "configuration_transactions": "Existing preview fences, current account/key/node/policy rechecks, dual-file publish recovery and original-byte restore are retained and exercised by the complete Rust group.",
+    "client_target": "Build source versions are independent of installed target capability and signature qualification; saved configuration does not claim runtime load or connectivity.",
+    "ui_and_packaging": "Typed IPC contract, configuration review consumers, test fixture updates, source notice/provenance packaging and production fixture exclusion checked."
+  },
+  "checks": [
+    {
+      "group": "frontend quality, unit, production build",
+      "command": "npm run check",
+      "passed": true,
+      "unit_files": 27,
+      "unit_passed": 320,
+      "log": "npm-check.log"
+    },
+    {
+      "group": "complete macOS build evidence test group",
+      "command": "node --test tests/build/*.test.mjs",
+      "passed": true,
+      "tests_passed": 90,
+      "execution": "Five files in build-tests.log plus updater-proxy.test.mjs in build-proxy-test.log; every tests/build/*.test.mjs included once."
+    },
+    {
+      "group": "complete native core and helper",
+      "command": "cargo test --offline --locked -p orbit-core -p orbit-credential-helper",
+      "passed": true,
+      "core_passed": 414,
+      "helper_passed": 2,
+      "existing_opt_in_ignored": 13,
+      "log": "rust-core-helper.log"
+    },
+    {
+      "group": "desktop native compile",
+      "command": "cargo check --offline --locked -p orivelle-orbit",
+      "passed": true,
+      "log": "rust-tauri-check.log"
+    },
+    {
+      "group": "Rust formatting",
+      "command": "cargo fmt --all -- --check",
+      "passed": true,
+      "log": "rust-format-corrected.log"
+    },
+    {
+      "group": "affected browser files",
+      "command": "npm run test:e2e -- tests/e2e/workflows.spec.ts tests/e2e/images.spec.ts tests/e2e/images-api.spec.ts tests/e2e/menubar-focus.spec.ts --reporter=line",
+      "passed": true,
+      "tests_passed": 41,
+      "log": "browser.log",
+      "synthetic_ipc": true,
+      "native_tauri_app": false
+    },
+    {
+      "group": "final affected native core/helper",
+      "command": "cargo test --offline --locked -p orbit-core -p orbit-credential-helper",
+      "passed": true,
+      "core_passed": 417,
+      "helper_passed": 2,
+      "existing_opt_in_ignored": 13,
+      "log": "public-summary-final-rust.log"
+    },
+    {
+      "group": "final affected frontend quality/unit/build",
+      "command": "npm run check",
+      "passed": true,
+      "unit_files": 27,
+      "unit_passed": 320,
+      "log": "public-summary-npm-check.log"
+    },
+    {
+      "group": "final affected consumer browser files",
+      "command": "npm run test:e2e -- tests/e2e/workflows.spec.ts tests/e2e/images.spec.ts tests/e2e/images-api.spec.ts tests/e2e/menubar-focus.spec.ts --reporter=line",
+      "passed": true,
+      "tests_passed": 41,
+      "log": "public-summary-browser.log",
+      "synthetic_ipc": true,
+      "native_tauri_app": false
+    },
+    {
+      "group": "final desktop compile after Rust DTO change",
+      "command": "cargo check --offline --locked -p orivelle-orbit",
+      "passed": true,
+      "log": "public-summary-final-desktop-check.log"
+    }
+  ],
+  "compatibility_and_upgrade": {
+    "old_panel_optional_field_absence": "Missing model_capabilities stays compatible; summaries without private route identity now preserve all independent capabilities.",
+    "old_explicit_binding": "Unchanged; retained exact 0.163.0-alpha.10.2 template source/hash and optional legacy route metadata guards.",
+    "local_source_upgrade_and_restore": "covered in Rust group",
+    "install_or_updater_implementation_changed": false,
+    "full_install_upgrade_rollback_uninstall_rehearsal": false,
+    "database_migration": "None in Orbit; the optional summary reader accepts the restored Panel public projection."
+  },
+  "tooling": {
+    "node": "24.18.0",
+    "npm": "11.16.0",
+    "rustc_and_cargo": "1.98.0 existing stable",
+    "repository_pinned_rust": "1.97.1 not installed; not executed",
+    "dependencies_installed": false
+  },
+  "historical_attempts_and_warnings": [
+    "Initial formatting command could not find cargo-fmt because the existing stable tool bin was absent from PATH; corrected PATH and the same gate passed without a source change. Both logs retained.",
+    "The existing Rust toolchain rust-objcopy could not load libLLVM.dylib while stripping build-script debug information; Cargo emitted a warning and the desktop check completed successfully. No local toolchain change made.",
+    "Vite emitted its existing advisory about a minified chunk larger than 500 kB; the production build and exclusion gate passed."
+  ],
+  "not_executed": [
+    "Pinned Rust 1.97.1 checks",
+    "Real Windows native application, installer or updater",
+    "Signed formal packaging and installation",
+    "Real Codex/Claude config or system Vault writes",
+    "Real client model-catalog load or paid/real upstream requests",
+    "Production operations"
+  ],
+  "evidence_workspace_directory": "output/release-check/orbit",
+  "evidence_scope": "Source verification and synthetic/local regression do not establish actual client connectivity, Windows native acceptance, or production acceptance.",
+  "formal_new_regressions": [
+    "public_summaries_preserve_capabilities_without_private_route_identity",
+    "supplied_legacy_route_identity_still_requires_bounded_ascii",
+    "public_summary_without_private_route_keeps_evidenced_catalog_fields"
+  ],
+  "source_change_verification": "Final full Rust group includes the synchronized shared public_catalog contract and explicit empty/false capability regressions. Unchanged complete build evidence test group retained; desktop compile rerun after Rust DTO type change."
+}
