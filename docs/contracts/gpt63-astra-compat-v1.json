@@ -394,6 +394,12 @@
     "reconnect_attempts": 0
   },
   "model_capability_semantics": {
+    "public_catalog": {
+      "omitted_fields": ["upstream_model"],
+      "independent_capabilities_remain_available": true,
+      "supplied_identity_if_any_must_still_be_valid": true,
+      "machine_execution_snapshot_requires_actual_upstream_identity": true
+    },
     "status_known_means": "reviewed provenance; each field retains its own evidence state",
     "nullable_lists": [
       "fixed_efforts",

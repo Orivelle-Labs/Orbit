@@ -381,7 +381,7 @@ export type ModelReasoning = {
 export type ModelCapabilities = {
   contract: "orivelle.model-capabilities.v1";
   status: "known" | "unknown";
-  upstream_model: string;
+  upstream_model?: string;
   fixed_efforts: string[] | null;
   reasoning_modes: ("fixed" | "pro" | "persistent")[] | null;
   service_tiers: string[] | null;
