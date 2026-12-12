@@ -501,6 +501,8 @@ pub struct ModelView {
     #[serde(default)]
     pub reasoning: Option<ReasoningPolicyView>,
     #[serde(default)]
+    pub model_capabilities: Option<crate::model_capabilities::ModelCapabilities>,
+    #[serde(default)]
     pub codex_catalog_binding: Option<CodexCatalogBindingView>,
     pub support_status: String,
     pub image_parameters: Option<ImageParameterConstraints>,
@@ -771,7 +773,8 @@ pub struct ClaudeConfigurationTargetView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodexCatalogPreview {
     pub profile_id: String,
-    pub cli_version: String,
+    #[serde(alias = "cli_version")]
+    pub source_cli_version: String,
     pub source_sha256: String,
     pub sha256: String,
     pub scope_revision: String,

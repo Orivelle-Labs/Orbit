@@ -2397,7 +2397,7 @@ impl Service {
                     .codex_configuration_target(&target)
                     .inspect_err(|error| configuration_error = Some(error.clone()))
                     .ok();
-                (receipt, None, Some(snapshot.view()))
+                (receipt, None, Some(snapshot))
             }
             ClientKind::Claude => {
                 let receipt = self
@@ -2513,6 +2513,7 @@ impl Service {
                 capabilities: model.capabilities.clone(),
                 binding: model.codex_catalog_binding.clone(),
                 reasoning: model.reasoning.clone(),
+                model_capabilities: model.model_capabilities.clone(),
             })
             .collect()
     }
@@ -2680,7 +2681,11 @@ impl Service {
             ))?
             .and_then(|value| value.parse::<u64>().ok());
         if context.profile_id != crate::codex_binding::PROFILE_ID
-            || context.source_sha256 != crate::codex_catalog::SOURCE_SHA256
+            || ![
+                crate::codex_catalog::SOURCE_SHA256,
+                crate::codex_catalog::LEGACY_SOURCE_SHA256,
+            ]
+            .contains(&context.source_sha256.as_str())
             || record.view.panel_origin != context.panel_origin
             || record.view.account_id != context.account_id
             || record.installation_id != context.installation_id
@@ -3142,7 +3147,7 @@ impl Service {
             expires_at, can_apply: false,
             can_export_import: false, blocking_reason: None,
             codex_catalog: planned.as_ref().map(|planned| CodexCatalogPreview {
-                profile_id: crate::codex_binding::PROFILE_ID.into(), cli_version: crate::codex_catalog::SUPPORTED_CLI_VERSION.into(),
+                profile_id: crate::codex_binding::PROFILE_ID.into(), source_cli_version: crate::codex_catalog::CATALOG_SOURCE_CLI_VERSION.into(),
                 source_sha256: crate::codex_catalog::SOURCE_SHA256.into(), sha256: planned.catalog().sha256().into(),
                 scope_revision: catalog_context.as_ref().map(|context| context.scope_revision.clone())
                     .unwrap_or_else(|| planned.scope_revision().into()),
@@ -5317,6 +5322,7 @@ fn map_model(value: &Value, revision: &str) -> Result<ModelView> {
             &capabilities,
         ),
         reasoning: crate::codex_binding::normalize_reasoning(value.get("reasoning")),
+        model_capabilities: crate::model_capabilities::normalize(value.get("model_capabilities")),
         id,
         label: text(value, "display_name")?,
         provider_id: text(value, "provider_id")?,
@@ -5336,7 +5342,10 @@ fn map_model(value: &Value, revision: &str) -> Result<ModelView> {
         } else {
             None
         },
-        reasoning_efforts: efforts,
+        reasoning_efforts: efforts
+            .into_iter()
+            .filter(|effort| !matches!(effort.as_str(), "ultra" | "persistent"))
+            .collect(),
         support_status: if constraints.as_ref().is_some_and(|c| c.verified) {
             "verified"
         } else {
@@ -5813,8 +5822,8 @@ mod tests {
         cache.models[0].codex_catalog_binding = Some(CodexCatalogBindingView::Declared {
             verified: false,
             profile_id: crate::codex_binding::PROFILE_ID.into(),
-            cli_version: crate::codex_catalog::SUPPORTED_CLI_VERSION.into(),
-            source_sha256: crate::codex_catalog::SOURCE_SHA256.into(),
+            cli_version: crate::codex_catalog::LEGACY_SOURCE_CLI_VERSION.into(),
+            source_sha256: crate::codex_catalog::LEGACY_SOURCE_SHA256.into(),
             template_slug: "gpt-5.5".into(),
         });
         cache.models[0].reasoning = Some(ReasoningPolicyView {
@@ -6147,7 +6156,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("configuration_target");
-        legacy["runtime"] = json!({"cli_version":crate::codex_catalog::SUPPORTED_CLI_VERSION,"revision":"a".repeat(64)});
+        legacy["runtime"] = json!({"cli_version":crate::codex_catalog::CATALOG_SOURCE_CLI_VERSION,"revision":"a".repeat(64)});
         let decoded: CodexContext = serde_json::from_value(legacy).unwrap();
         assert!(decoded.configuration_target.is_none());
         engine
@@ -6941,6 +6950,119 @@ mod tests {
             std::fs::read(&f.service.paths.codex_config).unwrap(),
             original
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn codex_legacy_source_upgrades_after_restart_and_keeps_the_original_restore_bytes() {
+        let f = policy_fixture(ClientKind::Codex);
+        let original = b"model='personal/model'\nmodel_provider='personal'\n[model_providers.personal]\nbase_url='https://personal.example/v1'\nwire_api='responses'\n";
+        std::fs::write(&f.service.paths.codex_config, original).unwrap();
+        let preview = f.codex_switch_review();
+        f.service
+            .apply_client_config(&preview.id, true, false)
+            .unwrap();
+        let engine = f.service.config_engine();
+        let mut journal = f
+            .service
+            .store
+            .list::<Journal>("journal", None)
+            .unwrap()
+            .into_iter()
+            .find(|journal| {
+                journal.purpose == JournalPurpose::Switch && journal.phase == "committed"
+            })
+            .unwrap();
+        let mut context = engine.codex_context(&journal).unwrap().unwrap();
+        context.source_sha256 = crate::codex_catalog::LEGACY_SOURCE_SHA256.into();
+        // This explicitly bound template still compiles byte-for-byte from the
+        // old source. Remove the new optional field to read an older snapshot.
+        let mut old = serde_json::to_value(&context).unwrap();
+        for model in old["models"].as_array_mut().unwrap() {
+            model.as_object_mut().unwrap().remove("model_capabilities");
+        }
+        let context: CodexContext = serde_json::from_value(old).unwrap();
+        assert!(
+            context
+                .models
+                .iter()
+                .all(|model| model.model_capabilities.is_none())
+        );
+        engine.freeze_codex_context(&mut journal, context).unwrap();
+        let service = Service::new(
+            f.service.store.clone(),
+            f.vault.clone(),
+            f.service.paths.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            service.sync_codex_models(&f.record.view.id).unwrap(),
+            Some((false, 1))
+        );
+        let updated = service
+            .store
+            .list::<Journal>("journal", None)
+            .unwrap()
+            .into_iter()
+            .find(|journal| {
+                journal.purpose == JournalPurpose::Switch && journal.phase == "committed"
+            })
+            .unwrap();
+        assert_eq!(
+            service
+                .config_engine()
+                .codex_context(&updated)
+                .unwrap()
+                .unwrap()
+                .source_sha256,
+            crate::codex_catalog::SOURCE_SHA256
+        );
+
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/gpt63-astra-compat-v1.json"
+        ))
+        .unwrap();
+        let mut cache = service.account_cache(&f.record).unwrap();
+        let model = &mut cache.models[0];
+        model.codex_catalog_binding = None;
+        model.model_capabilities =
+            crate::model_capabilities::normalize(Some(&contract["model_capabilities"]));
+        model.reasoning.as_mut().unwrap().supported_efforts =
+            ["low", "medium", "high", "xhigh", "max"]
+                .map(str::to_owned)
+                .into();
+        model.revision = "evidenced-astra-upgrade".into();
+        cache.catalog_revision = "evidenced-astra-catalog".into();
+        service
+            .store
+            .put(
+                "account-cache",
+                &f.record.view.id,
+                &f.record.view.account_id,
+                &cache,
+            )
+            .unwrap();
+        assert_eq!(
+            service.sync_codex_models(&f.record.view.id).unwrap(),
+            Some((true, 1))
+        );
+        let catalog: Value =
+            serde_json::from_slice(&std::fs::read(service.paths.codex_catalog()).unwrap()).unwrap();
+        assert_eq!(
+            catalog["models"][0]["input_modalities"],
+            json!(["text", "image", "audio"])
+        );
+        let snapshots = service.bootstrap().unwrap().switch_snapshots;
+        assert_eq!(snapshots.len(), 1);
+        let restore = service.preview_restore(&snapshots[0].id).unwrap();
+        service
+            .apply_client_config(&restore.id, true, true)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&service.paths.codex_config).unwrap(),
+            original
+        );
+        assert!(!service.paths.codex_catalog().exists());
     }
 
     #[cfg(not(windows))]
@@ -9267,8 +9389,8 @@ mod tests {
         let mut wire = golden()["models_reply"]["data"][0].clone();
         wire["codex_catalog_binding"] = json!({"state":"declared","verified":false,
             "profile_id":crate::codex_binding::PROFILE_ID,
-            "cli_version":crate::codex_catalog::SUPPORTED_CLI_VERSION,
-            "source_sha256":crate::codex_catalog::SOURCE_SHA256,"template_slug":"gpt-5.5"});
+            "cli_version":crate::codex_catalog::LEGACY_SOURCE_CLI_VERSION,
+            "source_sha256":crate::codex_catalog::LEGACY_SOURCE_SHA256,"template_slug":"gpt-5.5"});
         wire["reasoning"] = json!({"state":"restricted","capability_status":"supported",
             "supported_efforts":["low","medium","high"],"allowed_efforts":["medium","high"],
             "default_effort":"medium","revision":7});

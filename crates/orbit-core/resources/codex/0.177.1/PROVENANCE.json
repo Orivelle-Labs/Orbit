@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "project": "OpenAI Codex",
+  "catalog_source_cli_version": "0.177.1",
+  "source_tag": "rust-v0.177.1",
+  "tag_object_sha": "b27a9f2d7ae5bf3971eb5a2fcec2f567881f6ee1",
+  "source_commit": "68bee04c62461278e97c4b88a9b04770aaa8539b",
+  "materials": [
+    {
+      "path": "models.json",
+      "source_path": "codex-rs/models-manager/models.json",
+      "url": "https://raw.githubusercontent.com/openai/codex/68bee04c62461278e97c4b88a9b04770aaa8539b/codex-rs/models-manager/models.json",
+      "bytes": 667893,
+      "sha256": "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068",
+      "modified": false
+    },
+    {
+      "path": "config.schema.json",
+      "source_path": "codex-rs/core/config.schema.json",
+      "url": "https://raw.githubusercontent.com/openai/codex/68bee04c62461278e97c4b88a9b04770aaa8539b/codex-rs/core/config.schema.json",
+      "bytes": 295816,
+      "sha256": "0b12ffb2a8b29e3e9b9f92f222690fbe92c566d1c122854932ccfd8d62dc2e8f",
+      "modified": false
+    },
+    {
+      "path": "openai_models.rs",
+      "source_path": "codex-rs/protocol/src/openai_models.rs",
+      "url": "https://raw.githubusercontent.com/openai/codex/68bee04c62461278e97c4b88a9b04770aaa8539b/codex-rs/protocol/src/openai_models.rs",
+      "bytes": 100434,
+      "sha256": "d445fa7bbe72b1dc157845eb332163b66e5d279ce4a3d9ed6a21e5f42dd820b5",
+      "modified": false
+    },
+    {
+      "path": "LICENSE",
+      "source_path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/openai/codex/68bee04c62461278e97c4b88a9b04770aaa8539b/LICENSE",
+      "bytes": 10926,
+      "sha256": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+      "modified": false
+    },
+    {
+      "path": "NOTICE",
+      "source_path": "NOTICE",
+      "url": "https://raw.githubusercontent.com/openai/codex/68bee04c62461278e97c4b88a9b04770aaa8539b/NOTICE",
+      "bytes": 242,
+      "sha256": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+      "modified": false
+    }
+  ],
+  "verification": "Exact official source bytes fetched and SHA-256 recorded on 2026-12-12. This bundled source catalog has no gpt-6.3-astra entry. Orbit derives its entry from the separately evidenced Panel model_capabilities contract, without treating an API capability as Codex OAuth wire support.",
+  "runtime": "This version identifies build source only. Configuration admission remains version-independent; installation, configuration saved and model catalog generation do not establish which executable is running, loaded or connected.",
+  "legacy": "The 0.163.0-alpha.10.2 catalog and its immutable provenance remain for explicit old bindings and authenticated restore snapshots. The profile namespace remains stable.",
+  "maintenance": "Keep source materials immutable. Review a new schema/catalog pin explicitly; never select latest dynamically."
+}

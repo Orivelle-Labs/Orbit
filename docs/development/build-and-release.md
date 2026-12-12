@@ -75,7 +75,7 @@ macOS 候选 ZIP 位于 `runtime/candidates/`，检查 `.app` 标识、版本、
 
 ### 随包许可证
 
-[Tauri 资源清单](../../src-tauri/tauri.conf.json)显式带入 5 个声明与来源文件，合计 25,510 字节：Orbit 的 `LICENSE`/`NOTICE`，以及固定版本 Codex 的 `LICENSE`/`NOTICE`/`PROVENANCE.json`。没有通过这份清单打包完整 Codex、Claude Desktop 或开发依赖目录。Codex 的模型目录实际由 [codex_catalog.rs](../../crates/orbit-core/src/codex_catalog.rs)嵌入程序，因此保留对应 Apache-2.0 许可及声明有实际来源依据；[第 4 条](https://www.apache.org/licenses/LICENSE-2.0)规定了再分发时的许可证和适用归属声明要求。
+[Tauri 资源清单](../../src-tauri/tauri.conf.json)显式带入 8 个声明与来源文件：Orbit 的 `LICENSE`/`NOTICE`，以及 Codex 0.177.1 与 0.163.0-alpha.10.2 各自的 `LICENSE`/`NOTICE`/`PROVENANCE.json`。新来源用于能力驱动的 Responses 目录构建，旧来源仍用于显式旧 binding 与恢复兼容。候选证据以 `catalog_source_cli_version` 标识构建源，逐文件记录各自 `source_cli_version`，不把来源版本当作运行中的客户端版本。模型目录由 [codex_catalog.rs](../../crates/orbit-core/src/codex_catalog.rs)嵌入程序，对应 Apache-2.0 许可和声明随包保留；[第 4 条](https://www.apache.org/licenses/LICENSE-2.0)规定了再分发时的许可证和适用归属声明要求。
 
 Codex 原始 `NOTICE` 中的 Ratatui 归属行来自上游完整声明，不代表 Orbit 打包了 Ratatui 终端软件；当前按来源摘要保留上游文件原样，候选检查会核对其字节。`PROVENANCE.json` 是来源追踪资料，独立于许可证正文。许可证文件的存在也不能代替对其他实际分发依赖各自许可要求的检查。
 

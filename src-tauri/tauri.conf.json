@@ -17,7 +17,10 @@
         "title": "Orivelle Orbit",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 18, "y": 23 },
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 23
+        },
         "width": 1120,
         "height": 780,
         "minWidth": 640,
@@ -47,9 +50,18 @@
       "minimumSystemVersion": "15.0",
       "dmg": {
         "background": "dmg/background.png",
-        "windowSize": { "width": 660, "height": 420 },
-        "appPosition": { "x": 180, "y": 200 },
-        "applicationFolderPosition": { "x": 480, "y": 200 }
+        "windowSize": {
+          "width": 660,
+          "height": 420
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 200
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 200
+        }
       }
     },
     "windows": {
@@ -63,7 +75,10 @@
       "../NOTICE": "licenses/orbit/NOTICE",
       "../crates/orbit-core/resources/codex/0.163.0-alpha.10.2/LICENSE": "licenses/codex/0.163.0-alpha.10.2/LICENSE",
       "../crates/orbit-core/resources/codex/0.163.0-alpha.10.2/NOTICE": "licenses/codex/0.163.0-alpha.10.2/NOTICE",
-      "../crates/orbit-core/resources/codex/0.163.0-alpha.10.2/PROVENANCE.json": "licenses/codex/0.163.0-alpha.10.2/PROVENANCE.json"
+      "../crates/orbit-core/resources/codex/0.163.0-alpha.10.2/PROVENANCE.json": "licenses/codex/0.163.0-alpha.10.2/PROVENANCE.json",
+      "../crates/orbit-core/resources/codex/0.177.1/LICENSE": "licenses/codex/0.177.1/LICENSE",
+      "../crates/orbit-core/resources/codex/0.177.1/NOTICE": "licenses/codex/0.177.1/NOTICE",
+      "../crates/orbit-core/resources/codex/0.177.1/PROVENANCE.json": "licenses/codex/0.177.1/PROVENANCE.json"
     }
   },
   "plugins": {

@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-12",
+  "scope": "local synthetic/source verification only",
+  "repository": "Orbit",
+  "baseline": "72ef7b7f6eff81e56e0019377680e19de1f499f3",
+  "branch": "feature/gpt63-astra-compat",
+  "host": "macOS arm64",
+  "toolchain": {
+    "rustc": "1.98.0",
+    "cargo": "1.98.0",
+    "locked_native_release_toolchain": "1.97.1",
+    "locked_native_release_toolchain_used": false,
+    "installed_dependencies": false,
+    "cargo_offline_locked": true,
+    "cargo_home": "runtime/cargo-home",
+    "cargo_target_dir": "runtime/target-gpt63",
+    "tmpdir": "runtime/tmp"
+  },
+  "catalog_source": {
+    "cli_version": "0.177.1",
+    "source_commit": "68bee04c62461278e97c4b88a9b04770aaa8539b",
+    "catalog_sha256": "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068",
+    "schema_sha256": "0b12ffb2a8b29e3e9b9f92f222690fbe92c566d1c122854932ccfd8d62dc2e8f",
+    "legacy_source_retained": true,
+    "runtime_assertion": false
+  },
+  "checks": [
+    {
+      "command": "npm run check",
+      "passed": true,
+      "unit_test_files": 27,
+      "unit_tests": 320,
+      "includes": [
+        "prettier",
+        "eslint",
+        "vue-tsc",
+        "vitest",
+        "vite build",
+        "production fixture exclusion"
+      ]
+    },
+    {
+      "command": "cargo test --offline --locked -p orbit-core -p orbit-credential-helper",
+      "passed": true,
+      "core_passed": 412,
+      "helper_passed": 2,
+      "ignored": 13,
+      "log": "runtime/logs/gpt63-rust-tests.log",
+      "network": "loopback synthetic fixtures only; sandbox escalation needed for listener permissions"
+    },
+    {
+      "command": "cargo test --offline --locked -p orbit-core --lib codex_",
+      "passed": true,
+      "passed_tests": 54,
+      "coverage": [
+        "authorized Responses aliases",
+        "fixed efforts and current restrictions",
+        "separate persistent/client options",
+        "API versus Codex contexts",
+        "native audio capability projection",
+        "nullable unknown channel tools",
+        "legacy explicit bindings",
+        "old snapshot read and source upgrade after restart",
+        "background directory synchronization",
+        "cancel access restores original bytes",
+        "late policy/key/model/node changes",
+        "partial pair recovery"
+      ]
+    },
+    {
+      "command": "cargo check --offline --locked -p orivelle-orbit",
+      "passed": true
+    },
+    {
+      "command": "node --test tests/build/macos-candidate.test.mjs",
+      "passed": true,
+      "passed_tests": 10
+    },
+    {
+      "command": "cargo fmt --all -- --check",
+      "passed": true
+    },
+    {
+      "command": "git diff --check",
+      "passed": true
+    },
+    {
+      "command": "immutable source/provenance SHA-256 verification",
+      "passed": true,
+      "files": 5
+    },
+    {
+      "command": "cargo build --offline --locked -p orbit-credential-helper --features system-integration",
+      "passed": true
+    },
+    {
+      "command": "cargo check --offline --locked -p orivelle-orbit --features system-integration",
+      "passed": true,
+      "helper": "runtime/target-gpt63/debug/orbit-credential-helper"
+    },
+    {
+      "command": "cargo test --offline --locked -p orbit-core --lib evidenced_capabilities_project_media_context_and_client_without_guessing_aliases",
+      "passed": true,
+      "purpose": "Final nullable Panel tools and conflicting fixed-effort declarations regression"
+    }
+  ],
+  "real_upstream_verified": false,
+  "production_accessed": false,
+  "real_codex_configuration_modified": false,
+  "real_client_loaded_or_connected_verified": false,
+  "windows_native_executed": false,
+  "real_acceptance_steps": "See docs/testing/validation.md and docs/contracts/gpt63-astra-compat-v1.md. A separate authorization is required for a real OAuth/API test; API evidence does not establish OAuth wire support."
+}

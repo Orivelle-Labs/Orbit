@@ -15,9 +15,13 @@ use std::{
     io::{self, Write},
 };
 
-pub const SUPPORTED_CLI_VERSION: &str = "0.163.0-alpha.10.2";
-pub const SOURCE_COMMIT: &str = "4ebc485ca321243727539187169425fcf972f2c4";
-pub const SOURCE_SHA256: &str = "943ca7fe1d19ed019054158303f0dbbd80b3bef43b3aa425a71aa7cb3fb52c2b";
+/// Build materials only. These values never qualify a running client.
+pub const CATALOG_SOURCE_CLI_VERSION: &str = "0.177.1";
+pub const SOURCE_COMMIT: &str = "68bee04c62461278e97c4b88a9b04770aaa8539b";
+pub const SOURCE_SHA256: &str = "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068";
+pub const LEGACY_SOURCE_CLI_VERSION: &str = "0.163.0-alpha.10.2";
+pub const LEGACY_SOURCE_SHA256: &str =
+    "943ca7fe1d19ed019054158303f0dbbd80b3bef43b3aa425a71aa7cb3fb52c2b";
 pub const MAX_AUTHORIZED_ALIASES: usize = 256;
 pub const MAX_MODELS: usize = 64;
 pub const MAX_ALIAS_BYTES: usize = 128;
@@ -25,7 +29,8 @@ pub const MAX_DEPENDENCIES: usize = 256;
 pub const MAX_REASONING_EFFORTS: usize = 16;
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const MAX_SOURCE_BYTES: usize = 1024 * 1024;
-const SOURCE: &[u8] = include_bytes!("../resources/codex/0.163.0-alpha.10.2/models.json");
+const SOURCE: &[u8] = include_bytes!("../resources/codex/0.177.1/models.json");
+const LEGACY_SOURCE: &[u8] = include_bytes!("../resources/codex/0.163.0-alpha.10.2/models.json");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelPurpose {
@@ -50,6 +55,7 @@ pub(crate) struct ResponsesModel<'a> {
     pub vision: bool,
     pub efforts: &'a [&'a str],
     pub default_effort: Option<&'a str>,
+    pub capabilities: Option<&'a crate::model_capabilities::ModelCapabilities>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -61,11 +67,13 @@ pub struct ModelMapping<'a> {
     /// Explicit dependencies, each backed by an authorized Auxiliary mapping.
     pub auxiliary_aliases: &'a [&'a str],
     pub reasoning: Option<ReasoningConstraint<'a>>,
+    /// Old explicit declarations retain their exact reviewed template source.
+    pub legacy_source: bool,
 }
 
 #[derive(Debug)]
 pub struct CatalogPlan<'a> {
-    pub runtime_cli_version: &'a str,
+    pub source_cli_version: &'a str,
     pub source_sha256: &'a str,
     /// An asserted allowed superset; unused authorized aliases are permitted.
     pub authorized_aliases: &'a [&'a str],
@@ -121,6 +129,8 @@ impl CompiledCatalog {
                 "supports_search_tool",
                 "supports_reasoning_summary_parameter",
                 "supports_reasoning_summaries",
+                "use_responses_lite",
+                "supports_reasoning_effort_updates",
             ] {
                 entry.insert(field.into(), false.into());
             }
@@ -147,6 +157,49 @@ impl CompiledCatalog {
                     .map(|effort| serde_json::json!({"effort": effort, "description": effort}))
                     .collect(),
             );
+            if let Some(capabilities) = model.capabilities.filter(|c| c.known()) {
+                // The API window and Codex window have different semantics.
+                if let Some(context) = &capabilities.context.codex {
+                    entry.insert("context_window".into(), context.window.into());
+                    entry.insert("max_context_window".into(), context.max_window.into());
+                    entry.insert(
+                        "effective_context_window_percent".into(),
+                        context.effective_percent.into(),
+                    );
+                }
+                if !capabilities.input_modalities.is_empty() {
+                    entry.insert(
+                        "input_modalities".into(),
+                        serde_json::json!(capabilities.input_modalities),
+                    );
+                }
+                if let Some(client) = &capabilities.codex_client {
+                    if let Some(shell) = &client.shell_type {
+                        entry.insert("shell_type".into(), shell.clone().into());
+                    }
+                    if let Some(lite) = client.use_responses_lite {
+                        entry.insert("use_responses_lite".into(), lite.into());
+                    }
+                    if let Some(updates) = client.supports_reasoning_effort_updates {
+                        entry.insert("supports_reasoning_effort_updates".into(), updates.into());
+                    }
+                }
+                if capabilities
+                    .service_tiers
+                    .iter()
+                    .any(|tier| matches!(tier.as_str(), "fast" | "priority"))
+                {
+                    entry.insert("additional_speed_tiers".into(), serde_json::json!(["fast"]));
+                    entry.insert(
+                        "service_tiers".into(),
+                        serde_json::json!([{
+                            "id":"priority", "name":"Fast", "description":"Fast processing"
+                        }]),
+                    );
+                }
+                // Persistent is a separate request mode. It is intentionally
+                // absent from fixed efforts, including when API support is known.
+            }
         }
         self.bytes = serialize_bounded(&document)?;
         self.sha256 = sha256(&self.bytes);
@@ -176,7 +229,7 @@ impl CompiledCatalog {
 
 /// Compile a catalog without I/O. Unknown versions and source hashes fail closed.
 pub fn compile(plan: &CatalogPlan<'_>) -> Result<CompiledCatalog> {
-    if plan.runtime_cli_version != SUPPORTED_CLI_VERSION {
+    if plan.source_cli_version != CATALOG_SOURCE_CLI_VERSION {
         return Err(fail("codex_catalog_version_unverified"));
     }
     if plan.source_sha256 != SOURCE_SHA256 {
@@ -192,6 +245,13 @@ fn source_document() -> Result<Value> {
     serde_json::from_slice(SOURCE).map_err(|_| fail("codex_catalog_source_unverified"))
 }
 
+fn legacy_source_document() -> Result<Value> {
+    if LEGACY_SOURCE.len() > MAX_SOURCE_BYTES || sha256(LEGACY_SOURCE) != LEGACY_SOURCE_SHA256 {
+        return Err(fail("codex_catalog_source_unverified"));
+    }
+    serde_json::from_slice(LEGACY_SOURCE).map_err(|_| fail("codex_catalog_source_unverified"))
+}
+
 /// Choose a setting Orbit will explicitly write, without asserting an upstream
 /// implicit default. Every choice must exist in both the template and policy.
 pub(crate) fn configured_default(
@@ -199,7 +259,7 @@ pub(crate) fn configured_default(
     allowed: &[&str],
     preferred: Option<&str>,
 ) -> Result<String> {
-    let document = source_document()?;
+    let document = legacy_source_document()?;
     let model = document["models"]
         .as_array()
         .and_then(|models| models.iter().find(|model| model["slug"] == template))
@@ -423,6 +483,18 @@ fn compile_document(plan: &CatalogPlan<'_>, mut document: Value) -> Result<Compi
             return Err(fail("codex_catalog_source_unverified"));
         }
     }
+    let legacy_document = if plan.mappings.iter().any(|mapping| mapping.legacy_source) {
+        Some(legacy_source_document()?)
+    } else {
+        None
+    };
+    let legacy_templates: BTreeMap<_, _> = legacy_document
+        .as_ref()
+        .and_then(|doc| doc["models"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|model| Some((model["slug"].as_str()?, model.as_object()?)))
+        .collect();
     let mut visited = BTreeSet::new();
     for mapping in plan
         .mappings
@@ -438,10 +510,15 @@ fn compile_document(plan: &CatalogPlan<'_>, mut document: Value) -> Result<Compi
     let mut main_aliases = Vec::new();
     let mut auxiliary_aliases = Vec::new();
     for mapping in plan.mappings {
-        let template = templates
+        let selected_templates = if mapping.legacy_source {
+            &legacy_templates
+        } else {
+            &templates
+        };
+        let template = selected_templates
             .get(mapping.template_slug)
             .ok_or_else(|| fail("codex_catalog_template_unavailable"))?;
-        check_template_dependencies(template, mapping, &mappings, &templates)?;
+        check_template_dependencies(template, mapping, &mappings, selected_templates)?;
         let mut output = (*template).clone();
         let visibility = output
             .get("visibility")
@@ -509,7 +586,15 @@ mod tests {
     use serde_json::json;
 
     fn source() -> Value {
-        serde_json::from_slice(SOURCE).unwrap()
+        let mut source: Value = serde_json::from_slice(SOURCE).unwrap();
+        // Mutation fixtures use this template first, independent of upstream ordering.
+        let models = source["models"].as_array_mut().unwrap();
+        let index = models
+            .iter()
+            .position(|model| model["slug"] == "gpt-6-astra")
+            .unwrap();
+        models.swap(0, index);
+        source
     }
 
     fn main<'a>(alias: &'a str, template_slug: &'a str) -> ModelMapping<'a> {
@@ -520,6 +605,7 @@ mod tests {
             purpose: ModelPurpose::Main,
             auxiliary_aliases: &[],
             reasoning: None,
+            legacy_source: false,
         }
     }
 
@@ -528,7 +614,7 @@ mod tests {
         mappings: &'a [ModelMapping<'a>],
     ) -> CatalogPlan<'a> {
         CatalogPlan {
-            runtime_cli_version: SUPPORTED_CLI_VERSION,
+            source_cli_version: CATALOG_SOURCE_CLI_VERSION,
             source_sha256: SOURCE_SHA256,
             authorized_aliases,
             mappings,
@@ -594,9 +680,9 @@ mod tests {
     fn unknown_version_and_mismatched_source_fail_closed() {
         let mappings = [main("orbit-main", "gpt-6.1-sol")];
         let mut plan = plan(&["orbit-main"], &mappings);
-        plan.runtime_cli_version = "0.163.0-alpha.10.3";
+        plan.source_cli_version = "0.163.0-alpha.10.3";
         assert_code(&plan, "codex_catalog_version_unverified");
-        plan.runtime_cli_version = SUPPORTED_CLI_VERSION;
+        plan.source_cli_version = CATALOG_SOURCE_CLI_VERSION;
         plan.source_sha256 = "943ca7fe";
         assert_code(&plan, "codex_catalog_source_unverified");
     }
@@ -662,7 +748,13 @@ mod tests {
         let mappings = [root, auxiliary];
         let compiled = compile(&plan(&["orbit-main", "aux"], &mappings)).unwrap();
         let output: Value = serde_json::from_slice(compiled.bytes()).unwrap();
-        let mut expected = source()["models"][3].clone();
+        let mut expected = source()["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["slug"] == "gpt-6-luna")
+            .unwrap()
+            .clone();
         expected["slug"] = "aux".into();
         expected["upgrade"] = Value::Null;
         expected["visibility"] = "hide".into();
