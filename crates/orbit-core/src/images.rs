@@ -264,10 +264,20 @@ pub fn ensure_disk_budget(store: &Store, new_bytes: u64) -> Result<()> {
     }
     Ok(())
 }
-/// A paid request needs some free space. The exact result size is only known at staging.
-pub(crate) fn ensure_image_output_space(store: &Store) -> Result<()> {
-    let _files = store.image_files_lock()?;
-    ensure_disk_budget(store, 1)
+/// Estimate compressed output at one byte per pixel, using the workbench's
+/// initial custom size for auto. The real encoded size is checked at staging.
+pub(crate) fn estimated_output_bytes(parameters: &ImageParameters) -> u64 {
+    let pixels = parameters
+        .size
+        .as_deref()
+        .and_then(|size| size.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .map(|(w, h)| u64::from(w) * u64::from(h))
+        .unwrap_or(1536 * 864);
+    let count = u64::from(parameters.n.unwrap_or(1).max(1));
+    // Each image is bounded separately and all results share one base64 response.
+    (pixels.min(MAX_IMAGE_BYTES) * count).min(MAX_RESPONSE_BYTES / 4 * 3)
 }
 pub fn save_preview(store: &Store, id: &str, bytes: &[u8]) -> Result<Option<String>> {
     let _files = store.image_files_lock()?;
@@ -1011,6 +1021,19 @@ fn verified_save_manifest(store: &Store, snapshot: &TaskSnapshot) -> Result<Opti
     }
     Ok(Some(manifest))
 }
+/// Call with image_files locked. A previous attempt may already have staged
+/// part of this set, in which case disk_usage accounts for those files.
+pub(crate) fn unstaged_bytes(store: &Store, images: &[ReceivedImage]) -> u64 {
+    images
+        .iter()
+        .filter(|image| {
+            let name = format!("{}.{}", image.id, image.info.extension);
+            !store.root.join("pending-save").join(&name).exists()
+                && !store.root.join("images").join(&name).exists()
+        })
+        .map(|image| image.bytes.len() as u64)
+        .sum()
+}
 /// This is local result material only. There is no endpoint or mechanism to fetch it again.
 pub fn stage_received(
     store: &Store,
@@ -1038,14 +1061,6 @@ pub fn stage_received(
     if out.is_empty() || out.len() > snapshot.maximum_results as usize {
         return Err(fail("invalid_image_response"));
     }
-    let total = out
-        .iter()
-        .filter(|i| {
-            !store.root.join("pending-save").join(&i.file_name).exists()
-                && !store.root.join("images").join(&i.file_name).exists()
-        })
-        .map(|i| i.bytes)
-        .sum();
     // Persist the complete observed result set before writing its first binary file.
     store.put(
         "local-save-manifest",
@@ -1059,7 +1074,7 @@ pub fn stage_received(
             images: out.clone(),
         },
     )?;
-    ensure_disk_budget(store, total)?;
+    ensure_disk_budget(store, unstaged_bytes(store, images))?;
     out.clear();
     for image in images {
         validate_uuid_image(&image.id)?;

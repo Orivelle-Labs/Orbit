@@ -124,7 +124,7 @@ describe("declared static image parameters", () => {
     expect(failure.message).not.toMatch(/SYNTHETIC|已发送|待确认/);
   });
   it.each([
-    ["image_disk_limit", "提高存储上限"],
+    ["image_disk_limit", "预计剩余空间不足"],
     ["local_save_failed", "本地保存失败"],
     ["local_result_incomplete", "无法重试保存"],
   ])(

@@ -1,6 +1,9 @@
 use super::*;
 use std::fs;
 
+const LIMIT: u64 = 32 * 1024 * 1024;
+const AUTO_BYTES: u64 = 1536 * 864;
+
 fn ready() -> (tempfile::TempDir, Arc<Service>, ConnectionRecord) {
     let (dir, service, _vault, mut record, installation) = setup();
     service
@@ -26,7 +29,6 @@ fn restart(service: Arc<Service>) -> Arc<Service> {
 }
 
 fn fill_budget(service: &Service, free: u64) -> PathBuf {
-    const LIMIT: u64 = 32 * 1024 * 1024;
     service
         .update_settings(json!({"image_disk_limit_bytes": LIMIT}))
         .unwrap();
@@ -47,7 +49,7 @@ fn queued(service: &Service, record: &ConnectionRecord) -> TaskSnapshot {
 }
 
 #[tokio::test]
-async fn full_budget_blocks_admission_and_the_last_check_before_sending() {
+async fn insufficient_space_blocks_admission_and_the_last_check_before_sending() {
     let (_dir, service, record) = ready();
     service
         .http
@@ -59,18 +61,21 @@ async fn full_budget_blocks_admission_and_the_last_check_before_sending() {
         .into_iter()
         .find(|model| model.category == "image")
         .unwrap();
-    let path = fill_budget(&service, 0);
-    let error = service
-        .create_image_task(
-            &record.view.id,
-            record.view.revision,
-            &model.id,
-            "synthetic".into(),
-            ImageParameters::default(),
-            vec![],
-        )
-        .unwrap_err();
-    assert_eq!(error.code, "image_disk_limit");
+    for remaining in [0, 1, AUTO_BYTES - 1] {
+        let path = fill_budget(&service, remaining);
+        let error = service
+            .create_image_task(
+                &record.view.id,
+                record.view.revision,
+                &model.id,
+                "synthetic".into(),
+                ImageParameters::default(),
+                vec![],
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "image_disk_limit");
+        fs::remove_file(path).unwrap();
+    }
     assert!(
         service
             .store
@@ -86,24 +91,121 @@ async fn full_budget_blocks_admission_and_the_last_check_before_sending() {
             .is_empty()
     );
 
-    fs::remove_file(path).unwrap();
-    let snapshot = queued(&service, &record);
-    fill_budget(&service, 0);
-    let id = snapshot.task.id.clone();
-    service.clone().execute_image(snapshot).await;
-    let task = service.scoped_task(&id).unwrap().task;
-    assert_eq!(task.state, "failed");
-    assert_eq!(task.error.unwrap().code, "image_disk_limit");
-    assert!(task.request_id.is_none());
-    assert!(!task.local_save_available);
+    for remaining in [0, 1, AUTO_BYTES - 1] {
+        let snapshot = queued(&service, &record);
+        let path = fill_budget(&service, remaining);
+        let id = snapshot.task.id.clone();
+        service.clone().execute_image(snapshot).await;
+        let task = service.scoped_task(&id).unwrap().task;
+        assert_eq!(task.state, "failed");
+        assert_eq!(task.error.unwrap().code, "image_disk_limit");
+        assert!(task.request_id.is_none());
+        assert!(!task.local_save_available);
+        fs::remove_file(path).unwrap();
+    }
     assert!(service.begin_maintenance().is_ok());
+}
+
+#[tokio::test]
+async fn parallel_requests_budget_each_requested_output_once_at_admission_and_send() {
+    let (_dir, service, record) = ready();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/contracts/images-api-catalog.json"
+    ))
+    .unwrap();
+    let mut cache = service.account_cache(&record).unwrap();
+    let model = cache
+        .models
+        .iter_mut()
+        .find(|model| model.category == "image")
+        .unwrap();
+    model.image_api_parameters =
+        Some(serde_json::from_value(fixture["models"]["gpt-image-2.6-flare"].clone()).unwrap());
+    let model_id = model.id.clone();
+    service
+        .store
+        .put(
+            "account-cache",
+            &record.view.id,
+            &record.view.account_id,
+            &cache,
+        )
+        .unwrap();
+    let _workers = service
+        .image_workers
+        .clone()
+        .acquire_many_owned(2)
+        .await
+        .unwrap();
+    let admit = |size: &str, n: u8| {
+        service.create_image_task(
+            &record.view.id,
+            record.view.revision,
+            &model_id,
+            "synthetic".into(),
+            ImageParameters {
+                size: Some(size.into()),
+                n: Some(n),
+                ..Default::default()
+            },
+            vec![],
+        )
+    };
+    // The catalog allows ten results. Only two were requested.
+    let pair = 1024 * 1024 * 2;
+    fill_budget(&service, pair - 1);
+    assert_eq!(admit("1024x1024", 2).unwrap_err().code, "image_disk_limit");
+    fill_budget(&service, pair);
+    let first = admit("1024x1024", 2).unwrap();
+    fill_budget(&service, pair + AUTO_BYTES - 1);
+    assert_eq!(admit("auto", 1).unwrap_err().code, "image_disk_limit");
+    fill_budget(&service, pair + AUTO_BYTES);
+    let second = admit("auto", 1).unwrap();
+    let mut first_snapshot = service.scoped_task(&first.id).unwrap();
+    service.claim_image_send(&mut first_snapshot).unwrap();
+    let mut second_snapshot = service.scoped_task(&second.id).unwrap();
+    fill_budget(&service, pair + AUTO_BYTES - 1);
+    assert_eq!(
+        service
+            .claim_image_send(&mut second_snapshot)
+            .unwrap_err()
+            .code,
+        "image_disk_limit"
+    );
+    // Once the first result is staged, only its actual files consume space.
+    first_snapshot.task.state = "saving".into();
+    first_snapshot.task.image_ids = vec![uuid(), uuid()];
+    service.persist_task(&first_snapshot).unwrap();
+    fill_budget(&service, AUTO_BYTES);
+    service.claim_image_send(&mut second_snapshot).unwrap();
+    service.cancel_image_task(&first.id).unwrap();
+    service.cancel_image_task(&second.id).unwrap();
+}
+
+#[test]
+fn estimates_keep_large_outputs_usable_and_respect_the_response_ceiling() {
+    let estimate = |size: &str, n| {
+        images::estimated_output_bytes(&ImageParameters {
+            size: Some(size.into()),
+            n: Some(n),
+            ..Default::default()
+        })
+    };
+    assert_eq!(estimate("auto", 1), AUTO_BYTES);
+    assert_eq!(estimate("3840x2160", 3), 3840 * 2160 * 3);
+    assert!(estimate("3840x2160", 3) < LIMIT);
+    assert_eq!(
+        estimate("3840x2160", 10),
+        images::MAX_RESPONSE_BYTES / 4 * 3
+    );
 }
 
 #[tokio::test]
 async fn memory_only_result_survives_failed_retries_but_cannot_block_updates_after_restart() {
     for reboot in [false, true] {
         let (_dir, service, record) = ready();
-        let path = fill_budget(&service, 1);
+        let path = fill_budget(&service, AUTO_BYTES);
+        let competing_file = path.clone();
         let snapshot = queued(&service, &record);
         let id = snapshot.task.id.clone();
         let bytes = export_png(16, 16, 0);
@@ -114,6 +216,11 @@ async fn memory_only_result_survives_failed_retries_but_cannot_block_updates_aft
         service.http.scripted(Arc::new(move |request| {
             let response = if request.method == Method::POST {
                 count.fetch_add(1, Ordering::SeqCst);
+                // Only consume the remaining space once the request is already in flight.
+                fs::File::create(&competing_file)
+                    .unwrap()
+                    .set_len(LIMIT)
+                    .unwrap();
                 json!({"created": 1, "data": [{"b64_json": encoded}]})
             } else {
                 assert_eq!(request.method, Method::GET);
@@ -140,6 +247,14 @@ async fn memory_only_result_survives_failed_retries_but_cannot_block_updates_aft
         assert_eq!(
             service.begin_maintenance().err().unwrap().code,
             "update_busy"
+        );
+        fill_budget(&service, AUTO_BYTES + bytes.len() as u64 - 1);
+        assert_eq!(
+            service
+                .ensure_image_output_space(&ImageParameters::default(), None)
+                .unwrap_err()
+                .code,
+            "image_disk_limit"
         );
         fs::remove_file(path).unwrap();
         let service = if reboot {

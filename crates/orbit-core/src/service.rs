@@ -4122,21 +4122,7 @@ impl Service {
         if !model.capabilities.iter().any(|c| c == capability) {
             return Err(fail("unsupported_image_model"));
         }
-        let active_tasks = self
-            .store
-            .list::<TaskView>("task", None)?
-            .into_iter()
-            .filter(|t| ["queued", "sending", "waiting", "saving"].contains(&t.state.as_str()))
-            .count();
-        let retained = self
-            .received_memory
-            .lock()
-            .map_err(|_| fail("state_unavailable"))?
-            .len();
-        if active_tasks + retained >= 2 {
-            return Err(fail("image_busy"));
-        }
-        images::ensure_image_output_space(&self.store)?;
+        self.ensure_image_output_space(&parameters, None)?;
         let mut inputs = vec![];
         let mut unique = HashSet::new();
         for input_id in input_ids {
@@ -4591,6 +4577,44 @@ impl Service {
         snapshot.task.local_save_available = false;
         Ok(())
     }
+    /// Called under account_gate at admission and again before sending. Count
+    /// this request once, plus outputs competing for the same local quota.
+    fn ensure_image_output_space(
+        &self,
+        parameters: &ImageParameters,
+        queued_id: Option<&str>,
+    ) -> Result<()> {
+        let tasks = self.store.list::<TaskView>("task", None)?;
+        let retained = self
+            .received_memory
+            .lock()
+            .map_err(|_| fail("state_unavailable"))?;
+        let mut active = retained.len();
+        let mut required = images::estimated_output_bytes(parameters);
+        for task in tasks {
+            if queued_id == Some(task.id.as_str())
+                || retained.contains_key(&task.id)
+                || !["queued", "sending", "waiting", "saving"].contains(&task.state.as_str())
+            {
+                continue;
+            }
+            active += 1;
+            // Once staging has assigned IDs, disk_usage already includes the files.
+            if task.image_ids.is_empty() {
+                required =
+                    required.saturating_add(images::estimated_output_bytes(&task.parameters));
+            }
+        }
+        if queued_id.is_none() && active >= 2 {
+            return Err(fail("image_busy"));
+        }
+        // Keep the same memory -> files lock order as retry_local_save.
+        let _files = self.store.image_files_lock()?;
+        for received in retained.values() {
+            required = required.saturating_add(images::unstaged_bytes(&self.store, received));
+        }
+        images::ensure_disk_budget(&self.store, required)
+    }
     fn claim_image_send(&self, snapshot: &mut TaskSnapshot) -> Result<()> {
         let _gate = self
             .account_gate
@@ -4642,7 +4666,7 @@ impl Service {
             return Err(fail("connection_conflict"));
         }
         // Another result or import can consume the last bytes while this task is queued.
-        images::ensure_image_output_space(&self.store)?;
+        self.ensure_image_output_space(&snapshot.task.parameters, Some(&snapshot.task.id))?;
         snapshot.task.state = "sending".into();
         self.persist_task(snapshot)
     }
