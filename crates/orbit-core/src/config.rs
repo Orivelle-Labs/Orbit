@@ -33,6 +33,8 @@ pub(crate) struct CodexModelInput {
     pub(crate) capabilities: Vec<String>,
     pub(crate) binding: Option<CodexCatalogBindingView>,
     pub(crate) reasoning: Option<ReasoningPolicyView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) model_capabilities: Option<crate::model_capabilities::ModelCapabilities>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CodexContext {

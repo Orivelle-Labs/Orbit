@@ -173,9 +173,9 @@ export function syntheticCodexCatalog(): NonNullable<
 > {
   return {
     profile_id: "codex-cli-0.163.0-alpha.10.2",
-    cli_version: "0.163.0-alpha.10.2",
+    source_cli_version: "0.177.1",
     source_sha256:
-      "943ca7fe1d19ed019054158303f0dbbd80b3bef43b3aa425a71aa7cb3fb52c2b",
+      "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068",
     sha256: "synthetic-catalog-sha256",
     scope_revision: "synthetic-catalog-scope-revision",
     path: "/fixture/codex-model-catalog.json",

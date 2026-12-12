@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+/// Stable encrypted snapshot namespace. This is never a client version gate.
 pub const PROFILE_ID: &str = "codex-cli-0.163.0-alpha.10.2";
 const MAIN_TEMPLATES: [&str; 8] = [
     "gpt-6-astra",
@@ -43,8 +44,8 @@ fn binding_template(binding: &CodexCatalogBindingView) -> Option<&str> {
             source_sha256,
             template_slug,
         } if profile_id == PROFILE_ID
-            && cli_version == codex_catalog::SUPPORTED_CLI_VERSION
-            && source_sha256 == codex_catalog::SOURCE_SHA256
+            && cli_version == codex_catalog::LEGACY_SOURCE_CLI_VERSION
+            && source_sha256 == codex_catalog::LEGACY_SOURCE_SHA256
             && MAIN_TEMPLATES.contains(&template_slug.as_str()) =>
         {
             Some(template_slug)
@@ -66,8 +67,8 @@ pub fn normalize_binding(
         && value["state"] == "declared"
         && value["verified"] == false
         && value["profile_id"] == PROFILE_ID
-        && value["cli_version"] == codex_catalog::SUPPORTED_CLI_VERSION
-        && value["source_sha256"] == codex_catalog::SOURCE_SHA256
+        && value["cli_version"] == codex_catalog::LEGACY_SOURCE_CLI_VERSION
+        && value["source_sha256"] == codex_catalog::LEGACY_SOURCE_SHA256
         && value["template_slug"]
             .as_str()
             .is_some_and(|template| MAIN_TEMPLATES.contains(&template));
@@ -201,6 +202,7 @@ fn effective_efforts(policy: &ReasoningPolicyView) -> Option<Vec<&str>> {
                     .is_none_or(|allowed| allowed.contains(effort))
             })
             .map(String::as_str)
+            .filter(|effort| !matches!(*effort, "persistent" | "ultra"))
             .collect(),
     )
 }
@@ -219,6 +221,7 @@ fn mapping<'a>(
         template_slug: template,
         purpose: ModelPurpose::Main,
         auxiliary_aliases: &[],
+        legacy_source: !responses_compatible,
         reasoning: (!responses_compatible).then_some(ReasoningConstraint {
             allowed_efforts: efforts,
             default_effort: default,
@@ -318,6 +321,16 @@ pub fn compile_scope(scope: &CatalogScope<'_>, selected: &str) -> Result<Planned
                 continue;
             }
             efforts
+                .into_iter()
+                .filter(|effort| {
+                    model
+                        .model_capabilities
+                        .as_ref()
+                        .filter(|capabilities| capabilities.known())
+                        .and_then(|capabilities| capabilities.fixed_efforts.as_ref())
+                        .is_none_or(|efforts| efforts.iter().any(|supported| supported == effort))
+                })
+                .collect::<Vec<_>>()
         } else if responses_compatible {
             // No reasoning declaration means no reasoning parameter or selector.
             vec![]
@@ -327,6 +340,12 @@ pub fn compile_scope(scope: &CatalogScope<'_>, selected: &str) -> Result<Planned
             }
             continue;
         };
+        if responses_compatible && policy.capability_status == "supported" && efforts.is_empty() {
+            if model.id == selected || selected.is_empty() {
+                selected_error = "codex_reasoning_unavailable";
+            }
+            continue;
+        }
         // This is an explicit local setting constrained by both declarations;
         // a missing upstream default does not imply missing model support.
         let default = if responses_compatible {
@@ -364,7 +383,7 @@ pub fn compile_scope(scope: &CatalogScope<'_>, selected: &str) -> Result<Planned
             responses_compatible,
         )];
         let one = codex_catalog::compile(&CatalogPlan {
-            runtime_cli_version: codex_catalog::SUPPORTED_CLI_VERSION,
+            source_cli_version: codex_catalog::CATALOG_SOURCE_CLI_VERSION,
             source_sha256: codex_catalog::SOURCE_SHA256,
             authorized_aliases: &[&model.id],
             mappings: &entry,
@@ -426,11 +445,16 @@ pub fn compile_scope(scope: &CatalogScope<'_>, selected: &str) -> Result<Planned
                 efforts,
                 default_effort: default.as_deref(),
                 vision: *vision,
+                capabilities: scope
+                    .models
+                    .iter()
+                    .find(|m| m.id == *alias)
+                    .and_then(|m| m.model_capabilities.as_ref()),
             },
         )
         .collect();
     let catalog = codex_catalog::compile(&CatalogPlan {
-        runtime_cli_version: codex_catalog::SUPPORTED_CLI_VERSION,
+        source_cli_version: codex_catalog::CATALOG_SOURCE_CLI_VERSION,
         source_sha256: codex_catalog::SOURCE_SHA256,
         authorized_aliases: &authorized,
         mappings: &mappings,
@@ -441,6 +465,7 @@ pub fn compile_scope(scope: &CatalogScope<'_>, selected: &str) -> Result<Planned
         "alias": model.id, "provider_id": model.provider_id,
         "category": model.category, "capabilities": model.capabilities, "revision": model.revision,
         "binding": model.codex_catalog_binding, "reasoning": model.reasoning,
+        "model_capabilities": model.model_capabilities,
     })).collect();
     let scope_revision = sha256(
         &serde_json::to_vec(&(
@@ -466,8 +491,8 @@ mod tests {
 
     fn declaration(template: &str) -> Value {
         json!({"state":"declared","verified":false,"profile_id":PROFILE_ID,
-            "cli_version":codex_catalog::SUPPORTED_CLI_VERSION,
-            "source_sha256":codex_catalog::SOURCE_SHA256,"template_slug":template})
+            "cli_version":codex_catalog::LEGACY_SOURCE_CLI_VERSION,
+            "source_sha256":codex_catalog::LEGACY_SOURCE_SHA256,"template_slug":template})
     }
     fn policy() -> ReasoningPolicyView {
         ReasoningPolicyView {
@@ -493,6 +518,7 @@ mod tests {
             image_pricing: None,
             reasoning_efforts: policy().supported_efforts,
             reasoning: Some(policy()),
+            model_capabilities: None,
             codex_catalog_binding: serde_json::from_value(declaration(template)).unwrap(),
             support_status: "unverified".into(),
             image_parameters: None,
@@ -718,8 +744,114 @@ mod tests {
                 .iter()
                 .map(|level| level["effort"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            ["persistent", "adaptive"]
+            ["adaptive"]
         );
+    }
+
+    #[test]
+    fn evidenced_capabilities_project_media_context_and_client_without_guessing_aliases() {
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/gpt63-astra-compat-v1.json"
+        ))
+        .unwrap();
+        let mut compatible = model("customer/production:model@v3", "gpt-5.5");
+        compatible.codex_catalog_binding = None;
+        compatible.model_capabilities =
+            crate::model_capabilities::normalize(Some(&contract["model_capabilities"]));
+        assert!(compatible.model_capabilities.is_some());
+        let policy = compatible.reasoning.as_mut().unwrap();
+        policy.supported_efforts = [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "persistent",
+            "ultra",
+        ]
+        .map(str::to_owned)
+        .into();
+        let planned = compile_scope(&scope(&[compatible.clone()]), &compatible.id).unwrap();
+        let output: Value = serde_json::from_slice(planned.catalog().bytes()).unwrap();
+        let model = &output["models"][0];
+        assert_eq!(model["slug"], compatible.id);
+        assert_eq!(model["input_modalities"], json!(["text", "image", "audio"]));
+        assert_eq!(model["context_window"], 272000);
+        assert_eq!(model["max_context_window"], 872000);
+        assert_eq!(model["effective_context_window_percent"], 95);
+        assert_eq!(model["shell_type"], "unified_exec");
+        assert_eq!(model["use_responses_lite"], true);
+        assert_eq!(model["supports_reasoning_effort_updates"], true);
+        assert_eq!(model["additional_speed_tiers"], json!(["fast"]));
+        let efforts: Vec<_> = model["supported_reasoning_levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|level| level["effort"].as_str().unwrap())
+            .collect();
+        assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(
+            compatible
+                .model_capabilities
+                .as_ref()
+                .unwrap()
+                .channels
+                .as_ref()
+                .unwrap()
+                .codex_oauth
+                .as_ref()
+                .unwrap()
+                .persistent
+                .as_deref(),
+            Some("unknown")
+        );
+
+        // Channel-level unknown tool support is nullable in Panel's projection.
+        let mut projected = contract["model_capabilities"].clone();
+        projected["reasoning_modes"] = json!(["fixed"]);
+        projected["tools"]["clock"] = Value::Null;
+        projected["tools"]["video_read"] = Value::Null;
+        assert!(crate::model_capabilities::normalize(Some(&projected)).is_some());
+        let mut restricted = compatible.clone();
+        restricted
+            .model_capabilities
+            .as_mut()
+            .unwrap()
+            .fixed_efforts = Some(vec!["low".into()]);
+        restricted.reasoning.as_mut().unwrap().state = "restricted".into();
+        restricted.reasoning.as_mut().unwrap().allowed_efforts = Some(vec!["high".into()]);
+        assert_eq!(code(&[restricted], ""), "codex_reasoning_unavailable");
+
+        // One unknown field must not discard independent media/client facts.
+        // Explicit negatives also survive catalog projection.
+        projected["fixed_efforts"] = Value::Null;
+        projected["context"]["codex"]["max_window"] = Value::Null;
+        projected["input_modalities"] = json!([]);
+        projected["service_tiers"] = json!([]);
+        projected["codex_client"]["use_responses_lite"] = json!(false);
+        let mut partial = compatible.clone();
+        partial.model_capabilities = crate::model_capabilities::normalize(Some(&projected));
+        let partial = compile_scope(&scope(&[partial.clone()]), &partial.id).unwrap();
+        let output: Value = serde_json::from_slice(partial.catalog().bytes()).unwrap();
+        assert_eq!(output["models"][0]["context_window"], 272000);
+        assert!(output["models"][0]["max_context_window"].is_null());
+        assert_eq!(output["models"][0]["input_modalities"], json!([]));
+        assert_eq!(output["models"][0]["additional_speed_tiers"], json!([]));
+        assert_eq!(output["models"][0]["use_responses_lite"], false);
+        assert_eq!(output["models"][0]["shell_type"], "unified_exec");
+
+        // A later declaration revision invalidates catalog scope; missing or
+        // unknown declarations never inherit the official API window or media.
+        compatible.model_capabilities.as_mut().unwrap().status = "unknown".into();
+        let unknown = compile_scope(&scope(&[compatible.clone()]), &compatible.id).unwrap();
+        assert_ne!(unknown.scope_revision(), planned.scope_revision());
+        let output: Value = serde_json::from_slice(unknown.catalog().bytes()).unwrap();
+        assert!(output["models"][0]["context_window"].is_null());
+        assert_eq!(output["models"][0]["input_modalities"], json!(["text"]));
+        assert_eq!(output["models"][0]["use_responses_lite"], false);
+        let mut invalid = contract["model_capabilities"].clone();
+        invalid["fixed_efforts"] = json!(["persistent"]);
+        assert!(crate::model_capabilities::normalize(Some(&invalid)).is_none());
     }
 
     #[test]
@@ -855,7 +987,7 @@ mod tests {
         invalid.codex_catalog_binding = Some(CodexCatalogBindingView::Declared {
             verified: true,
             profile_id: PROFILE_ID.into(),
-            cli_version: codex_catalog::SUPPORTED_CLI_VERSION.into(),
+            cli_version: codex_catalog::CATALOG_SOURCE_CLI_VERSION.into(),
             source_sha256: codex_catalog::SOURCE_SHA256.into(),
             template_slug: "gpt-5.5".into(),
         });

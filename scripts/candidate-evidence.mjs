@@ -3,38 +3,67 @@ import { createReadStream } from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
-export const CODEX_SOURCE_MATERIALS = Object.freeze({
+const codexSourceMaterials = {
   project: "OpenAI Codex",
-  cli_version: "0.163.0-alpha.10.2",
-  source_commit: "4ebc485ca321243727539187169425fcf972f2c4",
+  catalog_source_cli_version: "0.177.1",
+  source_commit: "68bee04c62461278e97c4b88a9b04770aaa8539b",
   catalog_sha256:
-    "943ca7fe1d19ed019054158303f0dbbd80b3bef43b3aa425a71aa7cb3fb52c2b",
+    "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068",
+  files: [
+    {
+      name: "LICENSE",
+      source_cli_version: "0.177.1",
+      bytes: 10926,
+      sha256:
+        "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+      path: "Contents/Resources/licenses/codex/0.177.1/LICENSE",
+    },
+    {
+      name: "NOTICE",
+      source_cli_version: "0.177.1",
+      bytes: 242,
+      sha256:
+        "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+      path: "Contents/Resources/licenses/codex/0.177.1/NOTICE",
+    },
+    {
+      name: "PROVENANCE.json",
+      source_cli_version: "0.177.1",
+      bytes: 2886,
+      sha256:
+        "d53f090108c34af7ff65515df169acb0d46b074215d954e82cb0a3957e0bff1f",
+      path: "Contents/Resources/licenses/codex/0.177.1/PROVENANCE.json",
+    },
+    {
+      name: "LICENSE",
+      source_cli_version: "0.163.0-alpha.10.2",
+      bytes: 10926,
+      sha256:
+        "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
+      path: "Contents/Resources/licenses/codex/0.163.0-alpha.10.2/LICENSE",
+    },
+    {
+      name: "NOTICE",
+      source_cli_version: "0.163.0-alpha.10.2",
+      bytes: 242,
+      sha256:
+        "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
+      path: "Contents/Resources/licenses/codex/0.163.0-alpha.10.2/NOTICE",
+    },
+    {
+      name: "PROVENANCE.json",
+      source_cli_version: "0.163.0-alpha.10.2",
+      bytes: 2557,
+      sha256:
+        "fc8f61f12508b61ae615b069442f86f4efe6c4f8d9f73ca2b39489580f22ea68",
+      path: "Contents/Resources/licenses/codex/0.163.0-alpha.10.2/PROVENANCE.json",
+    },
+  ],
+};
+export const CODEX_SOURCE_MATERIALS = Object.freeze({
+  ...codexSourceMaterials,
   files: Object.freeze(
-    [
-      {
-        name: "LICENSE",
-        bytes: 10926,
-        sha256:
-          "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
-      },
-      {
-        name: "NOTICE",
-        bytes: 242,
-        sha256:
-          "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
-      },
-      {
-        name: "PROVENANCE.json",
-        bytes: 2557,
-        sha256:
-          "fc8f61f12508b61ae615b069442f86f4efe6c4f8d9f73ca2b39489580f22ea68",
-      },
-    ].map((file) =>
-      Object.freeze({
-        ...file,
-        path: `Contents/Resources/licenses/codex/0.163.0-alpha.10.2/${file.name}`,
-      }),
-    ),
+    codexSourceMaterials.files.map((file) => Object.freeze(file)),
   ),
 });
 
@@ -177,7 +206,8 @@ export async function inspectMacApp({
     bytes: totalBytes,
     codex_source_materials: {
       project: CODEX_SOURCE_MATERIALS.project,
-      cli_version: CODEX_SOURCE_MATERIALS.cli_version,
+      catalog_source_cli_version:
+        CODEX_SOURCE_MATERIALS.catalog_source_cli_version,
       source_commit: CODEX_SOURCE_MATERIALS.source_commit,
       catalog_sha256: CODEX_SOURCE_MATERIALS.catalog_sha256,
       files: retained,

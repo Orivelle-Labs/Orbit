@@ -86,3 +86,9 @@ Windows 普通用户入口为 [with-panel-fixture.ps1](../../tests/windows/with-
 ## 结果维护
 
 说明保留必要的源码、环境、替换组件与结论，现存回执直接关联到本页。更新现有主题，清理无继续价值的阶段过程和失效路径；不通过旧稿索引或固定提交查询维持文档可用性。可执行 Panel 夹具继续位于 [tests/acceptance/panel](../../tests/acceptance/panel/)。
+
+## GPT-6.3 Astra 兼容验证
+
+2026-12-12 本机[验证回执](evidence/gpt63-astra-compat-orbit.json)记录前端、核心/辅助、原生源构建与双来源资源检查。使用已安装的 Rust/Cargo 1.98.0 和项目内离线依赖，未执行锁定 1.97.1 的正式候选打包。能力、渠道和价格的核对来源见[共享合同](../contracts/gpt63-astra-compat-v1.md)。Rust 的目录/配置测试覆盖别名保留、五档固定 effort、独立 persistent 状态、Codex 与 API 上下文、原生音频投影、客户端字段、能力变化引发的 scope 失效，以及旧来源快照同步和原始配置恢复。最终增量通过 2 项能力读取及 54 项 Codex 回归，逐字段保留 null、空列表和 false；独立 Pro 声明不会丢失其他能力，也不会给 Astra 增加 Pro 支持。最终 macOS system-integration 开发构建通过，未启动应用。构建脚本测试核对双来源许可证与来源摘要。
+
+合成通过不证明真实 Codex 已载入或上游 OAuth 原生 persistent/音视频可用。真实验收需在单独授权的测试账户上，确认配置加载与所选实际渠道，分别执行固定推理、工具/流式、配置更新、persistent deadline/取消续接、音视频与可信 usage，检查 Panel/Edge 返回的权限和冻结计费证据。

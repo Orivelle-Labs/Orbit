@@ -11,8 +11,6 @@ pub mod clipboard;
 pub mod codex_binding;
 pub mod codex_catalog;
 mod codex_config;
-#[cfg(all(test, target_os = "macos"))]
-mod codex_runtime;
 pub mod config;
 mod dns;
 pub mod dto;
@@ -26,6 +24,7 @@ pub mod images_api;
 pub mod images_stream;
 #[cfg(any(windows, test))]
 mod installed_asar;
+pub mod model_capabilities;
 pub mod network;
 pub(crate) mod policy;
 pub mod runtime_lock;
