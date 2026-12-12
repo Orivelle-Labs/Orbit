@@ -827,7 +827,10 @@ const zh = {
   "images.removeInput": "移除参考图",
   "images.zoom": "放大预览",
   "images.deleteHint": "只删除所选本地图片与历史，不改变服务器记录和费用。",
-  "images.inputLimit": "参考图数量超过当前模型上限，请先移除部分参考图。",
+  "images.inputLimit":
+    "参考图数量超过当前模型上限，请减少所选图片或移除部分参考图。",
+  "images.releaseFailed":
+    "暂时无法清理未使用的图片副本，Orbit 将在下次启动时重试。",
   "meter.input": "输入 token",
   "meter.cachedInput": "缓存输入 token",
   "meter.cacheWrite": "缓存写入 token",
@@ -853,6 +856,11 @@ const zh = {
   "settings.language": "语言",
   "settings.files": "文件与磁盘",
   "settings.disk": "图片磁盘上限",
+  "settings.imageStorage": "本机图片占用",
+  "settings.imageInputs": "参考图与图层",
+  "settings.imageOutputs": "已保存成品",
+  "settings.imagePending": "待保存",
+  "settings.refreshStorage": "刷新磁盘占用",
   "settings.cache": "预览缓存上限",
   "settings.security": "安全存储",
   "settings.securityHint":
@@ -1848,7 +1856,9 @@ const en: Record<keyof typeof zh, string> = {
   "images.deleteHint":
     "Deletes selected local images and history only; server records and billing are unchanged.",
   "images.inputLimit":
-    "Reference count exceeds the selected model limit. Remove some references first.",
+    "This exceeds the model's reference limit. Select fewer images or remove some references.",
+  "images.releaseFailed":
+    "Orbit couldn't remove unused image copies. It will retry on next launch.",
   "meter.input": "Input tokens",
   "meter.cachedInput": "Cached input tokens",
   "meter.cacheWrite": "Cache-write tokens",
@@ -1875,6 +1885,11 @@ const en: Record<keyof typeof zh, string> = {
   "settings.language": "Language",
   "settings.files": "Files and disk",
   "settings.disk": "Image disk limit",
+  "settings.imageStorage": "Local image storage",
+  "settings.imageInputs": "References and layers",
+  "settings.imageOutputs": "Saved results",
+  "settings.imagePending": "Pending saves",
+  "settings.refreshStorage": "Refresh storage usage",
   "settings.cache": "Preview cache limit",
   "settings.security": "Secure storage",
   "settings.securityHint":

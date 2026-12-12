@@ -1,3 +1,4 @@
+mod image_inputs;
 use crate::{
     dto::*,
     error::{Result, fail},
@@ -142,6 +143,7 @@ impl Store {
             tx.execute_batch("CREATE TABLE records(kind TEXT NOT NULL,id TEXT NOT NULL,scope TEXT NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload)),PRIMARY KEY(kind,id)) STRICT; CREATE INDEX records_scope ON records(kind,scope); CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT; PRAGMA user_version=1;").map_err(|_| fail("database_migration_failed"))?;
             tx.commit().map_err(|_| fail("database_migration_failed"))?;
         }
+        image_inputs::initialize(&db)?;
         private_file(&path)?;
         for suffix in ["-wal", "-shm"] {
             let p = root.join(format!("orbit.sqlite3{suffix}"));
@@ -257,6 +259,7 @@ impl Store {
         let mut db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
         let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
         for record in records {
+            image_inputs::claim_draft(&tx, &record.view.id)?;
             let payload =
                 serde_json::to_string(record).map_err(|_| fail("serialization_failed"))?;
             if payload.len() > 4 * 1024 * 1024 {
@@ -285,6 +288,7 @@ impl Store {
         for (kind, value) in [("task", &task), ("task-snapshot", &payload)] {
             tx.execute("INSERT INTO records(kind,id,scope,payload) VALUES(?1,?2,?3,?4) ON CONFLICT(kind,id) DO UPDATE SET scope=excluded.scope,payload=excluded.payload",params![kind,snapshot.task.id,snapshot.task.account_id,value]).map_err(|_|fail("database_unavailable"))?;
         }
+        image_inputs::track_task(&tx, snapshot)?;
         Self::advance(&tx)?;
         tx.commit().map_err(|_| fail("database_unavailable"))
     }

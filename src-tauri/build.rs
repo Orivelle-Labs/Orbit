@@ -27,6 +27,8 @@ fn main() {
         "preview_restore",
         "restore_client_config",
         "select_image_inputs",
+        "release_image_inputs",
+        "image_storage_usage",
         "use_history_as_input",
         "rename_history_image",
         "refresh_image_inputs",

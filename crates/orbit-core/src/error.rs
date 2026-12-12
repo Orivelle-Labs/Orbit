@@ -37,6 +37,7 @@ impl PublicError {
             "image_parameters_unavailable" => "当前服务尚未配置本次所需的高级图片功能。",
             "image_api_pricing_unavailable" => "高级图片销售价格尚未配置完整，请联系管理员。",
             "pricing_unavailable" => "当前参数对应的图片价格尚未配置完整，请调整参数或联系管理员。",
+            "image_input_limit_exceeded" => "所选参考图超过当前可添加的数量。",
             "image_limit_exceeded" => "图片、像素或完整请求超过资源上限。",
             "image_disk_limit" => {
                 "预计剩余空间不足，可能无法保存图片。请清理图片或在设置中提高存储上限。"

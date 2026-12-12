@@ -497,7 +497,13 @@ export type ImageInputsEvent = {
   account_id: string;
   connection_id: string;
   connection_revision: number;
-  inputs: ImageInput[];
+  drop_id: string;
+  count: number;
+};
+export type ImageStorageUsage = {
+  input_bytes: number;
+  output_bytes: number;
+  pending_bytes: number;
 };
 export type ScopedErrorEvent = {
   error: PublicError;
@@ -784,8 +790,22 @@ export interface IpcCommands {
     result: ConfigResult;
   };
   select_image_inputs: {
-    args: { connection_id: string; purpose?: "mask" | "markup" };
+    args: {
+      connection_id: string;
+      expected_revision: number;
+      remaining: number;
+      drop_id?: string;
+      purpose?: "mask" | "markup";
+    };
     result: ImageInput[];
+  };
+  release_image_inputs: {
+    args: { account_id: string; connection_id: string; input_ids: string[] };
+    result: null;
+  };
+  image_storage_usage: {
+    args: Record<string, never>;
+    result: ImageStorageUsage;
   };
   create_image_task: {
     args: {

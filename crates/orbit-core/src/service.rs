@@ -452,6 +452,7 @@ impl Service {
         }
         service.upgrade_claude_display_revision()?;
         service.coordinate_configuration_recovery()?;
+        service.store.recover_image_inputs()?;
         let _ = service.refresh_client_activations();
         Ok(service)
     }
@@ -751,6 +752,11 @@ impl Service {
     fn persist_task(&self, snap: &TaskSnapshot) -> Result<()> {
         self.ensure_mutations_available()?;
         self.store.put_task(snap)?;
+        // A filesystem error must not reverse a committed cancellation or
+        // cause another upstream attempt. Startup retries any orphaned files.
+        if let Err(error) = self.store.collect_task_inputs(snap) {
+            eprintln!("Orbit image input cleanup: {}", error.code);
+        }
         self.image_generation.fetch_add(1, Ordering::Release);
         self.changed();
         Ok(())
@@ -4016,17 +4022,70 @@ impl Service {
             );
         Ok(preview)
     }
+    pub fn image_drop_connection(&self) -> Result<Option<ConnectionView>> {
+        Ok(self
+            .active_record()?
+            .filter(|r| r.session_status == "authenticated")
+            .map(|r| r.view))
+    }
+
     pub fn import_inputs(&self, id: &str, paths: &[PathBuf]) -> Result<Vec<ImageInput>> {
+        self.import_selected_inputs(id, self.record(id)?.view.revision, 16, paths)
+    }
+
+    pub fn import_selected_inputs(
+        &self,
+        id: &str,
+        revision: u64,
+        remaining: usize,
+        paths: &[PathBuf],
+    ) -> Result<Vec<ImageInput>> {
+        if !(1..=16).contains(&remaining) || paths.len() > remaining {
+            return Err(fail("image_input_limit_exceeded"));
+        }
         let _operation = self.begin_mutation()?;
         let _gate = self
             .account_gate
             .lock()
             .map_err(|_| fail("state_unavailable"))?;
         let _permit = self.image_memory_permit()?;
-        let record = self.record(id)?;
-        let record = self.image_preparation_connection(id, record.view.revision)?;
+        let record = self.image_preparation_connection(id, revision)?;
         images::import_inputs(&self.store, paths, &record.view)
     }
+
+    pub fn release_image_inputs(
+        &self,
+        account: &str,
+        connection: &str,
+        input_ids: &[String],
+    ) -> Result<()> {
+        if input_ids.is_empty() || input_ids.len() > 18 {
+            return Err(fail("image_input_limit_exceeded"));
+        }
+        let _operation = self.begin_mutation()?;
+        let _gate = self
+            .account_gate
+            .lock()
+            .map_err(|_| fail("state_unavailable"))?;
+        self.store.release_drafts(account, connection, input_ids)
+    }
+
+    /// Called on final process exit, never when the main window is hidden.
+    /// If the updater or another writer owns the gate, startup handles cleanup.
+    pub fn release_image_drafts_on_exit(&self) {
+        if let Ok(_gate) = self.account_gate.try_lock()
+            && self.ensure_mutations_available().is_ok()
+            && let Err(error) = self.store.release_all_drafts()
+        {
+            eprintln!("Orbit image draft cleanup: {}", error.code);
+        }
+    }
+
+    pub fn image_storage_usage(&self) -> Result<images::ImageStorageUsage> {
+        let _files = self.store.image_files_lock()?;
+        images::storage_usage(&self.store)
+    }
+
     pub fn use_history_as_input(
         &self,
         image_id: &str,
@@ -4476,6 +4535,9 @@ impl Service {
                 .acquire_owned()
                 .await
                 .map_err(|_| fail("image_busy"))?;
+            // A cancellation may release the last reference while this worker
+            // is waiting for the memory permit. Never unlink mid-read.
+            let _files = self.store.image_files_lock()?;
             images::request_bytes(&self.store, snapshot)?
         };
         let mut url = self.http.validate_url(&snapshot.edge_base_url)?;
@@ -5054,7 +5116,6 @@ impl Service {
         if self.image_workers.available_permits() != 2 {
             return Err(fail("image_busy"));
         }
-        let _files = self.store.image_files_lock()?;
         if !confirmed || ids.is_empty() || ids.len() > 100 {
             return Err(fail("confirmation_required"));
         }
@@ -5072,6 +5133,7 @@ impl Service {
             return Err(fail("image_busy"));
         }
         for (image, mut snapshot) in selected {
+            let files = self.store.image_files_lock()?;
             if let Some(name) = self.store.get::<String>("image-file", &image.id)? {
                 let path = images::owned_image_path(&self.store, &name)?;
                 if path.exists() {
@@ -5110,6 +5172,7 @@ impl Service {
                 .ok_or_else(|| fail("task_unavailable"))?;
             snapshot.task = task;
             snapshot.task.image_ids.retain(|id| id != &image.id);
+            drop(files);
             self.persist_task(&snapshot)?; /* Retain safe task metadata; deletion never changes server usage or charges. */
         }
         self.changed();
@@ -5716,6 +5779,7 @@ mod tests {
     mod background_reads;
     #[cfg(not(windows))]
     mod exclusive_native;
+    mod image_inputs;
     mod image_live_demo;
     mod image_pricing;
     mod image_recovery;

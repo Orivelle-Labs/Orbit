@@ -14,6 +14,7 @@ import { t } from "../shared/i18n";
 import OrbitDialog from "../components/OrbitDialog.vue";
 import OrbitIcon from "../components/OrbitIcon.vue";
 import OrbitSelect from "../components/OrbitSelect.vue";
+import ImageStorageUsage from "../components/ImageStorageUsage.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 const store = useOrbitStore();
 const diagnostics = ref<DiagnosticsPreview | null>(null);
@@ -195,6 +196,7 @@ async function downloadUpdate() {
         />
       </div>
       <p class="field-hint">{{ t("settings.diskHint") }}</p>
+      <ImageStorageUsage v-if="store.native && store.initialized" />
     </section>
     <section class="settings-section">
       <div class="settings-section-title">

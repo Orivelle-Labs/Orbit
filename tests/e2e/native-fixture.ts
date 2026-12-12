@@ -6,6 +6,7 @@ import type {
   AuthorizationEvent,
   BootstrapView,
   ImageInput,
+  ImageInputsEvent,
   ModelView,
   UpdateProgress,
   UpdateView,
@@ -25,6 +26,8 @@ export type FixtureControl = {
   lastRequests: Record<string, Record<string, unknown>>;
   pushState: (state: BootstrapView) => void;
   openImageTask: (taskId: string) => void;
+  dropImages: (event: ImageInputsEvent) => void;
+  pauseImagePicker: (paused: boolean) => void;
   pushAuthorization: (event: AuthorizationEvent) => void;
   pushUpdateProgress: (progress: Omit<UpdateProgress, "request_id">) => void;
   finishUpdateDownload: (errorCode?: string) => void;
@@ -87,6 +90,7 @@ export async function fixture(
       const callbacks = new Map<number, (event: unknown) => void>();
       const listeners = new Map<string, Set<number>>();
       let next = 0;
+      let picker: { promise: Promise<void>; resume: () => void } | undefined;
       let download: {
         requestId: string;
         version: string;
@@ -121,6 +125,21 @@ export async function fixture(
         },
         openImageTask(taskId) {
           emit("orbit://open-page", { image_task_id: taskId });
+        },
+        dropImages(payload) {
+          emit("orbit://image-inputs", payload);
+        },
+        pauseImagePicker(paused) {
+          if (paused) {
+            let resume!: () => void;
+            const promise = new Promise<void>((resolve) => {
+              resume = resolve;
+            });
+            picker = { promise, resume };
+          } else {
+            picker?.resume();
+            picker = undefined;
+          }
         },
         pushState(value) {
           current = value;
@@ -304,12 +323,20 @@ export async function fixture(
           }
           if (command === "list_models") return models;
           if (command === "select_image_inputs") {
+            if (picker) await picker.promise;
             const material =
               imageMaterials[request.purpose as "mask" | "markup"];
             return structuredClone(
               request.purpose ? (material ? [material] : []) : imageInputs,
             );
           }
+          if (command === "release_image_inputs") return null;
+          if (command === "image_storage_usage")
+            return {
+              input_bytes: 170,
+              output_bytes: 1048576,
+              pending_bytes: 2048,
+            };
           if (command === "use_history_as_input") {
             const image = current.image_history.find(
               (image) => image.id === request.image_id,
