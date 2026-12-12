@@ -159,19 +159,20 @@ impl CompiledCatalog {
             );
             if let Some(capabilities) = model.capabilities.filter(|c| c.known()) {
                 // The API window and Codex window have different semantics.
-                if let Some(context) = &capabilities.context.codex {
-                    entry.insert("context_window".into(), context.window.into());
-                    entry.insert("max_context_window".into(), context.max_window.into());
-                    entry.insert(
-                        "effective_context_window_percent".into(),
-                        context.effective_percent.into(),
-                    );
+                if let Some(context) = capabilities.context.as_ref().and_then(|c| c.codex.as_ref())
+                {
+                    if let Some(window) = context.window {
+                        entry.insert("context_window".into(), window.into());
+                    }
+                    if let Some(max_window) = context.max_window {
+                        entry.insert("max_context_window".into(), max_window.into());
+                    }
+                    if let Some(percent) = context.effective_percent {
+                        entry.insert("effective_context_window_percent".into(), percent.into());
+                    }
                 }
-                if !capabilities.input_modalities.is_empty() {
-                    entry.insert(
-                        "input_modalities".into(),
-                        serde_json::json!(capabilities.input_modalities),
-                    );
+                if let Some(modalities) = &capabilities.input_modalities {
+                    entry.insert("input_modalities".into(), serde_json::json!(modalities));
                 }
                 if let Some(client) = &capabilities.codex_client {
                     if let Some(shell) = &client.shell_type {
@@ -184,11 +185,11 @@ impl CompiledCatalog {
                         entry.insert("supports_reasoning_effort_updates".into(), updates.into());
                     }
                 }
-                if capabilities
-                    .service_tiers
-                    .iter()
-                    .any(|tier| matches!(tier.as_str(), "fast" | "priority"))
-                {
+                if capabilities.service_tiers.as_ref().is_some_and(|tiers| {
+                    tiers
+                        .iter()
+                        .any(|tier| matches!(tier.as_str(), "fast" | "priority"))
+                }) {
                     entry.insert("additional_speed_tiers".into(), serde_json::json!(["fast"]));
                     entry.insert(
                         "service_tiers".into(),

@@ -327,12 +327,8 @@ pub fn compile_scope(scope: &CatalogScope<'_>, selected: &str) -> Result<Planned
                         .model_capabilities
                         .as_ref()
                         .filter(|capabilities| capabilities.known())
-                        .is_none_or(|capabilities| {
-                            capabilities
-                                .fixed_efforts
-                                .iter()
-                                .any(|supported| supported == effort)
-                        })
+                        .and_then(|capabilities| capabilities.fixed_efforts.as_ref())
+                        .is_none_or(|efforts| efforts.iter().any(|supported| supported == effort))
                 })
                 .collect::<Vec<_>>()
         } else if responses_compatible {
@@ -800,9 +796,14 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .channels
+                .as_ref()
+                .unwrap()
                 .codex_oauth
-                .persistent,
-            "unknown"
+                .as_ref()
+                .unwrap()
+                .persistent
+                .as_deref(),
+            Some("unknown")
         );
 
         // Channel-level unknown tool support is nullable in Panel's projection.
@@ -816,10 +817,28 @@ mod tests {
             .model_capabilities
             .as_mut()
             .unwrap()
-            .fixed_efforts = vec!["low".into()];
+            .fixed_efforts = Some(vec!["low".into()]);
         restricted.reasoning.as_mut().unwrap().state = "restricted".into();
         restricted.reasoning.as_mut().unwrap().allowed_efforts = Some(vec!["high".into()]);
         assert_eq!(code(&[restricted], ""), "codex_reasoning_unavailable");
+
+        // One unknown field must not discard independent media/client facts.
+        // Explicit negatives also survive catalog projection.
+        projected["fixed_efforts"] = Value::Null;
+        projected["context"]["codex"]["max_window"] = Value::Null;
+        projected["input_modalities"] = json!([]);
+        projected["service_tiers"] = json!([]);
+        projected["codex_client"]["use_responses_lite"] = json!(false);
+        let mut partial = compatible.clone();
+        partial.model_capabilities = crate::model_capabilities::normalize(Some(&projected));
+        let partial = compile_scope(&scope(&[partial.clone()]), &partial.id).unwrap();
+        let output: Value = serde_json::from_slice(partial.catalog().bytes()).unwrap();
+        assert_eq!(output["models"][0]["context_window"], 272000);
+        assert!(output["models"][0]["max_context_window"].is_null());
+        assert_eq!(output["models"][0]["input_modalities"], json!([]));
+        assert_eq!(output["models"][0]["additional_speed_tiers"], json!([]));
+        assert_eq!(output["models"][0]["use_responses_lite"], false);
+        assert_eq!(output["models"][0]["shell_type"], "unified_exec");
 
         // A later declaration revision invalidates catalog scope; missing or
         // unknown declarations never inherit the official API window or media.

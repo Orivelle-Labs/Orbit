@@ -8,13 +8,13 @@ pub struct ModelCapabilities {
     pub contract: String,
     pub status: String,
     pub upstream_model: String,
-    pub fixed_efforts: Vec<String>,
-    pub reasoning_modes: Vec<String>,
-    pub service_tiers: Vec<String>,
-    pub context: ModelContext,
-    pub input_modalities: Vec<String>,
-    pub tools: ModelTools,
-    pub channels: ModelChannels,
+    pub fixed_efforts: Option<Vec<String>>,
+    pub reasoning_modes: Option<Vec<String>>,
+    pub service_tiers: Option<Vec<String>>,
+    pub context: Option<ModelContext>,
+    pub input_modalities: Option<Vec<String>>,
+    pub tools: Option<ModelTools>,
+    pub channels: Option<ModelChannels>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_client: Option<CodexClientCapabilities>,
 }
@@ -33,15 +33,15 @@ pub struct ModelContext {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiContext {
-    pub window: u64,
-    pub max_input: u64,
-    pub max_output: u64,
+    pub window: Option<u64>,
+    pub max_input: Option<u64>,
+    pub max_output: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexContext {
-    pub window: u64,
-    pub max_window: u64,
-    pub effective_percent: u8,
+    pub window: Option<u64>,
+    pub max_window: Option<u64>,
+    pub effective_percent: Option<u8>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelTools {
@@ -54,13 +54,13 @@ pub struct ModelTools {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelChannels {
-    pub openai_api: ChannelCapabilities,
-    pub codex_oauth: ChannelCapabilities,
+    pub openai_api: Option<ChannelCapabilities>,
+    pub codex_oauth: Option<ChannelCapabilities>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelCapabilities {
-    pub persistent: String,
-    pub native_media: String,
+    pub persistent: Option<String>,
+    pub native_media: Option<String>,
 }
 
 impl ModelCapabilities {
@@ -68,15 +68,24 @@ impl ModelCapabilities {
         self.contract == "orivelle.model-capabilities.v1" && self.status == "known"
     }
     fn valid(&self) -> bool {
-        let list = |values: &[String], choices: &[&str]| {
-            values.len() <= choices.len()
-                && values.iter().all(|v| choices.contains(&v.as_str()))
-                && values.iter().collect::<BTreeSet<_>>().len() == values.len()
+        let list = |values: &Option<Vec<String>>, choices: &[&str]| {
+            values.as_ref().is_none_or(|values| {
+                values.len() <= choices.len()
+                    && values.iter().all(|v| choices.contains(&v.as_str()))
+                    && values.iter().collect::<BTreeSet<_>>().len() == values.len()
+            })
         };
         let channel = |value: &ChannelCapabilities| {
             [&value.persistent, &value.native_media]
                 .into_iter()
-                .all(|v| matches!(v.as_str(), "supported" | "unsupported" | "unknown"))
+                .all(|v| {
+                    v.as_deref()
+                        .is_none_or(|v| matches!(v, "supported" | "unsupported" | "unknown"))
+                })
+        };
+        let bound = |value: Option<u64>| value.is_none_or(|v| (1..=10_000_000).contains(&v));
+        let ordered = |lower: Option<u64>, upper: Option<u64>| {
+            lower.zip(upper).is_none_or(|(lower, upper)| lower <= upper)
         };
         self.contract == "orivelle.model-capabilities.v1"
             && matches!(self.status.as_str(), "known" | "unknown")
@@ -87,7 +96,7 @@ impl ModelCapabilities {
                 &self.fixed_efforts,
                 &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
             )
-            && list(&self.reasoning_modes, &["fixed", "persistent"])
+            && list(&self.reasoning_modes, &["fixed", "pro", "persistent"])
             && list(
                 &self.service_tiers,
                 &[
@@ -102,22 +111,24 @@ impl ModelCapabilities {
                 ],
             )
             && list(&self.input_modalities, &["text", "image", "audio"])
-            && self.context.codex.as_ref().is_none_or(|c| {
-                c.window > 0
-                    && c.window <= c.max_window
-                    && c.max_window <= 10_000_000
-                    && (1..=100).contains(&c.effective_percent)
+            && self.context.as_ref().is_none_or(|context| {
+                context.codex.as_ref().is_none_or(|c| {
+                    bound(c.window)
+                        && bound(c.max_window)
+                        && ordered(c.window, c.max_window)
+                        && c.effective_percent.is_none_or(|p| (1..=100).contains(&p))
+                }) && context.api.as_ref().is_none_or(|c| {
+                    bound(c.window)
+                        && bound(c.max_input)
+                        && bound(c.max_output)
+                        && ordered(c.max_input, c.window)
+                        && ordered(c.max_output, c.window)
+                })
             })
-            && self.context.api.as_ref().is_none_or(|c| {
-                c.window > 0
-                    && c.window <= 10_000_000
-                    && c.max_input > 0
-                    && c.max_output > 0
-                    && c.max_input <= c.window
-                    && c.max_output <= c.window
+            && self.channels.as_ref().is_none_or(|channels| {
+                channels.openai_api.as_ref().is_none_or(channel)
+                    && channels.codex_oauth.as_ref().is_none_or(channel)
             })
-            && channel(&self.channels.openai_api)
-            && channel(&self.channels.codex_oauth)
             && self.codex_client.as_ref().is_none_or(|client| {
                 client
                     .shell_type
@@ -135,4 +146,108 @@ pub(crate) fn normalize(value: Option<&Value>) -> Option<ModelCapabilities> {
     }
     let capabilities: ModelCapabilities = serde_json::from_value(value.clone()).ok()?;
     capabilities.valid().then_some(capabilities)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_declared_pro_mode_retains_independent_capabilities_without_inventing_model_support() {
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/gpt63-astra-compat-v1.json"
+        ))
+        .unwrap();
+        let mut value = contract["model_capabilities"].clone();
+        value["reasoning_modes"] = serde_json::json!(["fixed", "pro"]);
+        let model = normalize(Some(&value)).unwrap();
+        assert_eq!(
+            model.reasoning_modes,
+            Some(vec!["fixed".into(), "pro".into()])
+        );
+        assert!(model.codex_client.is_some());
+        assert!(model.context.unwrap().codex.is_some());
+        assert!(
+            model
+                .input_modalities
+                .unwrap()
+                .contains(&"audio".to_owned())
+        );
+        value["reasoning_modes"] = serde_json::json!(["fixed", "invalid-mode"]);
+        assert!(normalize(Some(&value)).is_none());
+        assert_eq!(
+            contract["model_capabilities"]["reasoning_modes"],
+            serde_json::json!(["fixed", "persistent"])
+        );
+    }
+
+    #[test]
+    fn partial_unknown_fields_preserve_independent_evidence_and_known_negatives() {
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/gpt63-astra-compat-v1.json"
+        ))
+        .unwrap();
+        let mut value = contract["model_capabilities"].clone();
+        value["fixed_efforts"] = Value::Null;
+        value["reasoning_modes"] = serde_json::json!([]);
+        value["context"]["codex"]["max_window"] = Value::Null;
+        value["tools"]["clock"] = serde_json::json!(false);
+        value["tools"]["video_read"] = Value::Null;
+        value["channels"]["codex_oauth"] = Value::Null;
+        value["channels"]["openai_api"]["persistent"] = Value::Null;
+        let model = normalize(Some(&value)).unwrap();
+        assert!(model.known());
+        assert_eq!(model.fixed_efforts, None);
+        assert_eq!(model.reasoning_modes, Some(vec![]));
+        assert_eq!(
+            model
+                .context
+                .as_ref()
+                .unwrap()
+                .codex
+                .as_ref()
+                .unwrap()
+                .window,
+            Some(272000)
+        );
+        assert_eq!(
+            model
+                .context
+                .as_ref()
+                .unwrap()
+                .codex
+                .as_ref()
+                .unwrap()
+                .max_window,
+            None
+        );
+        assert_eq!(model.tools.as_ref().unwrap().clock, Some(false));
+        assert_eq!(model.tools.as_ref().unwrap().video_read, None);
+        assert!(
+            model
+                .input_modalities
+                .as_ref()
+                .unwrap()
+                .contains(&"audio".to_owned())
+        );
+        assert!(model.channels.as_ref().unwrap().codex_oauth.is_none());
+        assert_eq!(
+            serde_json::to_value(&model).unwrap()["reasoning_modes"],
+            serde_json::json!([])
+        );
+
+        for key in [
+            "context",
+            "tools",
+            "channels",
+            "codex_client",
+            "input_modalities",
+            "service_tiers",
+        ] {
+            value[key] = Value::Null;
+        }
+        assert!(normalize(Some(&value)).is_some());
+        value["service_tiers"] = serde_json::json!(["invented-tier"]);
+        assert!(normalize(Some(&value)).is_none());
+    }
 }

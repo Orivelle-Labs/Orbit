@@ -103,6 +103,41 @@
       "command": "cargo test --offline --locked -p orbit-core --lib evidenced_capabilities_project_media_context_and_client_without_guessing_aliases",
       "passed": true,
       "purpose": "Final nullable Panel tools and conflicting fixed-effort declarations regression"
+    },
+    {
+      "command": "cargo build --offline --locked -p orivelle-orbit --features system-integration",
+      "passed": true,
+      "profile": "dev",
+      "toolchain": "existing Rust 1.98.0",
+      "log": "../output/gpt63-astra-compat/orbit-native-build.log",
+      "launched_application": false,
+      "formal_candidate_packaging": false
+    },
+    {
+      "command": "cargo test --offline --locked -p orbit-core --lib model_capabilities::",
+      "passed": true,
+      "passed_tests": 2,
+      "purpose": "Generic Pro vocabulary and field-level null/empty/false without discarding independent capability evidence"
+    },
+    {
+      "command": "cargo test --offline --locked -p orbit-core --lib codex_",
+      "passed": true,
+      "passed_tests": 54,
+      "purpose": "Final nullable reader/catalog, existing capability restrictions, source upgrade, synchronization and original-byte restoration"
+    },
+    {
+      "command": "npm run typecheck; prettier --check src/shared/contracts.ts",
+      "passed": true,
+      "purpose": "Final nullable TypeScript contract"
+    },
+    {
+      "command": "cargo build --offline --locked -p orivelle-orbit --features system-integration",
+      "passed": true,
+      "profile": "dev",
+      "log": "../output/gpt63-astra-compat/orbit-native-build-final.log",
+      "purpose": "Final incremental build after nullable capability changes",
+      "launched_application": false,
+      "formal_candidate_packaging": false
     }
   ],
   "real_upstream_verified": false,
