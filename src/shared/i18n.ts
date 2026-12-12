@@ -790,6 +790,12 @@ const zh = {
   "images.waiting": "等待响应",
   "images.saving": "保存本地结果",
   "images.saveFailed": "本地保存失败",
+  "images.diskLimit":
+    "预计剩余空间不足，可能无法保存图片。请清理图片或在设置中提高存储上限。",
+  "images.retryLocalSave":
+    "已收到图片，请在退出 Orbit 前重试本地保存。重试不会重新生成图片。",
+  "images.localResultIncomplete":
+    "本地图片数据缺失或不完整，无法重试保存。请核对任务结果和费用。",
   "images.unconfirmed": "结果待确认",
   "images.failed": "请求失败",
   "images.cancelled": "本地已取消",
@@ -1788,6 +1794,12 @@ const en: Record<keyof typeof zh, string> = {
   "images.waiting": "Waiting for response",
   "images.saving": "Saving local results",
   "images.saveFailed": "Local saving failed",
+  "images.diskLimit":
+    "There may not be enough local space to save these images. Free up space or raise the limit in Settings.",
+  "images.retryLocalSave":
+    "Images received. Retry saving before you quit Orbit. This will not generate images again.",
+  "images.localResultIncomplete":
+    "Local image data is missing or incomplete. Saving cannot be retried. Check the task result and charges.",
   "images.unconfirmed": "Result unconfirmed",
   "images.failed": "Request failed",
   "images.cancelled": "Locally cancelled",

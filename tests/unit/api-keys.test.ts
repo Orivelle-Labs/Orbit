@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import type { Component } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 const bridge = vi.hoisted(() => ({
   call: vi.fn(),
@@ -14,7 +15,7 @@ import ApiKeysPage from "../../src/pages/ApiKeysPage.vue";
 import { useApiKeysStore } from "../../src/stores/api-keys";
 import { useOrbitStore } from "../../src/stores/orbit";
 import { bootstrap, orbitSelectStub } from "../fixtures";
-import { apiKeyPage } from "../api-key-fixtures";
+import { apiKey, apiKeyPage } from "../api-key-fixtures";
 import { locale } from "../../src/shared/i18n";
 let wrapper: VueWrapper | undefined;
 beforeEach(() => {
@@ -40,7 +41,7 @@ afterEach(() => {
   wrapper = undefined;
   vi.useRealTimers();
 });
-async function show() {
+async function show(stubs: Record<string, Component | boolean> = {}) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/:pathMatch(.*)*", component: { template: "<div />" } }],
@@ -50,6 +51,7 @@ async function show() {
     global: {
       plugins: [router],
       stubs: {
+        ...stubs,
         OrbitSelect: orbitSelectStub,
         OrbitDialog: {
           props: ["open", "title"],
@@ -64,6 +66,67 @@ async function show() {
 function button(label: string) {
   return wrapper!.findAll("button").find((button) => button.text() === label)!;
 }
+describe("API Key spending amounts", () => {
+  it.each([
+    ["USD", "0.00000001", "0.00010000", "$0.00000001", "$0.0001", "$0.00"],
+    [
+      "USD",
+      "9007199254740992.00000001",
+      "9007199254740993.10000010",
+      "$9,007,199,254,740,992.00000001",
+      "$9,007,199,254,740,993.1000001",
+      "$0.00",
+    ],
+    [
+      "EUR",
+      "8.25000000",
+      "1000.00000000",
+      "EUR 8.25",
+      "EUR 1,000.00",
+      "EUR 0.00",
+    ],
+  ])(
+    "preserves %s %s in the list, details and reset confirmation",
+    async (currency, used, limit, usedText, limitText, zeroText) => {
+      const key = apiKey("A", {
+        spending_active_used: used,
+        spending_limit: limit,
+      });
+      const page = apiKeyPage({
+        currency,
+        items: [key],
+        selected: key,
+        total: 1,
+      });
+      bridge.call.mockImplementation((command) => {
+        if (command === "list_api_keys") return page;
+        if (command === "get_api_key") return key;
+        return [];
+      });
+      const slot = { template: "<div><slot /></div>" };
+      await show({
+        DropdownMenuRoot: slot,
+        DropdownMenuTrigger: true,
+        DropdownMenuPortal: slot,
+        DropdownMenuContent: slot,
+        DropdownMenuSeparator: true,
+        DropdownMenuItem: {
+          template: `<button @click="$emit('select')"><slot /></button>`,
+        },
+      });
+      await button("详情").trigger("click");
+      await flushPromises();
+      for (const selector of [".key-spending", ".key-detail-spending strong"]) {
+        const amounts = wrapper!.get(selector).text();
+        expect(amounts).toContain(usedText);
+        expect(amounts).toContain(limitText);
+      }
+      await button("重置消费计数").trigger("click");
+      const confirmation = wrapper!.get(".key-confirm-note").text();
+      expect(confirmation).toBe(`当前已用 ${usedText}，重置后为 ${zeroText}。`);
+    },
+  );
+});
 describe("API Key account and secret boundaries", () => {
   it("commits a selection from its returned state without waiting for a slow metadata list or another bootstrap", async () => {
     const api = useApiKeysStore();

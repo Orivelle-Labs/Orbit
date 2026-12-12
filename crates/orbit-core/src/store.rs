@@ -160,21 +160,36 @@ impl Store {
         } else {
             Vec::new()
         } {
-            if ["queued", "sending", "waiting", "saving"].contains(&task.state.as_str()) {
+            let interrupted =
+                ["queued", "sending", "waiting", "saving"].contains(&task.state.as_str());
+            if !interrupted && !task.local_save_available {
+                continue;
+            }
+            if interrupted {
                 task.state = "unconfirmed".into();
                 task.error = Some(fail("result_unconfirmed"));
-                if let Some(mut snapshot) =
-                    store.get::<crate::images::TaskSnapshot>("task-snapshot", &task.id)?
-                {
-                    snapshot.task = task.clone();
-                    task.local_save_available =
-                        crate::images::local_material_available(&store, &snapshot)?;
-                    snapshot.task.local_save_available = task.local_save_available;
-                    store.put_task(&snapshot)?;
-                } else {
-                    task.local_save_available = false;
-                    store.put("task", &task.id, &task.account_id, &task)?;
-                }
+            }
+            // A failed save may have been retryable only from the previous process's memory.
+            let mut snapshot =
+                store.get::<crate::images::TaskSnapshot>("task-snapshot", &task.id)?;
+            let available = if let Some(snapshot) = &mut snapshot {
+                snapshot.task = task.clone();
+                crate::images::local_material_available(&store, snapshot)?
+            } else {
+                false
+            };
+            if !interrupted && available == task.local_save_available {
+                continue;
+            }
+            if task.local_save_available && !available {
+                task.error = Some(fail("local_result_incomplete"));
+            }
+            task.local_save_available = available;
+            if let Some(mut snapshot) = snapshot {
+                snapshot.task = task;
+                store.put_task(&snapshot)?;
+            } else {
+                store.put("task", &task.id, &task.account_id, &task)?;
             }
         }
         Ok(store)

@@ -180,9 +180,12 @@ const actions = computed<
 const pendingAction = computed(
   () => actions.value[pending.value?.action ?? "revoke"],
 );
-const money = (value: string) =>
-  (api.page?.currency === "USD" ? "$" : (api.page?.currency ?? "") + " ") +
-  formatDecimal(value, 2);
+function money(value: string) {
+  const amount = formatDecimal(value);
+  if (amount === null) return t("common.unknown");
+  const currency = api.page?.currency;
+  return (currency === "USD" ? "$" : (currency ?? "") + " ") + amount;
+}
 const tierLabel = (tier: Tier) =>
   tierOptions.value.find((option) => option.value === tier)?.label;
 const keyName = (id: string) =>

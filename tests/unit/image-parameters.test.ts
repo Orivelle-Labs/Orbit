@@ -123,4 +123,24 @@ describe("declared static image parameters", () => {
     expect(imageFailureMessage(failure.code)).toBe(failure.message);
     expect(failure.message).not.toMatch(/SYNTHETIC|已发送|待确认/);
   });
+  it.each([
+    ["image_disk_limit", "预计剩余空间不足"],
+    ["local_save_failed", "本地保存失败"],
+    ["local_result_incomplete", "无法重试保存"],
+  ])(
+    "explains how to handle %s in both command and task errors",
+    (code, hint) => {
+      const failure = publicFailure({ code });
+      expect(failure.message).toContain(hint);
+      expect(imageFailureMessage(code)).toBe(failure.message);
+    },
+  );
+  it("only offers a local retry when the image task has recoverable material", () => {
+    expect(imageFailureMessage("local_save_failed", [], true)).toContain(
+      "重试不会重新生成图片",
+    );
+    expect(publicFailure({ code: "local_save_failed" }).message).not.toContain(
+      "图片",
+    );
+  });
 });

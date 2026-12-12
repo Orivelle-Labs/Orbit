@@ -38,6 +38,9 @@ impl PublicError {
             "image_api_pricing_unavailable" => "高级图片销售价格尚未配置完整，请联系管理员。",
             "pricing_unavailable" => "当前参数对应的图片价格尚未配置完整，请调整参数或联系管理员。",
             "image_limit_exceeded" => "图片、像素或完整请求超过资源上限。",
+            "image_disk_limit" => {
+                "预计剩余空间不足，可能无法保存图片。请清理图片或在设置中提高存储上限。"
+            }
             "image_access_denied" => "当前账户无权使用此图片模型或操作。",
             "image_rate_limited" => "图片请求已达到额度或频率限制，请稍后查看额度状态。",
             "invalid_image_request" | "unsupported_image_parameter" => {
@@ -111,6 +114,9 @@ impl PublicError {
             "unsafe_image_content" => "SVG 含有无法安全预览的脚本或外部资源。",
             "unsupported_image_input" => "参考图仅支持 PNG、JPEG 或 WebP；请先转换图片格式。",
             "local_save_failed" => "结果已收到，本地保存失败；仅重试本地保存。",
+            "local_result_incomplete" => {
+                "本地图片数据缺失或不完整，无法重试保存。请核对任务结果和费用。"
+            }
             "update_disabled" => "当前构建没有正式更新信任配置。",
             "update_busy" => "活动任务或凭据 helper 尚未结束，更新已暂停。",
             "update_request_timeout" => "更新请求超时，请检查网络后重试。",
