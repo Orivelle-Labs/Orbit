@@ -24,6 +24,7 @@ impl Service {
         .await;
         if let Err(error) = &result {
             self.note_catalog_sync("blocked", 0, Some(error.code.clone()));
+            self.changed();
         }
         result
     }
@@ -59,7 +60,8 @@ impl Service {
             }
         }
         let _ = self.refresh_client_activations();
-        self.changed();
+        // list_models publishes the catalog and this receipt together. A failed
+        // background fetch publishes explicitly in synchronize_models above.
     }
 
     pub(super) fn sync_codex_models_if_bound(&self, id: &str) {

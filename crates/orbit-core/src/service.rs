@@ -633,7 +633,9 @@ impl Service {
     fn changed(&self) {
         self.state_revision.fetch_add(1, Ordering::SeqCst);
         let observer = self.observer.lock().ok().and_then(|o| o.clone());
-        if let (Some(observer), Ok(snapshot)) = (observer, self.bootstrap()) {
+        if let Some(observer) = observer
+            && let Ok(snapshot) = self.bootstrap()
+        {
             observer(snapshot);
         }
     }
@@ -7576,8 +7578,24 @@ mod tests {
                 })
             })
         }));
+        let revisions = Arc::new(Mutex::new(Vec::new()));
+        let observed = revisions.clone();
+        f.service
+            .observe(Arc::new(move |state| {
+                observed.lock().unwrap().push(state.state_revision);
+            }))
+            .unwrap();
         f.service.synchronize_models().await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+        {
+            let changes = revisions.lock().unwrap();
+            assert_eq!(
+                changes.len(),
+                2,
+                "one account update and one catalog update"
+            );
+            assert!(changes[0] < changes[1]);
+        }
         let client = f
             .service
             .bootstrap()
@@ -7593,6 +7611,11 @@ mod tests {
             Box::pin(async { Err(fail("network_unavailable")) })
         }));
         assert!(f.service.synchronize_models().await.is_err());
+        assert_eq!(
+            revisions.lock().unwrap().len(),
+            3,
+            "a blocked sync still notifies"
+        );
         assert_eq!(
             std::fs::read(f.service.paths.codex_catalog()).unwrap(),
             catalog
