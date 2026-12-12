@@ -10,7 +10,8 @@ import {
   formatUpdatedAt,
   nodeName,
 } from "./shared/format";
-import { locale, t, type MessageKey } from "./shared/i18n";
+import { locale, t } from "./shared/i18n";
+import { imageTaskStatus } from "./shared/image-task";
 import type { Money } from "./shared/contracts";
 import codexIcon from "./assets/codex-app.png";
 import claudeIcon from "./assets/claude-desktop.png";
@@ -70,23 +71,20 @@ const node = computed(() => {
     ? t("access.noNode")
     : nodeName(state.value.nodes[index]!, index);
 });
-const taskTitle = computed(() => {
-  const keys: Record<string, MessageKey> = {
-    queued: "menubar.queued",
-    sending: "menubar.sending",
-    waiting: "menubar.generating",
-    saving: "images.saving",
-    completed: "images.completed",
-    save_failed: "images.saveFailed",
-    unconfirmed: "images.unconfirmed",
-  };
-  return t(keys[attentionTask.value?.state ?? ""] ?? "menubar.idle");
-});
+const taskStatus = computed(
+  () =>
+    attentionTask.value &&
+    imageTaskStatus(attentionTask.value, state.value.image_history),
+);
+const taskTitle = computed(() => taskStatus.value?.label ?? t("menubar.idle"));
+function openTask() {
+  const task = attentionTask.value;
+  if (task) void panel.control({ action: "open_image_task", task_id: task.id });
+  else void panel.open("images");
+}
 const taskDetail = computed(() => {
   const task = attentionTask.value;
   if (!task) return t("menubar.idleHint");
-  if (task.state === "save_failed") return t("menubar.saveHint");
-  if (task.state === "unconfirmed") return t("menubar.unconfirmedHint");
   const label = task.requested_model_label || task.requested_model;
   const started = task.started_at ? Date.parse(task.started_at) : NaN;
   return activeTasks.value.length && Number.isFinite(started)
@@ -340,11 +338,19 @@ onUnmounted(() => {
               : t("menubar.noTasks")
           }}</span>
         </div>
-        <button class="mb-task-row" type="button" @click="panel.open('images')">
+        <button class="mb-task-row" type="button" @click="openTask">
           <span class="mb-task-art"><OrbitIcon name="images" /></span
           ><span class="mb-task-info"
             ><strong>{{ taskTitle }}</strong
-            ><span :title="taskDetail">{{ taskDetail }}</span></span
+            ><span
+              v-if="!activeTasks.length && taskStatus"
+              class="mb-task-status"
+            >
+              {{ t("images.savedCount") }} {{ taskStatus.saved }} ·
+              {{ t("images.platformResult") }} {{ taskStatus.platform }} ·
+              {{ t("images.chargeStatus") }} {{ taskStatus.charge }}
+            </span>
+            <span v-else :title="taskDetail">{{ taskDetail }}</span></span
           ><OrbitIcon class="mb-task-chevron" name="chevron" />
         </button>
         <div

@@ -488,9 +488,11 @@ impl Store {
         connection: &str,
         origin: &str,
         installation: &str,
+        after: &str,
+        limit: usize,
     ) -> Result<Vec<String>> {
         self.query_strings(
-            "SELECT id FROM records WHERE kind='task-snapshot' AND scope=?1
+            "SELECT id FROM records WHERE kind='task-snapshot' AND scope=?1 AND id>?5
              AND json_extract(payload,'$.task.connection_id')=?2
              AND json_extract(payload,'$.panel_origin')=?3
              AND json_extract(payload,'$.installation_id')=?4
@@ -498,8 +500,8 @@ impl Store {
              AND json_extract(payload,'$.task.state') NOT IN ('queued','sending','waiting','saving')
              AND (json_extract(payload,'$.task.result_state')='unconfirmed'
                   OR json_extract(payload,'$.task.charge_state') IN ('unavailable','pending','reconciliation_pending','incomplete'))
-             ORDER BY rowid DESC",
-            params![account, connection, origin, installation],
+             ORDER BY id LIMIT ?6",
+            params![account, connection, origin, installation, after, limit],
         )
     }
     pub(crate) fn active_task_references(&self, account: &str) -> Result<Vec<String>> {

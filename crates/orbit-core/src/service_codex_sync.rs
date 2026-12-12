@@ -9,16 +9,30 @@ impl Service {
         let Ok(_serial) = serial.try_lock() else {
             return Ok(());
         };
-        let Some(id) = self.store.meta("active_connection")? else {
+        let Some(record) = self.active_record()? else {
             return Ok(());
         };
-        let record = self.record(&id)?;
-        if record.session_status != "authenticated" || record.view.node_id.is_none() {
+        let id = &record.view.id;
+        if record.session_status != "authenticated"
+            || record.view.node_id.is_none()
+            || !self.paths.writes_authorized
+            || !self
+                .store
+                .list::<Journal>("journal", Some(&record.view.account_id))?
+                .iter()
+                .any(|journal| {
+                    journal.client == ClientKind::Codex
+                        && journal.purpose == JournalPurpose::Switch
+                        && journal.phase == "committed"
+                        && journal.installation.id == record.installation_id
+                        && journal.installation.origin == record.view.panel_origin
+                })
+        {
             return Ok(());
         }
         let result: Result<()> = async {
-            self.refresh_account_cache(&id, false).await?;
-            self.list_models(&id).await?;
+            self.refresh_account_cache(id, false).await?;
+            self.refresh_bound_models(id).await?;
             Ok(())
         }
         .await;
@@ -60,7 +74,7 @@ impl Service {
             }
         }
         let _ = self.refresh_client_activations();
-        // list_models publishes the catalog and this receipt together. A failed
+        // The native sync publishes the catalog and this receipt together. A failed
         // background fetch publishes explicitly in synchronize_models above.
     }
 

@@ -1,7 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { bootstrap, task } from "../fixtures";
 import { apiKeyPage } from "../api-key-fixtures";
-import { calls, fixture, pushState } from "./native-fixture";
+import {
+  calls,
+  fixture,
+  pushState,
+  type FixtureControl,
+} from "./native-fixture";
 
 test("creation previews survive navigation but are empty in a new app session with the same saved history", async ({
   page,
@@ -287,4 +292,44 @@ test("submission explains missing model and prompt and unavailable nodes next to
   await page
     .locator(".image-submit-actions")
     .screenshot({ path: ".cache/evidence/images-submit-reason.png" });
+});
+
+test("tray navigation selects a recovered task by ID, keeps both failures accessible and saves locally", async ({
+  page,
+}) => {
+  const state = bootstrap();
+  const newest = task("save_failed");
+  newest.id = "11111111-1111-4111-8111-111111111111";
+  const older = task("unconfirmed");
+  older.id = "22222222-2222-4222-8222-222222222222";
+  older.result_state = "confirmed";
+  older.outcome = "succeeded";
+  older.charge_state = "charged";
+  older.local_save_available = true;
+  older.image_ids = ["staged-result"];
+  state.tasks = [newest, older];
+  await fixture(page, { state });
+  await page.goto("/#/images");
+  await expect(page.locator("#image-task")).toContainText("11111111");
+  await page.getByRole("tab", { name: "本地历史" }).click();
+  await page.evaluate((id) => {
+    (
+      window as unknown as { __ORBIT_TEST__: FixtureControl }
+    ).__ORBIT_TEST__.openImageTask(id);
+  }, older.id);
+  await expect(page.locator("#image-task")).toContainText("22222222");
+  await expect(page.locator(".image-task-status")).toContainText("0/1");
+  await expect(page.locator(".image-task-status")).toContainText(
+    "平台结果 · 成功",
+  );
+  await expect(page.locator(".image-task-status")).toContainText(
+    "费用状态 · 已结算",
+  );
+  await page.getByRole("button", { name: "重试本地保存" }).click();
+  await expect(page.locator(".image-task-status")).toContainText("1/1");
+  await page.locator("#image-task").click();
+  await page.getByRole("option", { name: /11111111/ }).click();
+  await expect(page.locator(".task-header")).toContainText("本地保存失败");
+  expect(await calls(page, "retry_local_save")).toBe(1);
+  expect(await calls(page, "create_image_task")).toBe(0);
 });

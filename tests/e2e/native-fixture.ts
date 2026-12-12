@@ -24,6 +24,7 @@ export type FixtureControl = {
   counts: Record<string, number>;
   lastRequests: Record<string, Record<string, unknown>>;
   pushState: (state: BootstrapView) => void;
+  openImageTask: (taskId: string) => void;
   pushAuthorization: (event: AuthorizationEvent) => void;
   pushUpdateProgress: (progress: Omit<UpdateProgress, "request_id">) => void;
   finishUpdateDownload: (errorCode?: string) => void;
@@ -117,6 +118,9 @@ export async function fixture(
               reason: null,
             });
           download = null;
+        },
+        openImageTask(taskId) {
+          emit("orbit://open-page", { image_task_id: taskId });
         },
         pushState(value) {
           current = value;
@@ -402,6 +406,22 @@ export async function fixture(
               throw { code: "local_material_missing" };
             found.state = "completed";
             found.local_save_available = false;
+            for (const id of found.image_ids) {
+              if (!current.image_history.some((image) => image.id === id))
+                current.image_history.push({
+                  id,
+                  task_id: found.id,
+                  account_id: found.account_id,
+                  created_at: new Date().toISOString(),
+                  requested_model: found.requested_model,
+                  observed_model: null,
+                  mime: "image/png",
+                  width: 16,
+                  height: 16,
+                  bytes: 100,
+                  preview_url: null,
+                });
+            }
             update();
             return found;
           }
