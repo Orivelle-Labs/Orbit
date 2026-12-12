@@ -122,10 +122,13 @@ async fn long_history_does_not_change_poll_size_or_block_recovery_account_switch
         })
     }));
     {
-        let state = service
+        service
             .refresh_account(&record.view.id, record.view.revision)
             .await
             .unwrap();
+        assert_eq!(lookups.load(Ordering::SeqCst), 0);
+        service.reconcile_pending_images().await.unwrap();
+        let state = service.bootstrap().unwrap();
         assert_eq!(lookups.load(Ordering::SeqCst), 1);
         assert_eq!(state.tasks.len(), ids.len() + 2);
         assert_eq!(state.tasks[0].id, pending.task.id);
@@ -164,5 +167,31 @@ async fn long_history_does_not_change_poll_size_or_block_recovery_account_switch
         assert_eq!(state.tasks[0].id, own.task.id);
         assert!(state.image_history.is_empty());
         service.reconcile_client_activations().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn idle_image_lookups_are_bounded_rotate_and_ignore_an_overlapping_tick() {
+    let (_dir, service, _vault, record, _) = setup();
+    service.reconcile_pending_images().await.unwrap();
+    assert!(service.reconciliation_cursor.lock().await.idle_at.is_some());
+    for _ in 0..10 {
+        service.persist_task(&task_snapshot(&record)).unwrap();
+    }
+    let calls = Arc::new(AtomicU64::new(0));
+    let observed = calls.clone();
+    service.http.scripted(Arc::new(move |request| {
+        assert_eq!(request.method, Method::GET);
+        assert!(request.url.contains("/usage/records/"));
+        observed.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Err(fail("network_unavailable")) })
+    }));
+    let guard = service.reconciliation_cursor.lock().await;
+    service.reconcile_pending_images().await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    drop(guard);
+    for expected in [8, 10, 18] {
+        service.reconcile_pending_images().await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), expected);
     }
 }

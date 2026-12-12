@@ -15,6 +15,7 @@ import type {
   AuthorizationEvent,
   ClientKind,
   ClientView,
+  ConnectionView,
   IpcCommands,
   ModelView,
   SessionPackageStatusView,
@@ -34,6 +35,11 @@ import {
 } from "../shared/session-packages";
 import type { PackageReadStart } from "../shared/session-packages";
 import { locale, t } from "../shared/i18n";
+import {
+  firstImageToReview,
+  imageInProgress,
+  needsImageAttention,
+} from "../shared/image-task";
 import { configPolicyMessage } from "../shared/format";
 import {
   UPDATE_CHECK_INTERVAL_MS,
@@ -50,6 +56,11 @@ const catalogActionErrors = new Set([
   "codex_model_id_unsupported",
   "codex_models_unavailable",
 ]);
+type ModelReadOptions = {
+  silent?: boolean;
+  cached?: boolean;
+  syncCatalog?: boolean;
+};
 const defaultSettings: SettingsView = {
   theme: "system",
   locale: "zh-CN",
@@ -212,6 +223,14 @@ export const useOrbitStore = defineStore("orbit", () => {
   let modelGeneration = 0;
   let modelScopeGeneration = 0;
   let modelPriceTimer: ReturnType<typeof setTimeout> | undefined;
+  let modelDeadline = { wall: Infinity, monotonic: Infinity };
+  let modelRead: { generation: number; result: Promise<boolean> } | undefined;
+  let accountRead:
+    { scope: string; result: Promise<BootstrapView | undefined> } | undefined;
+  const readers = { catalog: 0, prices: 0, packages: 0 };
+  let foreground = true;
+  let online = typeof navigator === "undefined" || navigator.onLine !== false;
+  let refreshingRemote = false;
   let disposed = false;
   let initPromise: Promise<void> | undefined;
   let refreshFeedback = false;
@@ -227,7 +246,8 @@ export const useOrbitStore = defineStore("orbit", () => {
       state.value.connections.find(
         (connection) =>
           connection.id === state.value.active_connection_id &&
-          connection.account_id === account.value?.id,
+          connection.account_id === account.value?.id &&
+          connection.panel_origin === state.value.session.panel_origin,
       ) ?? null,
   );
   const scope = computed(() =>
@@ -273,14 +293,27 @@ export const useOrbitStore = defineStore("orbit", () => {
       (task) => task.connection_id === activeConnection.value?.id,
     ),
   );
+  const imageTaskOpenRevision = ref(0);
+  function openImageTask(id: string) {
+    // A tray event may arrive after an account or connection switch.
+    if (!connectionTasks.value.some((task) => task.id === id)) return;
+    imagePreviewTaskId.value = id;
+    imageTaskOpenRevision.value++;
+  }
+  const imageTasksToReview = computed(() =>
+    connectionTasks.value.filter(
+      (task) =>
+        imageInProgress(task) ||
+        needsImageAttention(task) ||
+        task.id === imagePreviewTaskId.value,
+    ),
+  );
   const imagePreviewTask = computed(
     () =>
       connectionTasks.value.find(
         (task) => task.id === imagePreviewTaskId.value,
       ) ??
-      connectionTasks.value.find((task) =>
-        ["save_failed", "unconfirmed"].includes(task.state),
-      ) ??
+      firstImageToReview(connectionTasks.value) ??
       null,
   );
   const history = computed(() =>
@@ -435,6 +468,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     )
       return false;
     const before = scope.value;
+    const couldRead = canRefresh();
     const beforeDraftScope = imageDraftScope.value;
     const wasInitialized = initialized.value;
     const previousSync = state.value.clients.find(
@@ -469,7 +503,14 @@ export const useOrbitStore = defineStore("orbit", () => {
       clearModelPriceTimer();
       models.value = [];
       modelsStatus.value = "idle";
-      void loadModels({ silent: refreshFeedback });
+      modelsLoading.value = false;
+      modelDeadline = { wall: Infinity, monotonic: Infinity };
+      // A remote refresh reads the selected node after the account reply.
+      if (
+        !activeConnection.value?.node_id ||
+        (!refreshingRemote && canRefresh())
+      )
+        void loadModels({ silent: refreshFeedback });
     }
     if (
       !connectionTasks.value.some(
@@ -478,9 +519,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     ) {
       // Track live work across page changes without selecting persisted results.
       imagePreviewTaskId.value =
-        connectionTasks.value.find((task) =>
-          ["queued", "sending", "waiting", "saving"].includes(task.state),
-        )?.id ?? null;
+        connectionTasks.value.find(imageInProgress)?.id ?? null;
     }
     const sync = next.clients.find(
       (client) => client.client === "codex",
@@ -518,6 +557,7 @@ export const useOrbitStore = defineStore("orbit", () => {
           value.monotonic < first.monotonic ? value : first,
         ),
     );
+    if (before === scope.value && !couldRead && canRefresh()) resumeData();
     return true;
   }
   function acceptPackageSnapshot(requestedAt: PackageReadStart) {
@@ -703,13 +743,18 @@ export const useOrbitStore = defineStore("orbit", () => {
           generation !== packageGeneration
         )
           return;
-        packagesFresh.value = false;
-        void refreshPackages();
+        expirePackages();
+        // No entitlement is being displayed for an empty snapshot. Recheck
+        // it on a later visit or restore, never every 30 s in the background.
+        if (readers.packages && packageRows.value.length && canRefresh()) {
+          if (refreshingRemote) schedulePackages(30_000);
+          else void refreshPackages();
+        }
       },
       Math.max(0, Math.min(30_000, delay)),
     );
   }
-  async function refreshPackages() {
+  function expirePackages() {
     const accountStamp = `${state.value.session.panel_origin ?? ""}/${account.value?.id ?? ""}`;
     if (Number.isFinite(packageCapture))
       invalidatedPackageCaptures.set(
@@ -721,6 +766,34 @@ export const useOrbitStore = defineStore("orbit", () => {
       );
     packagesFresh.value = false;
     clearTimeout(packageTimer);
+  }
+  function readAccount(
+    connection: ConnectionView,
+    background: boolean,
+    manual = false,
+  ) {
+    const captured = scope.value;
+    if (accountRead?.scope === captured) return accountRead.result;
+    const result = perform(
+      background ? `package-status:${captured}` : "refresh-account",
+      "refresh_account",
+      {
+        connection_id: connection.id,
+        expected_revision: connection.revision,
+        ...(manual ? { reconcile_images: true } : {}),
+      },
+      { silent: background || manual },
+    );
+    accountRead = { scope: captured, result };
+    void result.finally(() => {
+      if (accountRead?.result === result) accountRead = undefined;
+    });
+    return result;
+  }
+  async function refreshPackages() {
+    if (disposed || refreshingRemote || accountRead?.scope === scope.value)
+      return;
+    expirePackages();
     const current = account.value;
     const connection =
       activeConnection.value ??
@@ -743,15 +816,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     const actor = current.id;
     const generation = ++packageGeneration;
     const requestedAt = packageReadStart();
-    const updated = await perform(
-      `package-status:${captured}`,
-      "refresh_account",
-      {
-        connection_id: connection.id,
-        expected_revision: connection.revision,
-      },
-      { silent: true },
-    );
+    const updated = await readAccount(connection, true);
     if (
       disposed ||
       captured !== scope.value ||
@@ -763,25 +828,86 @@ export const useOrbitStore = defineStore("orbit", () => {
       updated?.session &&
       (updated.session.account === null || updated.session.account.id === actor)
     ) {
-      acceptState(updated, requestedAt);
-      acceptPackageSnapshot(requestedAt);
+      if (!acceptState(updated, requestedAt))
+        acceptPackageSnapshot(requestedAt);
     } else {
       packagesFresh.value = false;
       schedulePackages(30_000);
     }
   }
-  function resumePackages() {
-    if (
-      typeof document !== "undefined" &&
-      document.visibilityState !== "visible"
-    )
-      return;
-    if (packagesSupported || packageRows.value.length) void refreshPackages();
+  function canRefresh() {
+    return (
+      !disposed &&
+      native.value &&
+      online &&
+      foreground &&
+      (typeof document === "undefined" ||
+        document.visibilityState === "visible") &&
+      !state.value.maintenance_active &&
+      state.value.session.status === "authenticated"
+    );
   }
-  if (typeof window !== "undefined")
-    window.addEventListener("focus", resumePackages);
+  function observeData(kind: keyof typeof readers) {
+    if (++readers[kind] === 1) resumeData();
+    return () => {
+      --readers[kind];
+    };
+  }
+  function resumeData() {
+    // Timers may have been suspended while the WebView was hidden. Mask
+    // quotes synchronously before announcing demand or starting any IPC.
+    const now = packageReadStart();
+    if (
+      now.wall >= modelDeadline.wall ||
+      now.monotonic >= modelDeadline.monotonic
+    )
+      expireCurrentPrices();
+    if (
+      packagesFresh.value &&
+      (now.monotonic >= packageDeadline ||
+        now.wall >=
+          Date.parse(
+            account.value?.session_package_freshness?.expires_at ?? "",
+          ))
+    )
+      expirePackages();
+    if (!canRefresh() || refreshingRemote) return;
+    if (
+      readers.packages &&
+      !packagesFresh.value &&
+      (packagesSupported || packageRows.value.length)
+    )
+      void refreshPackages();
+    if (
+      !modelsLoading.value &&
+      activeConnection.value?.node_id &&
+      ((readers.prices && modelDeadline.wall === -Infinity) ||
+        ((readers.catalog || readers.prices) && modelsStatus.value !== "ready"))
+    )
+      void loadModels({ silent: true });
+  }
+  function onBlur() {
+    foreground = false;
+  }
+  function onFocus() {
+    foreground = true;
+    resumeData();
+  }
+  function onOffline() {
+    online = false;
+  }
+  function onOnline() {
+    online = true;
+    resumeData();
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+  }
   if (typeof document !== "undefined")
-    document.addEventListener("visibilitychange", resumePackages);
+    document.addEventListener("visibilitychange", resumeData);
 
   function clearModelPriceTimer() {
     clearTimeout(modelPriceTimer);
@@ -798,11 +924,13 @@ export const useOrbitStore = defineStore("orbit", () => {
     };
   }
   function expireCurrentPrices() {
-    models.value = models.value.map(withoutCurrentPrices);
+    if (modelDeadline.wall !== -Infinity)
+      models.value = models.value.map(withoutCurrentPrices);
+    modelDeadline = { wall: -Infinity, monotonic: -Infinity };
   }
   function scheduleModelPriceRefresh(delay: number) {
     clearModelPriceTimer();
-    if (disposed || !models.value.length) return;
+    if (disposed) return;
     const capturedScope = scope.value;
     const epoch = modelScopeGeneration;
     modelPriceTimer = setTimeout(
@@ -816,12 +944,8 @@ export const useOrbitStore = defineStore("orbit", () => {
           return;
         // Remove old estimates before any asynchronous IPC can complete.
         expireCurrentPrices();
-        if (state.value.session.status !== "authenticated") {
-          if (state.value.session.status === "refreshing")
-            scheduleModelPriceRefresh(1000);
-          return;
-        }
-        if (modelsLoading.value) {
+        if (!readers.prices || !canRefresh()) return;
+        if (modelsLoading.value || refreshingRemote) {
           scheduleModelPriceRefresh(1000);
           return;
         }
@@ -832,10 +956,12 @@ export const useOrbitStore = defineStore("orbit", () => {
   }
   function currentModels(
     result: ModelView[],
-    requestedAt: number,
+    started: PackageReadStart,
     cached: boolean,
   ): ModelView[] {
+    const requestedAt = started.wall;
     const receivedAt = Date.now();
+    const elapsed = Math.max(0, performance.now() - started.monotonic);
     return result.map((model) => {
       // An explicit cache read is for local configuration review. It cannot
       // grant a new lifetime or silently authorize a network refresh.
@@ -850,7 +976,11 @@ export const useOrbitStore = defineStore("orbit", () => {
         ? Date.parse(freshness.expires_at)
         : requestedAt + lifetime;
       // Include the whole IPC time as well as native HTTP/session latency.
-      const deadline = Math.min(nativeDeadline, requestedAt + lifetime);
+      const deadline = Math.min(
+        nativeDeadline,
+        requestedAt + lifetime,
+        receivedAt + lifetime - Math.floor(elapsed),
+      );
       const value = {
         ...model,
         pricing_freshness: {
@@ -867,10 +997,19 @@ export const useOrbitStore = defineStore("orbit", () => {
     });
   }
   function scheduleCurrentPrices() {
+    clearModelPriceTimer();
+    if (!models.value.length) {
+      modelDeadline = { wall: Infinity, monotonic: Infinity };
+      return;
+    }
     const deadlines = models.value.map((model) =>
       Date.parse(model.pricing_freshness?.expires_at ?? ""),
     );
     const deadline = Math.min(...deadlines);
+    modelDeadline = {
+      wall: deadline,
+      monotonic: performance.now() + deadline - Date.now(),
+    };
     // A late/zero-budget response stays unknown and gets a bounded fresh read.
     scheduleModelPriceRefresh(
       Number.isFinite(deadline) && deadline > Date.now()
@@ -878,11 +1017,25 @@ export const useOrbitStore = defineStore("orbit", () => {
         : 1000,
     );
   }
-  async function loadModels(
-    options: { silent?: boolean; cached?: boolean } = {},
-  ): Promise<boolean> {
+  function loadModels(options: ModelReadOptions = {}): Promise<boolean> {
+    if (
+      !options.cached &&
+      !options.syncCatalog &&
+      modelRead?.generation === modelGeneration
+    )
+      return modelRead.result;
+    const result = fetchModels(options);
+    if (!options.cached) {
+      modelRead = { generation: modelGeneration, result };
+      void result.finally(() => {
+        if (modelRead?.result === result) modelRead = undefined;
+      });
+    }
+    return result;
+  }
+  async function fetchModels(options: ModelReadOptions): Promise<boolean> {
     if (disposed) return false;
-    const requestedAt = Date.now();
+    const requestedAt = packageReadStart();
     const connection = activeConnection.value;
     const capturedScope = scope.value;
     const generation = ++modelGeneration;
@@ -906,6 +1059,7 @@ export const useOrbitStore = defineStore("orbit", () => {
       const result = await call("list_models", {
         connection_id: connection.id,
         ...(options.cached ? { cached: true } : {}),
+        ...(options.syncCatalog ? { sync_catalog: true } : {}),
       });
       if (generation !== modelGeneration || capturedScope !== scope.value)
         return false;
@@ -918,6 +1072,7 @@ export const useOrbitStore = defineStore("orbit", () => {
       );
       modelsStatus.value = "ready";
       if (!options.cached) scheduleCurrentPrices();
+      else modelDeadline = { wall: -Infinity, monotonic: -Infinity };
       return true;
     } catch (error) {
       if (generation === modelGeneration && capturedScope === scope.value) {
@@ -998,6 +1153,7 @@ export const useOrbitStore = defineStore("orbit", () => {
   async function refresh(remote = false, notifyResult = false) {
     if (busy.value.has("refresh")) return;
     busy.value.add("refresh");
+    refreshingRemote = remote;
     refreshFeedback = notifyResult;
     const originalScope = scope.value;
     let succeeded = false;
@@ -1028,28 +1184,36 @@ export const useOrbitStore = defineStore("orbit", () => {
         state.value.session.status === "authenticated"
       ) {
         const captured = scope.value;
-        const updated = await perform(
-          "refresh-account",
-          "refresh_account",
-          {
-            connection_id: connection.id,
-            expected_revision: connection.revision,
-          },
-          { silent: notifyResult },
-        );
-        if (!updated) return;
+        const updated = await readAccount(connection, false, notifyResult);
+        if (!updated || captured !== scope.value) return;
         acceptState(updated);
         if (captured !== scope.value) return;
         if (
           activeConnection.value?.node_id &&
-          !(await loadModels({ silent: notifyResult }))
+          (notifyResult || canRefresh()) &&
+          !(await loadModels({
+            silent: notifyResult,
+            syncCatalog:
+              notifyResult &&
+              switchSnapshots.value.some(
+                (snapshot) => snapshot.client === "codex",
+              ),
+          }))
         )
           return;
       }
       succeeded = true;
     } finally {
       refreshFeedback = false;
+      refreshingRemote = false;
       busy.value.delete("refresh");
+      if (
+        remote &&
+        modelsStatus.value === "idle" &&
+        activeConnection.value?.node_id &&
+        canRefresh()
+      )
+        void loadModels({ silent: true });
       if (notifyResult && originalScope === scope.value) {
         notify(
           t(succeeded ? "app.refreshSucceeded" : "app.refreshFailed"),
@@ -1100,10 +1264,14 @@ export const useOrbitStore = defineStore("orbit", () => {
     ++packageGeneration;
     clearTimeout(packageTimer);
     packagesFresh.value = false;
-    if (typeof window !== "undefined")
-      window.removeEventListener("focus", resumePackages);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    }
     if (typeof document !== "undefined")
-      document.removeEventListener("visibilitychange", resumePackages);
+      document.removeEventListener("visibilitychange", resumeData);
     clearNotice();
     unsubscribe?.();
     unsubscribe = undefined;
@@ -1385,6 +1553,9 @@ export const useOrbitStore = defineStore("orbit", () => {
     imageDraftInputsError,
     refreshImageDraftInputs,
     imagePreviewTask,
+    imageTasksToReview,
+    openImageTask,
+    imageTaskOpenRevision,
     busy,
     update,
     updateOperation,
@@ -1400,6 +1571,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     loginRequestId,
     account,
     sessionPackages,
+    observeData,
     refreshPackages,
     activeConnection,
     canLogin,

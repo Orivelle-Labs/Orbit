@@ -101,12 +101,16 @@ pub struct ListModels {
     connection_id: String,
     #[serde(default)]
     cached: bool,
+    #[serde(default)]
+    sync_catalog: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshAccount {
     connection_id: String,
     expected_revision: u64,
+    #[serde(default)]
+    reconcile_images: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -321,10 +325,19 @@ pub async fn refresh_account(
     native: State<'_, Native>,
     request: RefreshAccount,
 ) -> Result<BootstrapView> {
-    native
+    let state = native
         .service
         .refresh_account(&request.connection_id, request.expected_revision)
-        .await
+        .await?;
+    if request.reconcile_images
+        && state.active_connection_id.as_deref() == Some(&request.connection_id)
+    {
+        let service = native.service.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = service.reconcile_pending_images().await;
+        });
+    }
+    Ok(state)
 }
 #[tauri::command]
 pub async fn start_login(
@@ -364,6 +377,11 @@ pub fn select_node(native: State<'_, Native>, request: Node) -> Result<Bootstrap
 pub async fn list_models(native: State<'_, Native>, request: ListModels) -> Result<Vec<ModelView>> {
     if request.cached {
         native.service.cached_models(&request.connection_id)
+    } else if request.sync_catalog {
+        native
+            .service
+            .refresh_bound_models(&request.connection_id)
+            .await
     } else {
         native.service.list_models(&request.connection_id).await
     }

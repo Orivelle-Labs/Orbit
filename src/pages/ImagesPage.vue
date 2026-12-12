@@ -26,6 +26,13 @@ import ImagePricingSummary from "../components/ImagePricingSummary.vue";
 import { imagePriceProfiles } from "../shared/image-pricing";
 import StatusBadge from "../components/StatusBadge.vue";
 import {
+  imageTaskStatus,
+  localImageLabel,
+  canRetryImageSave,
+  imageInProgress,
+  needsImageAttention,
+} from "../shared/image-task";
+import {
   imageParameterFields,
   imageParameterLabel,
   supportedImageParameters,
@@ -45,6 +52,14 @@ const composer = ref<HTMLFormElement | null>(null);
 const tab = ref("create");
 const { prompt, modelId, inputs, mask, markup, parameters, advanced } = toRefs(
   store.imageDraft,
+);
+watch(
+  [tab, modelId],
+  ([currentTab, selected], _, onCleanup) => {
+    if (currentTab === "create")
+      onCleanup(store.observeData(selected ? "prices" : "catalog"));
+  },
+  { immediate: true },
 );
 const enlarged = ref<HistoryImage | null>(null);
 const detailImageId = ref<string | null>(null);
@@ -289,6 +304,30 @@ const promptLimit = computed(() =>
     : Math.min(constraints.value?.prompt_maximum_bytes ?? 32768, 32768),
 );
 const activeTask = computed(() => store.imagePreviewTask);
+const taskStatus = computed(
+  () =>
+    activeTask.value &&
+    imageTaskStatus(activeTask.value, store.state.image_history),
+);
+const retryAvailable = computed(
+  () => !!activeTask.value && canRetryImageSave(activeTask.value),
+);
+const anotherRequest = computed(
+  () => !!activeTask.value && needsImageAttention(activeTask.value),
+);
+const taskOptions = computed(() =>
+  store.imageTasksToReview.map((task) => ({
+    value: task.id,
+    label: `${task.id.slice(0, 8)} · ${localImageLabel(task)}`,
+    detail: task.started_at ? formatUpdatedAt(task.started_at) : undefined,
+  })),
+);
+watch(
+  () => store.imageTaskOpenRevision,
+  () => {
+    tab.value = "create";
+  },
+);
 const requestedModelLabel = computed(
   () =>
     activeTask.value?.requested_model_label ??
@@ -299,14 +338,14 @@ const requestedModelLabel = computed(
 const resultImages = computed(() =>
   store.history.filter(
     (image) =>
-      activeTask.value?.id === store.imagePreviewTaskId &&
-      activeTask.value?.image_ids.includes(image.id),
+      (activeTask.value?.id === store.imagePreviewTaskId ||
+        activeTask.value?.state === "partially_completed") &&
+      activeTask.value?.id === image.task_id &&
+      activeTask.value.image_ids.includes(image.id),
   ),
 );
 const active = computed(
-  () =>
-    !!activeTask.value &&
-    ["queued", "sending", "waiting", "saving"].includes(activeTask.value.state),
+  () => !!activeTask.value && imageInProgress(activeTask.value),
 );
 const canPrepare = computed(
   () =>
@@ -342,7 +381,8 @@ const submitReason = computed<MessageKey | null>(() => {
   if (store.imageDraftRefreshing) return "images.preparingInputs";
   if (store.imageDraftInputsError && inputs.value.length)
     return "images.prepareInputsFailed";
-  if (active.value) return "images.generationInProgress";
+  if (store.imageTasksToReview.some(imageInProgress))
+    return "images.generationInProgress";
   if (store.busy.has("image-submit")) return "images.submitting";
   if (store.modelsLoading) return "access.waitModels";
   if (!store.imageModels.length) return "images.noModels";
@@ -376,28 +416,11 @@ const elapsed = computed(() =>
       )
     : 0,
 );
-function taskLabel(task: TaskView) {
-  return t(
-    task.state === "save_failed"
-      ? "images.saveFailed"
-      : task.state === "completed"
-        ? "images.completed"
-        : task.state === "partially_completed"
-          ? "images.partiallyCompleted"
-          : task.state === "failed"
-            ? "images.failed"
-            : task.state === "cancelled"
-              ? "images.cancelled"
-              : task.state === "unconfirmed"
-                ? "images.unconfirmed"
-                : task.state === "saving"
-                  ? "images.saving"
-                  : "images.waiting",
-  );
-}
 function taskTone(task: TaskView) {
   return task.state === "completed"
-    ? ("success" as const)
+    ? task.image_ids.length
+      ? ("success" as const)
+      : ("neutral" as const)
     : task.state === "failed" || task.state === "save_failed"
       ? ("error" as const)
       : task.state === "unconfirmed" ||
@@ -559,17 +582,15 @@ async function cancel() {
   }
 }
 async function retrySave() {
-  if (
-    !activeTask.value ||
-    !activeTask.value.local_save_available ||
-    !["save_failed", "unconfirmed"].includes(activeTask.value.state)
-  )
-    return;
+  if (!activeTask.value || !retryAvailable.value) return;
+  const id = activeTask.value.id;
+  const scope = store.scope;
   const result = await store.perform("image-save", "retry_local_save", {
-    task_id: activeTask.value.id,
+    task_id: id,
   });
-  if (result) {
-    store.acceptTask(result);
+  if (result?.id === id && scope === store.scope) {
+    if (!store.imagePreviewTaskId || store.imagePreviewTaskId === id)
+      store.acceptTask(result);
     await store.refresh();
   }
 }
@@ -1167,38 +1188,77 @@ function copyLabel(image: HistoryImage) {
               {{ t("action.login") }}
             </button>
           </p>
+          <p v-if="anotherRequest" class="field-hint">
+            {{ t("images.newRequestHint") }}
+          </p>
           <button
             type="submit"
-            class="button primary generate-button"
+            class="button generate-button"
+            :class="retryAvailable ? 'secondary' : 'primary'"
             :disabled="!canSubmit"
             :aria-describedby="submitReason ? 'image-submit-reason' : undefined"
           >
             <OrbitIcon name="spark" />{{
-              t(inputs.length ? "images.edit" : "images.generate")
+              t(
+                anotherRequest
+                  ? inputs.length
+                    ? "images.newEdit"
+                    : "images.newGeneration"
+                  : inputs.length
+                    ? "images.edit"
+                    : "images.generate",
+              )
             }}
           </button>
         </div>
       </form>
       <section class="image-result" :aria-label="t('images.empty')">
-        <template v-if="activeTask"
+        <div v-if="taskOptions.length > 1" class="field">
+          <label for="image-task" class="field-label">{{
+            t("images.taskPicker")
+          }}</label>
+          <OrbitSelect
+            id="image-task"
+            :model-value="activeTask?.id ?? ''"
+            :options="taskOptions"
+            @update:model-value="store.openImageTask"
+          />
+        </div>
+        <template v-if="activeTask && taskStatus"
           ><div class="task-header">
             <StatusBadge
-              :text="taskLabel(activeTask)"
+              :text="taskStatus.label"
               :tone="taskTone(activeTask)"
             /><span v-if="active" class="elapsed" role="timer"
               >{{ elapsed }} {{ t("common.seconds") }}</span
             >
           </div>
-          <p
-            v-if="activeTask.state === 'partially_completed'"
-            class="field-hint"
-            data-image-partial-results
+          <div
+            v-if="!active"
+            class="image-task-status field-hint"
+            role="status"
           >
-            {{ t("images.savedCount") }} · {{ resultImages.length }}/{{
-              activeTask.parameters.n ?? 1
-            }}
-          </p>
-          <p v-if="activeTask.error" class="error-text" role="alert">
+            <span
+              :data-image-partial-results="
+                activeTask.state === 'partially_completed' ? '' : undefined
+              "
+              >{{ t("images.savedCount") }} · {{ taskStatus.saved }}</span
+            >
+            <span
+              >{{ t("images.platformResult") }} ·
+              {{ taskStatus.platform }}</span
+            >
+            <span
+              >{{ t("images.chargeStatus") }} · {{ taskStatus.charge }}</span
+            >
+          </div>
+          <p
+            v-if="
+              activeTask.error && activeTask.error.code !== 'result_unconfirmed'
+            "
+            class="error-text"
+            role="alert"
+          >
             {{
               imageFailureMessage(
                 activeTask.error.code,
@@ -1289,11 +1349,12 @@ function copyLabel(image: HistoryImage) {
               :name="active ? 'loader' : 'images'"
               :class="{ spinning: active }"
             />
-            <p>{{ taskLabel(activeTask) }}</p>
+            <p>{{ taskStatus.label }}</p>
             <p
               v-if="
-                activeTask.state === 'unconfirmed' ||
-                activeTask.state === 'cancelled'
+                activeTask.result_state === 'unconfirmed' &&
+                (activeTask.state === 'unconfirmed' ||
+                  activeTask.state === 'cancelled')
               "
               class="muted"
             >
@@ -1301,11 +1362,7 @@ function copyLabel(image: HistoryImage) {
             </p>
           </div>
           <div
-            v-if="
-              (active && activeTask.state !== 'saving') ||
-              (activeTask.local_save_available &&
-                ['save_failed', 'unconfirmed'].includes(activeTask.state))
-            "
+            v-if="(active && activeTask.state !== 'saving') || retryAvailable"
             class="task-actions"
           >
             <button
@@ -1316,11 +1373,8 @@ function copyLabel(image: HistoryImage) {
             >
               {{ t("action.cancel") }}</button
             ><button
-              v-if="
-                activeTask.local_save_available &&
-                ['save_failed', 'unconfirmed'].includes(activeTask.state)
-              "
-              class="button secondary"
+              v-if="retryAvailable"
+              class="button primary"
               :disabled="store.busy.has('image-save')"
               @click="retrySave"
             >

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onScopeDispose } from "vue";
 import { useOrbitStore } from "../stores/orbit";
 import { t } from "../shared/i18n";
 import { formatUpdatedAt } from "../shared/format";
@@ -6,6 +7,7 @@ import type { SessionPackageStatusView } from "../shared/contracts";
 import PackageMoney from "./PackageMoney.vue";
 import ExclusiveAccountUsage from "./ExclusiveAccountUsage.vue";
 const store = useOrbitStore();
+onScopeDispose(store.observeData("packages"));
 function sourceInputUnavailable(row: SessionPackageStatusView) {
   return (
     row.state === "unavailable" && row.reason === "source_input_incompatible"

@@ -252,8 +252,13 @@ describe("read-only package status", () => {
       command === "list_models" ? [] : pending.promise,
     );
     const store = useOrbitStore();
+    store.observeData("packages");
     store.acceptState(snapshot());
     await vi.advanceTimersByTimeAsync(1000);
+    expect(bridge.call).toHaveBeenCalledWith(
+      "refresh_account",
+      expect.any(Object),
+    );
     store.acceptState(snapshot(2, 2, 30_000));
     expect(store.sessionPackages[0]!.order_id).toBe("order-2");
     store.acceptState(snapshot(3, 3, 30_000, "synthetic-account-b"));
@@ -290,6 +295,9 @@ describe("read-only package status", () => {
     const store = useOrbitStore();
     const view = snapshot(1, 1, 30_000);
     store.acceptState(view);
+    store.observeData("packages");
+    window.dispatchEvent(new Event("blur"));
+    vi.setSystemTime(Date.now() + 31_000);
     window.dispatchEvent(new Event("focus"));
     expect(store.sessionPackages[0]!.state).toBe("unknown");
     pending.resolve(snapshot(2, 1, 30_000));

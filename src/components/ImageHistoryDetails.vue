@@ -11,6 +11,8 @@ import {
   imageCountLabel,
   imageParameterLabel,
 } from "../shared/image-parameters";
+import { useOrbitStore } from "../stores/orbit";
+import { imageTaskStatus } from "../shared/image-task";
 import OrbitDialog from "./OrbitDialog.vue";
 import OrbitIcon from "./OrbitIcon.vue";
 
@@ -32,6 +34,10 @@ const task = computed(() =>
   props.task.account_id === props.image.account_id
     ? props.task
     : null,
+);
+const store = useOrbitStore();
+const status = computed(
+  () => task.value && imageTaskStatus(task.value, store.state.image_history),
 );
 const format = computed(() =>
   props.image?.mime === "image/svg+xml"
@@ -177,7 +183,14 @@ const parameterRows = computed(() => {
               <time :datetime="image.created_at">{{
                 formatUpdatedAt(image.created_at)
               }}</time>
-              · {{ t("images.completed") }}
+              · {{ status?.label ?? t("images.completed") }}
+            </p>
+            <p v-if="status" class="image-task-status field-hint">
+              <span>{{ t("images.savedCount") }} · {{ status.saved }}</span>
+              <span
+                >{{ t("images.platformResult") }} · {{ status.platform }}</span
+              >
+              <span>{{ t("images.chargeStatus") }} · {{ status.charge }}</span>
             </p>
           </div>
           <section>

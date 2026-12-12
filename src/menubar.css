@@ -394,6 +394,9 @@ html.menubar-window body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.mb-task-info > .mb-task-status {
+  white-space: normal;
+}
 .mb-task-chevron {
   width: 13px;
   height: 13px;

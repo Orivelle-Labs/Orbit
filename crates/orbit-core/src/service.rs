@@ -290,6 +290,12 @@ impl Drop for MaintenanceLease<'_> {
         }
     }
 }
+#[derive(Default)]
+struct ReconciliationCursor {
+    connection: String,
+    after: String,
+    idle_at: Option<u64>,
+}
 pub struct Service {
     pub store: Arc<Store>,
     pub vault: Arc<dyn Vault>,
@@ -311,6 +317,8 @@ pub struct Service {
     pending_authorization: Mutex<Option<PendingAuthorization>>,
     cancelled: Mutex<HashSet<String>>,
     image_workers: Arc<Semaphore>,
+    image_generation: AtomicU64,
+    reconciliation_cursor: tokio::sync::Mutex<ReconciliationCursor>,
     image_memory_workers: Arc<Semaphore>,
     session_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     network_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -413,6 +421,8 @@ impl Service {
             pending_authorization: Mutex::new(None),
             cancelled: Mutex::new(HashSet::new()),
             image_workers: Arc::new(Semaphore::new(2)),
+            image_generation: AtomicU64::new(0),
+            reconciliation_cursor: Default::default(),
             image_memory_workers: Arc::new(Semaphore::new(2)),
             session_locks: Mutex::new(HashMap::new()),
             network_locks: Mutex::new(HashMap::new()),
@@ -726,6 +736,7 @@ impl Service {
     fn persist_task(&self, snap: &TaskSnapshot) -> Result<()> {
         self.ensure_mutations_available()?;
         self.store.put_task(snap)?;
+        self.image_generation.fetch_add(1, Ordering::Release);
         self.changed();
         Ok(())
     }
@@ -1913,40 +1924,91 @@ impl Service {
             return Err(fail("connection_conflict"));
         }
         self.refresh_account_cache(id, false).await?;
-        if self.image_workers.available_permits() == 2 {
-            for task_id in self.store.unsettled_task_ids(
-                &record.view.account_id,
-                id,
-                &record.view.panel_origin,
-                &record.installation_id,
-            )? {
-                // A prior network lookup may have yielded while local state changed.
-                let Some(mut snapshot) =
-                    self.store.get::<TaskSnapshot>("task-snapshot", &task_id)?
-                else {
-                    continue;
-                };
-                if snapshot.task.account_id == record.view.account_id
-                    && snapshot.task.connection_id == id
-                    && snapshot.panel_origin == record.view.panel_origin
-                    && snapshot.installation_id == record.installation_id
-                    && snapshot.task.request_id.is_some()
-                    && !["queued", "sending", "waiting", "saving"]
-                        .contains(&snapshot.task.state.as_str())
-                    && (snapshot.task.result_state == "unconfirmed"
-                        || [
-                            "unavailable",
-                            "pending",
-                            "reconciliation_pending",
-                            "incomplete",
-                        ]
-                        .contains(&snapshot.task.charge_state.as_str()))
-                {
-                    let _ = self.reconcile_task(&mut snapshot).await;
-                }
+        self.bootstrap()
+    }
+
+    /// Read-only Panel lookups are independent of account and price refreshes.
+    /// A slow or permanently unconfirmed request must not starve older tasks.
+    pub async fn reconcile_pending_images(&self) -> Result<()> {
+        const BATCH: usize = 8;
+        let Ok(mut cursor) = self.reconciliation_cursor.try_lock() else {
+            return Ok(());
+        };
+        if self.image_workers.available_permits() != 2 {
+            return Ok(());
+        }
+        self.ensure_mutations_available()?;
+        let Some(record) = self.active_record()? else {
+            return Ok(());
+        };
+        if record.session_status != "authenticated" {
+            return Ok(());
+        }
+        let id = &record.view.id;
+        if cursor.connection != *id {
+            *cursor = ReconciliationCursor {
+                connection: id.clone(),
+                ..Default::default()
+            };
+        }
+        // Once a full scan finds no work, do not reparse history on every tick.
+        // persist_task invalidates this checkpoint, including while a scan runs.
+        let generation = self.image_generation.load(Ordering::Acquire);
+        if cursor.idle_at == Some(generation) {
+            return Ok(());
+        }
+        let batch = self.store.unsettled_task_ids(
+            &record.view.account_id,
+            id,
+            &record.view.panel_origin,
+            &record.installation_id,
+            &cursor.after,
+            BATCH,
+        )?;
+        if batch.is_empty() && cursor.after.is_empty() {
+            cursor.idle_at = Some(generation);
+        }
+        let full_batch = batch.len() == BATCH;
+        for task_id in batch {
+            // A prior lookup may have yielded while the session or local files changed.
+            if self.image_workers.available_permits() != 2
+                || !self.active_record()?.is_some_and(|current| {
+                    current.view.id == *id
+                        && current.view.revision == record.view.revision
+                        && current.authorization_epoch == record.authorization_epoch
+                        && current.session_status == "authenticated"
+                })
+            {
+                return Ok(());
+            }
+            cursor.after.clone_from(&task_id);
+            let Some(mut snapshot) = self.store.get::<TaskSnapshot>("task-snapshot", &task_id)?
+            else {
+                continue;
+            };
+            if snapshot.task.account_id == record.view.account_id
+                && snapshot.task.connection_id == *id
+                && snapshot.panel_origin == record.view.panel_origin
+                && snapshot.installation_id == record.installation_id
+                && snapshot.task.request_id.is_some()
+                && !["queued", "sending", "waiting", "saving"]
+                    .contains(&snapshot.task.state.as_str())
+                && (snapshot.task.result_state == "unconfirmed"
+                    || [
+                        "unavailable",
+                        "pending",
+                        "reconciliation_pending",
+                        "incomplete",
+                    ]
+                    .contains(&snapshot.task.charge_state.as_str()))
+            {
+                let _ = self.reconcile_task(&mut snapshot).await;
             }
         }
-        self.bootstrap()
+        if !full_batch {
+            cursor.after.clear();
+        }
+        Ok(())
     }
     #[cfg(test)]
     pub fn select_connection(&self, id: &str) -> Result<BootstrapView> {
@@ -2108,6 +2170,14 @@ impl Service {
         Ok(self.account_cache(&record)?.models)
     }
     pub async fn list_models(&self, id: &str) -> Result<Vec<ModelView>> {
+        self.fetch_models(id, false).await
+    }
+    /// Explicit manual refresh and the native timer may synchronize a confirmed
+    /// switch. Price reads and read-only preview lookups never enter this path.
+    pub async fn refresh_bound_models(&self, id: &str) -> Result<Vec<ModelView>> {
+        self.fetch_models(id, true).await
+    }
+    async fn fetch_models(&self, id: &str, synchronize_codex: bool) -> Result<Vec<ModelView>> {
         let _operation = self.begin_mutation()?;
         let requested_at = chrono::Utc::now();
         let lock = self.network_lock(&format!("models/{id}"))?;
@@ -2153,6 +2223,8 @@ impl Service {
             let current = self.record(id)?;
             if current.view.revision != record.view.revision
                 || current.session_status != "authenticated"
+                || current.installation_id != record.installation_id
+                || current.authorization_epoch != record.authorization_epoch
             {
                 return Err(fail("connection_conflict"));
             }
@@ -2165,7 +2237,9 @@ impl Service {
             self.store
                 .put("account-cache", id, &record.view.account_id, &cache)?;
         }
-        self.sync_codex_models_if_bound(id);
+        if synchronize_codex {
+            self.sync_codex_models_if_bound(id);
+        }
         self.changed();
         Ok(models)
     }
@@ -7527,6 +7601,10 @@ mod tests {
     #[tokio::test]
     async fn codex_model_poll_refreshes_the_scoped_catalog_and_preserves_saved_bytes_offline() {
         let f = policy_fixture(ClientKind::Codex);
+        f.service.http.scripted(Arc::new(|_| {
+            panic!("without a committed Codex switch a background tick stays local")
+        }));
+        f.service.synchronize_models().await.unwrap();
         let preview = f
             .service
             .preview_client_config_legacy(
@@ -7566,6 +7644,14 @@ mod tests {
                 })
             })
         }));
+        let original = std::fs::read(f.service.paths.codex_catalog()).unwrap();
+        f.service.list_models(&f.record.view.id).await.unwrap();
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 1);
+        assert_eq!(
+            std::fs::read(f.service.paths.codex_catalog()).unwrap(),
+            original,
+            "ordinary model reads must not trigger a Codex rewrite"
+        );
         let revisions = Arc::new(Mutex::new(Vec::new()));
         let observed = revisions.clone();
         f.service
@@ -10310,7 +10396,7 @@ mod tests {
         );
     }
     #[tokio::test]
-    async fn manual_refresh_uses_only_account_and_captured_fact_gets_and_keeps_as_of_cache() {
+    async fn account_read_and_independent_image_lookups_keep_as_of_cache() {
         let (_dir, service, _vault, record, _install) = setup();
         let snapshot = task_snapshot(&record);
         service.persist_task(&snapshot).unwrap();
@@ -10338,10 +10424,18 @@ mod tests {
             .unwrap();
         assert_eq!(first.tasks[0].charge_state, "unavailable");
         assert!(first.session.account.as_ref().unwrap().updated_at.is_some());
-        let second = service
-            .refresh_account(&record.view.id, record.view.revision)
-            .await
-            .unwrap();
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "account reads never reconcile"
+        );
+        service.reconcile_pending_images().await.unwrap();
+        assert_eq!(
+            service.bootstrap().unwrap().tasks[0].charge_state,
+            "unavailable"
+        );
+        service.reconcile_pending_images().await.unwrap();
+        let second = service.bootstrap().unwrap();
         assert_eq!(second.tasks[0].charge_state, "charged");
         assert_eq!(
             second.tasks[0].charges[0].request_id.as_deref(),
@@ -10601,6 +10695,7 @@ mod tests {
             .refresh_account(&record.view.id, record.view.revision)
             .await
             .unwrap();
+        service.reconcile_pending_images().await.unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 0);
         drop(permit);
         service.reconcile_task(&mut snapshot).await.unwrap();

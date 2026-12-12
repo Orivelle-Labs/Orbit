@@ -116,6 +116,18 @@ fn observe_native(app: &tauri::AppHandle, service: Arc<Service>) -> orbit_core::
             .await;
         }
     });
+    let images = Arc::downgrade(&service);
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let Some(service) = images.upgrade() else {
+                break;
+            };
+            let _ = service.reconcile_pending_images().await;
+        }
+    });
     let model_sync = Arc::downgrade(&service);
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));

@@ -684,6 +684,7 @@ test("crash-recovered local materials expose only a local saving retry", async (
   const state = bootstrap();
   const recovered = task("unconfirmed");
   recovered.local_save_available = true;
+  recovered.image_ids = ["staged-image"];
   state.tasks = [recovered];
   await fixture(page, { state });
   await page.goto("/#/images");

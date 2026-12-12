@@ -711,6 +711,7 @@ export type MenubarDestination =
 export type MenubarRequest =
   | { action: "ready" | "hide" | "menu" }
   | { action: "resize"; height: number }
+  | { action: "open_image_task"; task_id: string }
   | { action: "open"; destination: MenubarDestination };
 export interface IpcCommands {
   list_api_keys: { args: ApiKeyQuery; result: ApiKeyPage };
@@ -727,7 +728,11 @@ export interface IpcCommands {
   start_login: { args: Record<string, never>; result: LoginStart };
   cancel_login: { args: { request_id: string }; result: BootstrapView };
   refresh_account: {
-    args: { connection_id: string; expected_revision: number };
+    args: {
+      connection_id: string;
+      expected_revision: number;
+      reconcile_images?: boolean;
+    };
     result: BootstrapView;
   };
   logout: { args: { connection_id: string }; result: BootstrapView };
@@ -736,7 +741,7 @@ export interface IpcCommands {
     result: BootstrapView;
   };
   list_models: {
-    args: { connection_id: string; cached?: boolean };
+    args: { connection_id: string; cached?: boolean; sync_catalog?: boolean };
     result: ModelView[];
   };
   probe_nodes: {

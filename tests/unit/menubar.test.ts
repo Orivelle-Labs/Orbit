@@ -213,3 +213,64 @@ describe("macOS menu bar panel", () => {
     });
   });
 });
+
+it("includes partial deliveries and opens the exact task from the tray", async () => {
+  const partial = task("partially_completed");
+  Object.assign(partial, {
+    id: "37553f74-7344-4dad-b454-183189fb46a0",
+    parameters: { n: 2 },
+    image_ids: ["one"],
+    result_state: "confirmed",
+    outcome: "succeeded",
+    charge_state: "charged",
+  });
+  current.tasks = [task(), partial];
+  current.image_history = [
+    {
+      id: "one",
+      task_id: partial.id,
+      account_id: partial.account_id,
+      created_at: new Date().toISOString(),
+      requested_model: partial.requested_model,
+      observed_model: null,
+      mime: "image/png",
+      width: 16,
+      height: 16,
+      bytes: 10,
+      preview_url: null,
+    },
+  ];
+  await show();
+  const row = wrapper!.get(".mb-task-row");
+  expect(row.text()).toContain("已保存成品 1/2");
+  expect(row.text()).toContain("平台结果 成功");
+  expect(row.text()).toContain("费用状态 已结算");
+  await row.trigger("click");
+  expect(bridge.call).toHaveBeenCalledWith("menubar_control", {
+    action: "open_image_task",
+    task_id: partial.id,
+  });
+});
+
+it("prioritizes a retryable local save over a different failure and preserves separate charge and result states", async () => {
+  const retry = task("save_failed");
+  Object.assign(retry, {
+    id: "266c9b18-9a9f-4726-b677-1af18dcf0b80",
+    image_ids: ["staged-only"],
+    result_state: "confirmed",
+    outcome: "succeeded",
+    charge_state: "reconciliation_pending",
+  });
+  current.tasks = [task("failed"), retry];
+  await show();
+  const row = wrapper!.get(".mb-task-row");
+  expect(row.text()).toContain("本地保存失败");
+  expect(row.text()).toContain("已保存成品 0/1");
+  expect(row.text()).toContain("平台结果 成功");
+  expect(row.text()).toContain("费用状态 待核账");
+  await row.trigger("click");
+  expect(bridge.call).toHaveBeenCalledWith("menubar_control", {
+    action: "open_image_task",
+    task_id: retry.id,
+  });
+});
