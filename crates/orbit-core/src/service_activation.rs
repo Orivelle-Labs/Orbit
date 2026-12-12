@@ -118,7 +118,7 @@ impl Service {
             .account_gate
             .lock()
             .map_err(|_| fail("state_unavailable"))?;
-        let snapshot = self.store.snapshot()?;
+        let snapshot = self.store.activation_snapshot()?;
         let active = snapshot
             .meta
             .get("active_connection")

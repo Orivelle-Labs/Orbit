@@ -3,7 +3,7 @@ use crate::{
     error::{Result, fail},
     identity::{HelperBinding, Installation},
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
 use std::{
@@ -21,6 +21,11 @@ pub struct Snapshot {
     records: Vec<(String, String, String, String)>,
     pub meta: HashMap<String, String>,
     pub revision: u64,
+}
+enum SnapshotKind {
+    Full,
+    Control,
+    Activation,
 }
 pub struct PreviewScope {
     pub token: String,
@@ -41,6 +46,10 @@ pub fn preview_scope_token(
     crate::identity::sha256(format!("orbit-preview-v1\n{nonce}\n{origin}\n{account_id}\n{installation_id}\n{connection_id}\n{revision}\n").as_bytes())
 }
 impl Snapshot {
+    #[cfg(test)]
+    pub(crate) fn record_bytes(&self) -> usize {
+        self.records.iter().map(|row| row.3.len()).sum()
+    }
     pub fn get<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
         self.records
             .iter()
@@ -155,11 +164,14 @@ impl Store {
             )
             .map_err(|_| fail("database_unavailable"))?;
         // Never replay a network task after a crash or process exit.
-        for mut task in if recover_tasks {
-            store.list::<TaskView>("task", None)?
+        for id in if recover_tasks {
+            store.pending_task_ids(true)?
         } else {
             Vec::new()
         } {
+            let mut task = store
+                .get::<TaskView>("task", &id)?
+                .ok_or_else(|| fail("task_unavailable"))?;
             let interrupted =
                 ["queued", "sending", "waiting", "saving"].contains(&task.state.as_str());
             if !interrupted && !task.local_save_available {
@@ -419,6 +431,86 @@ impl Store {
         }
         Ok(values)
     }
+    /// Validate every historical record during upgrade without collecting the entire table.
+    pub(crate) fn validate_records<T: DeserializeOwned>(&self, kind: &str) -> Result<()> {
+        let db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
+        let mut stmt = db
+            .prepare("SELECT payload FROM records WHERE kind=?1")
+            .map_err(|_| fail("database_unavailable"))?;
+        let rows = stmt
+            .query_map([kind], |row| row.get::<_, String>(0))
+            .map_err(|_| fail("database_unavailable"))?;
+        for row in rows {
+            let payload = row.map_err(|_| fail("database_unavailable"))?;
+            serde_json::from_str::<T>(&payload).map_err(|_| fail("local_metadata_invalid"))?;
+        }
+        Ok(())
+    }
+    fn query_strings(&self, sql: &str, args: impl rusqlite::Params) -> Result<Vec<String>> {
+        let db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
+        let mut stmt = db.prepare(sql).map_err(|_| fail("database_unavailable"))?;
+        stmt.query_map(args, |row| row.get(0))
+            .map_err(|_| fail("database_unavailable"))?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(|_| fail("database_unavailable"))
+    }
+    /// Only pending identities cross the database boundary; load their bodies one at a time.
+    pub(crate) fn pending_task_ids(&self, include_local_retries: bool) -> Result<Vec<String>> {
+        self.query_strings(
+            "SELECT id FROM records WHERE kind='task' AND (
+               json_extract(payload,'$.state') IN ('queued','sending','waiting','saving')
+               OR (?1 AND json_extract(payload,'$.local_save_available')=1)
+             ) ORDER BY rowid DESC",
+            [include_local_retries],
+        )
+    }
+    pub(crate) fn unsettled_task_ids(
+        &self,
+        account: &str,
+        connection: &str,
+        origin: &str,
+        installation: &str,
+    ) -> Result<Vec<String>> {
+        self.query_strings(
+            "SELECT id FROM records WHERE kind='task-snapshot' AND scope=?1
+             AND json_extract(payload,'$.task.connection_id')=?2
+             AND json_extract(payload,'$.panel_origin')=?3
+             AND json_extract(payload,'$.installation_id')=?4
+             AND json_extract(payload,'$.task.request_id') IS NOT NULL
+             AND json_extract(payload,'$.task.state') NOT IN ('queued','sending','waiting','saving')
+             AND (json_extract(payload,'$.task.result_state')='unconfirmed'
+                  OR json_extract(payload,'$.task.charge_state') IN ('unavailable','pending','reconciliation_pending','incomplete'))
+             ORDER BY rowid DESC",
+            params![account, connection, origin, installation],
+        )
+    }
+    pub(crate) fn active_task_references(&self, account: &str) -> Result<Vec<String>> {
+        self.query_strings(
+            "SELECT DISTINCT json_extract(payload,'$.secret_reference') FROM records
+             WHERE kind='task-snapshot' AND scope=?1
+             AND json_extract(payload,'$.task.state') IN ('queued','sending','waiting','saving')",
+            [account],
+        )
+    }
+    pub(crate) fn owns_partial_preview(&self, scope: &PreviewScope, id: &str) -> Result<bool> {
+        let db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM records WHERE kind='task-snapshot' AND scope=?1
+              AND json_extract(payload,'$.task.partial_preview.id')=?2
+              AND json_extract(payload,'$.panel_origin')=?3
+              AND json_extract(payload,'$.task.connection_id')=?4
+              AND json_extract(payload,'$.task.connection_revision')=?5)",
+            params![
+                scope.account_id,
+                id,
+                scope.origin,
+                scope.connection_id,
+                scope.connection_revision
+            ],
+            |row| row.get(0),
+        )
+        .map_err(|_| fail("database_unavailable"))
+    }
     fn advance(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         tx.execute("UPDATE meta SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='state_revision'",[]).map_err(|_|fail("database_unavailable"))?;
         Ok(())
@@ -447,12 +539,84 @@ impl Store {
         Ok(())
     }
     pub fn snapshot(&self) -> Result<Snapshot> {
+        self.read_snapshot(SnapshotKind::Full)
+    }
+    pub(crate) fn activation_snapshot(&self) -> Result<Snapshot> {
+        self.read_snapshot(SnapshotKind::Activation)
+    }
+    pub(crate) fn control_snapshot(&self) -> Result<Snapshot> {
+        self.read_snapshot(SnapshotKind::Control)
+    }
+    fn read_snapshot(&self, kind: SnapshotKind) -> Result<Snapshot> {
         let mut db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
         let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
+        let snapshot = Self::snapshot_in(&tx, kind)?;
+        tx.commit().map_err(|_| fail("database_unavailable"))?;
+        Ok(snapshot)
+    }
+    /// Read the complete, ordered UI history for the active account and origin
+    /// in the same transaction as its identity and revision. Avoid copying the
+    /// private task snapshots (including prompts and input metadata) into memory.
+    pub(crate) fn bootstrap_snapshot(
+        &self,
+    ) -> Result<(Snapshot, Vec<TaskView>, Vec<HistoryImage>)> {
+        let mut db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
+        let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
+        let snapshot = Self::snapshot_in(&tx, SnapshotKind::Control)?;
+        let actor: Option<(String, String)> = tx.query_row(
+            "SELECT json_extract(payload,'$.view.account_id'),json_extract(payload,'$.view.panel_origin')
+             FROM records WHERE kind='connection' AND id=(SELECT value FROM meta WHERE key='active_connection')
+             AND json_extract(payload,'$.session_status') IN ('authenticated','refreshing')
+             AND (json_extract(payload,'$.session_expires_at') IS NULL OR json_extract(payload,'$.session_expires_at')>?1)",
+            [chrono::Utc::now().timestamp()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().map_err(|_| fail("database_unavailable"))?;
+        let mut tasks = Vec::new();
+        let mut history = Vec::new();
+        if let Some((account, origin)) = actor {
+            let mut stmt = tx.prepare(
+                "SELECT t.payload FROM records s JOIN records t ON t.kind='task' AND t.id=s.id AND t.scope=s.scope
+                 WHERE s.kind='task-snapshot' AND s.scope=?1 AND json_extract(s.payload,'$.panel_origin')=?2
+                 ORDER BY s.rowid DESC",
+            ).map_err(|_| fail("database_unavailable"))?;
+            let rows = stmt
+                .query_map(params![account, origin], |row| row.get::<_, String>(0))
+                .map_err(|_| fail("database_unavailable"))?;
+            for row in rows {
+                let payload = row.map_err(|_| fail("database_unavailable"))?;
+                tasks.push(
+                    serde_json::from_str(&payload).map_err(|_| fail("local_metadata_invalid"))?,
+                );
+            }
+            let mut stmt = tx.prepare(
+                "SELECT payload FROM records WHERE kind='image' AND scope=?1 ORDER BY rowid DESC"
+            ).map_err(|_| fail("database_unavailable"))?;
+            let rows = stmt
+                .query_map([account], |row| row.get::<_, String>(0))
+                .map_err(|_| fail("database_unavailable"))?;
+            for row in rows {
+                let payload = row.map_err(|_| fail("database_unavailable"))?;
+                history.push(
+                    serde_json::from_str(&payload).map_err(|_| fail("local_metadata_invalid"))?,
+                );
+            }
+        }
+        tx.commit().map_err(|_| fail("database_unavailable"))?;
+        Ok((snapshot, tasks, history))
+    }
+    fn snapshot_in(tx: &Transaction<'_>, kind: SnapshotKind) -> Result<Snapshot> {
         let mut records = vec![];
         let mut size = 0usize;
         {
-            let mut stmt=tx.prepare("SELECT kind,id,scope,CASE WHEN kind='journal' THEN json_remove(payload,'$.ciphertext') ELSE payload END FROM records WHERE kind IN ('connection','installation','account-cache','task','task-snapshot','image','journal','settings','client-state','client-activation','binding','authorization-pending') ORDER BY rowid DESC").map_err(|_|fail("database_unavailable"))?;
+            let filter = match kind {
+                SnapshotKind::Full => "kind IN ('connection','installation','account-cache','task','task-snapshot','image','journal','settings','client-state','client-activation','binding','authorization-pending')",
+                SnapshotKind::Control => "kind IN ('connection','installation','journal','settings','client-state','client-activation','binding','authorization-pending')
+                    OR (kind='account-cache' AND id=(SELECT value FROM meta WHERE key='active_connection'))",
+                SnapshotKind::Activation => "kind='client-activation'
+                    OR (kind='connection' AND id=(SELECT value FROM meta WHERE key='active_connection'))
+                    OR (kind='binding' AND scope=(SELECT scope FROM records WHERE kind='connection' AND id=(SELECT value FROM meta WHERE key='active_connection')))",
+            };
+            let mut stmt=tx.prepare(&format!("SELECT kind,id,scope,CASE WHEN kind='journal' THEN json_remove(payload,'$.ciphertext') ELSE payload END FROM records WHERE {filter} ORDER BY rowid DESC")).map_err(|_|fail("database_unavailable"))?;
             for row in stmt
                 .query_map([], |r| {
                     Ok((
@@ -489,7 +653,6 @@ impl Store {
             .get("state_revision")
             .and_then(|v| v.parse().ok())
             .ok_or_else(|| fail("local_metadata_invalid"))?;
-        tx.commit().map_err(|_| fail("database_unavailable"))?;
         Ok(Snapshot {
             records,
             meta,
