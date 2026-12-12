@@ -817,9 +817,7 @@ impl Service {
         let bindings = self
             .store
             .list::<HelperBinding>("binding", Some(&record.view.account_id))?;
-        let tasks = self
-            .store
-            .list::<TaskSnapshot>("task-snapshot", Some(&record.view.account_id))?;
+        let active_references = self.store.active_task_references(&record.view.account_id)?;
         for mut credential in self
             .store
             .list::<KeyCredential>("api-key-credential", Some(&record.view.account_id))?
@@ -830,11 +828,7 @@ impl Service {
                 || bindings.iter().any(|binding| {
                     binding.enabled && binding.secret_reference == credential.secret_reference
                 })
-                || tasks.iter().any(|task| {
-                    task.secret_reference == credential.secret_reference
-                        && ["queued", "sending", "waiting", "saving"]
-                            .contains(&task.task.state.as_str())
-                })
+                || active_references.contains(&credential.secret_reference)
             {
                 continue;
             }

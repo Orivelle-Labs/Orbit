@@ -319,7 +319,7 @@ pub struct Service {
 }
 impl Service {
     pub(crate) fn validate_upgrade_store(store: &Store) -> Result<()> {
-        let _ = store.snapshot()?;
+        let _ = store.control_snapshot()?;
         let _ = store.settings()?;
         let _ = store.list::<LoginStart>("authorization-pending", None)?;
         let _ = store.list::<AuthorizationEvent>("authorization-terminal", None)?;
@@ -328,10 +328,10 @@ impl Service {
         let _ = store.list::<Installation>("installation", None)?;
         let _ = store.list::<HelperBinding>("binding", None)?;
         let _ = store.list::<ClientView>("client-state", None)?;
-        let _ = store.list::<TaskSnapshot>("task-snapshot", None)?;
-        let _ = store.list::<TaskView>("task", None)?;
-        let _ = store.list::<HistoryImage>("image", None)?;
-        let _ = store.list::<InputRecord>("input", None)?;
+        store.validate_records::<TaskSnapshot>("task-snapshot")?;
+        store.validate_records::<TaskView>("task")?;
+        store.validate_records::<HistoryImage>("image")?;
+        store.validate_records::<InputRecord>("input")?;
         let _ = store.list::<Journal>("journal", None)?;
         Self::validate_api_key_store(store)?;
         Self::validate_client_activation_store(store)?;
@@ -633,7 +633,9 @@ impl Service {
     fn changed(&self) {
         self.state_revision.fetch_add(1, Ordering::SeqCst);
         let observer = self.observer.lock().ok().and_then(|o| o.clone());
-        if let (Some(observer), Ok(snapshot)) = (observer, self.bootstrap()) {
+        if let Some(observer) = observer
+            && let Ok(snapshot) = self.bootstrap()
+        {
             observer(snapshot);
         }
     }
@@ -784,7 +786,7 @@ impl Service {
     }
     pub fn bootstrap(&self) -> Result<BootstrapView> {
         // All actor data and its revision are read from the same SQLite transaction.
-        let snapshot = self.store.snapshot()?;
+        let (snapshot, actor_tasks, actor_history) = self.store.bootstrap_snapshot()?;
         let records = snapshot.list::<ConnectionRecord>("connection", None)?;
         let active = snapshot
             .meta
@@ -831,19 +833,10 @@ impl Service {
                 .into();
             }
             if matches!(session.status.as_str(), "authenticated" | "refreshing") {
-                for snap in
-                    snapshot.list::<TaskSnapshot>("task-snapshot", Some(&record.view.account_id))?
-                {
-                    if snap.panel_origin == record.view.panel_origin {
-                        if let Some(task) = snapshot.get("task", &snap.task.id)? {
-                            tasks.push(task);
-                        }
-                    }
-                }
+                tasks = actor_tasks;
                 let task_ids: HashSet<String> =
                     tasks.iter().map(|t: &TaskView| t.id.clone()).collect();
-                history = snapshot
-                    .list::<HistoryImage>("image", Some(&record.view.account_id))?
+                history = actor_history
                     .into_iter()
                     .filter(|i| task_ids.contains(&i.task_id))
                     .map(|mut i| {
@@ -1921,11 +1914,20 @@ impl Service {
         }
         self.refresh_account_cache(id, false).await?;
         if self.image_workers.available_permits() == 2 {
-            for mut snapshot in self
-                .store
-                .list::<TaskSnapshot>("task-snapshot", Some(&record.view.account_id))?
-            {
-                if snapshot.task.connection_id == id
+            for task_id in self.store.unsettled_task_ids(
+                &record.view.account_id,
+                id,
+                &record.view.panel_origin,
+                &record.installation_id,
+            )? {
+                // A prior network lookup may have yielded while local state changed.
+                let Some(mut snapshot) =
+                    self.store.get::<TaskSnapshot>("task-snapshot", &task_id)?
+                else {
+                    continue;
+                };
+                if snapshot.task.account_id == record.view.account_id
+                    && snapshot.task.connection_id == id
                     && snapshot.panel_origin == record.view.panel_origin
                     && snapshot.installation_id == record.installation_id
                     && snapshot.task.request_id.is_some()
@@ -2017,15 +2019,7 @@ impl Service {
             false
         };
         let partial_owned = if !input_owned && !history_owned {
-            self.store
-                .list::<TaskSnapshot>("task-snapshot", Some(&scope.account_id))?
-                .iter()
-                .any(|s| {
-                    s.panel_origin == scope.origin
-                        && s.task.connection_id == scope.connection_id
-                        && s.task.connection_revision == scope.connection_revision
-                        && s.task.partial_preview.as_ref().is_some_and(|p| p.id == id)
-                })
+            self.store.owns_partial_preview(&scope, id)?
         } else {
             false
         };
@@ -2063,10 +2057,7 @@ impl Service {
         {
             return Ok(true);
         }
-        Ok(self.store.list::<TaskView>("task", None)?.iter().any(|t| {
-            t.local_save_available
-                || ["queued", "sending", "waiting", "saving"].contains(&t.state.as_str())
-        }))
+        Ok(!self.store.pending_task_ids(true)?.is_empty())
     }
     pub fn select_node(
         &self,
@@ -3952,13 +3943,7 @@ impl Service {
         let _permit = self.image_memory_permit()?;
         let record = self.record(id)?;
         let record = self.image_preparation_connection(id, record.view.revision)?;
-        if paths.is_empty() || paths.len() > 16 {
-            return Err(fail("image_limit_exceeded"));
-        }
-        paths
-            .iter()
-            .map(|p| images::import_input(&self.store, p, &record.view))
-            .collect()
+        images::import_inputs(&self.store, paths, &record.view)
     }
     pub fn use_history_as_input(
         &self,
@@ -4584,14 +4569,18 @@ impl Service {
         parameters: &ImageParameters,
         queued_id: Option<&str>,
     ) -> Result<()> {
-        let tasks = self.store.list::<TaskView>("task", None)?;
+        let tasks = self.store.pending_task_ids(false)?;
         let retained = self
             .received_memory
             .lock()
             .map_err(|_| fail("state_unavailable"))?;
         let mut active = retained.len();
         let mut required = images::estimated_output_bytes(parameters);
-        for task in tasks {
+        for id in tasks {
+            let task = self
+                .store
+                .get::<TaskView>("task", &id)?
+                .ok_or_else(|| fail("task_unavailable"))?;
             if queued_id == Some(task.id.as_str())
                 || retained.contains_key(&task.id)
                 || !["queued", "sending", "waiting", "saving"].contains(&task.state.as_str())
@@ -5630,6 +5619,7 @@ fn apply_server_fact(task: &mut TaskView, fact: &Value) -> Result<()> {
 mod tests {
     use super::*;
     mod authorization_callback;
+    mod background_reads;
     #[cfg(not(windows))]
     mod exclusive_native;
     mod image_live_demo;
@@ -7576,8 +7566,24 @@ mod tests {
                 })
             })
         }));
+        let revisions = Arc::new(Mutex::new(Vec::new()));
+        let observed = revisions.clone();
+        f.service
+            .observe(Arc::new(move |state| {
+                observed.lock().unwrap().push(state.state_revision);
+            }))
+            .unwrap();
         f.service.synchronize_models().await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+        {
+            let changes = revisions.lock().unwrap();
+            assert_eq!(
+                changes.len(),
+                2,
+                "one account update and one catalog update"
+            );
+            assert!(changes[0] < changes[1]);
+        }
         let client = f
             .service
             .bootstrap()
@@ -7593,6 +7599,11 @@ mod tests {
             Box::pin(async { Err(fail("network_unavailable")) })
         }));
         assert!(f.service.synchronize_models().await.is_err());
+        assert_eq!(
+            revisions.lock().unwrap().len(),
+            3,
+            "a blocked sync still notifies"
+        );
         assert_eq!(
             std::fs::read(f.service.paths.codex_catalog()).unwrap(),
             catalog
