@@ -253,6 +253,24 @@ impl Store {
         tx.commit().map_err(|_| fail("database_unavailable"))?;
         Ok(())
     }
+    pub(crate) fn insert_inputs(&self, records: &[crate::images::InputRecord]) -> Result<()> {
+        let mut db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
+        let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
+        for record in records {
+            let payload =
+                serde_json::to_string(record).map_err(|_| fail("serialization_failed"))?;
+            if payload.len() > 4 * 1024 * 1024 {
+                return Err(fail("metadata_too_large"));
+            }
+            tx.execute(
+                "INSERT INTO records(kind,id,scope,payload) VALUES('input',?1,?2,?3)",
+                params![record.view.id, record.account_id, payload],
+            )
+            .map_err(|_| fail("database_unavailable"))?;
+        }
+        Self::advance(&tx)?;
+        tx.commit().map_err(|_| fail("database_unavailable"))
+    }
     /// The public task and immutable scope snapshot always move together, including
     /// crash recovery and local-only save retries.
     pub fn put_task(&self, snapshot: &crate::images::TaskSnapshot) -> Result<()> {

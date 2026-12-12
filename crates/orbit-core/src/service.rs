@@ -3943,13 +3943,7 @@ impl Service {
         let _permit = self.image_memory_permit()?;
         let record = self.record(id)?;
         let record = self.image_preparation_connection(id, record.view.revision)?;
-        if paths.is_empty() || paths.len() > 16 {
-            return Err(fail("image_limit_exceeded"));
-        }
-        paths
-            .iter()
-            .map(|p| images::import_input(&self.store, p, &record.view))
-            .collect()
+        images::import_inputs(&self.store, paths, &record.view)
     }
     pub fn use_history_as_input(
         &self,

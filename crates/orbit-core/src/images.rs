@@ -195,11 +195,17 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .create_new(true)
         .open(path)
         .map_err(|_| fail("local_save_failed"))?;
-    private_file(path)?;
-    file.write_all(bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| fail("local_save_failed"))?;
-    Ok(())
+    let result = private_file(path).and_then(|()| {
+        file.write_all(bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|_| fail("local_save_failed"))
+    });
+    if result.is_err() {
+        drop(file);
+        // create_new succeeded, so this partial file belongs to this write.
+        fs::remove_file(path).map_err(|_| fail("local_delete_failed"))?;
+    }
+    result
 }
 pub fn owned_image_path(store: &Store, name: &str) -> Result<PathBuf> {
     if name.contains('/') || name.contains('\\') || name.contains("..") || name.len() > 80 {
@@ -334,13 +340,68 @@ fn save_preview_media(
     }
 }
 pub fn import_input(store: &Store, path: &Path, connection: &ConnectionView) -> Result<ImageInput> {
+    import_inputs(store, &[path], connection)?
+        .pop()
+        .ok_or_else(|| fail("invalid_input"))
+}
+pub(crate) fn import_inputs(
+    store: &Store,
+    paths: &[impl AsRef<Path>],
+    connection: &ConnectionView,
+) -> Result<Vec<ImageInput>> {
+    if paths.is_empty() || paths.len() > 16 {
+        return Err(fail("image_limit_exceeded"));
+    }
+    let mut created = Vec::with_capacity(paths.len() * 2);
+    // Process one image at a time. Publish the records only once the whole
+    // batch is ready, so a failed import cannot leave invisible input IDs.
+    let result = paths
+        .iter()
+        .map(|path| prepare_input(store, path.as_ref(), connection, &mut created))
+        .collect::<Result<Vec<_>>>()
+        .and_then(|records| {
+            store.insert_inputs(&records)?;
+            Ok(records.into_iter().map(|record| record.view).collect())
+        });
+    if result.is_err() {
+        let _files = store.image_files_lock()?;
+        let mut failed = false;
+        for path in created {
+            if let Err(error) = fs::remove_file(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                failed = true;
+            }
+        }
+        if failed {
+            return Err(fail("local_delete_failed"));
+        }
+    }
+    result
+}
+fn prepare_input(
+    store: &Store,
+    path: &Path,
+    connection: &ConnectionView,
+    created: &mut Vec<PathBuf>,
+) -> Result<InputRecord> {
     let bytes = bounded_read(path, MAX_IMAGE_BYTES)?;
     let info = validate_input_image(&bytes)?;
     let _files = store.image_files_lock()?;
     ensure_disk_budget(store, bytes.len() as u64)?;
     let id = uuid();
     let file_name = format!("{id}.{}", info.extension);
-    write_new(&store.root.join("inputs").join(&file_name), &bytes)?;
+    let destination = store.root.join("inputs").join(&file_name);
+    let preview = store.root.join("previews").join(format!("{id}.png"));
+    if preview
+        .try_exists()
+        .map_err(|_| fail("local_storage_unavailable"))?
+    {
+        return Err(fail("local_save_failed"));
+    }
+    write_new(&destination, &bytes)?;
+    created.push(destination);
+    created.push(preview);
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -358,20 +419,14 @@ pub fn import_input(store: &Store, path: &Path, connection: &ConnectionView) -> 
         height: info.height,
         preview_url: save_preview_inner(store, &id, &info.preview)?,
     };
-    store.put(
-        "input",
-        &id,
-        &connection.account_id,
-        &InputRecord {
-            view: view.clone(),
-            account_id: connection.account_id.clone(),
-            connection_id: connection.id.clone(),
-            connection_revision: connection.revision,
-            hash: sha256(&bytes),
-            file_name,
-        },
-    )?;
-    Ok(view)
+    Ok(InputRecord {
+        view,
+        account_id: connection.account_id.clone(),
+        connection_id: connection.id.clone(),
+        connection_revision: connection.revision,
+        hash: sha256(&bytes),
+        file_name,
+    })
 }
 #[derive(Serialize)]
 struct ImageReference {
