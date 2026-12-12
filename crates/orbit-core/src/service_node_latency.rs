@@ -15,6 +15,242 @@ struct ProbeState {
     cancelled: std::collections::VecDeque<String>,
 }
 
+impl Default for NodeProbes {
+    fn default() -> Self {
+        Self {
+            active: Mutex::new(ProbeState::default()),
+            workers: Semaphore::new(3),
+        }
+    }
+}
+
+struct ProbeRun<'a> {
+    probes: &'a NodeProbes,
+    id: String,
+}
+
+impl Drop for ProbeRun<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.probes.active.lock()
+            && active
+                .running
+                .as_ref()
+                .is_some_and(|(id, _)| id == &self.id)
+        {
+            active.running = None;
+        }
+    }
+}
+
+impl Service {
+    // Probing is independent of inference permission, credentials and catalogue refresh.
+    fn node_probe_context(
+        &self,
+        id: &str,
+        revision: u64,
+    ) -> Result<(ConnectionRecord, AccountCache)> {
+        self.ensure_mutations_available()?;
+        let record = self.record(id)?;
+        let active = self
+            .active_record()?
+            .ok_or_else(|| fail("session_expired"))?;
+        if active.view.id != id
+            || record.view.revision != revision
+            || record.session_status != "authenticated"
+            || record
+                .session_expires_at
+                .is_none_or(|at| at <= chrono::Utc::now().timestamp())
+        {
+            return Err(fail("connection_conflict"));
+        }
+        self.ensure_installation_available(&record.installation_id)?;
+        let cache = self.account_cache(&record)?;
+        Ok((record, cache))
+    }
+
+    fn check_node_probe(&self, record: &ConnectionRecord, node: &NodeView) -> Result<()> {
+        let (current, cache) = self.node_probe_context(&record.view.id, record.view.revision)?;
+        if current.authorization_epoch != record.authorization_epoch
+            || current.installation_id != record.installation_id
+            || current.view.account_id != record.view.account_id
+            || current.view.panel_origin != record.view.panel_origin
+            || !cache.nodes.iter().any(|entry| {
+                entry.id == node.id
+                    && entry.revision == node.revision
+                    && entry.base_url == node.base_url
+                    && entry.available
+            })
+        {
+            return Err(fail("connection_conflict"));
+        }
+        Ok(())
+    }
+
+    pub fn cancel_node_probes(&self, probe_id: &str) -> Result<()> {
+        validate_uuid(probe_id)?;
+        let mut active = self
+            .node_probes
+            .active
+            .lock()
+            .map_err(|_| fail("state_unavailable"))?;
+        if let Some((id, cancel)) = active.running.as_ref()
+            && id == probe_id
+        {
+            cancel.send_replace(true);
+        }
+        if !active.cancelled.iter().any(|id| id == probe_id) {
+            if active.cancelled.len() >= 128 {
+                active.cancelled.pop_front();
+            }
+            active.cancelled.push_back(probe_id.into());
+        }
+        Ok(())
+    }
+
+    pub async fn probe_nodes(
+        &self,
+        id: &str,
+        revision: u64,
+        node_ids: &[String],
+        probe_id: &str,
+    ) -> Result<Vec<NodeLatencyView>> {
+        validate_uuid(probe_id)?;
+        if node_ids.is_empty() || node_ids.len() > 128 {
+            return Err(fail("invalid_node_probe"));
+        }
+        let (record, cache) = self.node_probe_context(id, revision)?;
+        let mut unique = HashSet::new();
+        let nodes = node_ids
+            .iter()
+            .map(|id| {
+                if !unique.insert(id) {
+                    return Err(fail("invalid_node_probe"));
+                }
+                cache
+                    .nodes
+                    .iter()
+                    .find(|node| &node.id == id && node.available)
+                    .cloned()
+                    .ok_or_else(|| fail("node_unavailable"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let (cancel, mut cancelled) = watch::channel(false);
+        {
+            let mut active = self
+                .node_probes
+                .active
+                .lock()
+                .map_err(|_| fail("state_unavailable"))?;
+            if active.cancelled.iter().any(|id| id == probe_id) {
+                return Err(fail("node_probe_cancelled"));
+            }
+            if active
+                .running
+                .as_ref()
+                .is_some_and(|(id, _)| id == probe_id)
+            {
+                return Err(fail("invalid_node_probe"));
+            }
+            if let Some((_, previous)) = active.running.replace((probe_id.into(), cancel)) {
+                previous.send_replace(true);
+            }
+        }
+        let _run = ProbeRun {
+            probes: &self.node_probes,
+            id: probe_id.into(),
+        };
+        let captured_record = &record;
+        let measurements = stream::iter(nodes.clone().into_iter().map(|node| async move {
+            let _worker = self
+                .node_probes
+                .workers
+                .acquire()
+                .await
+                .map_err(|_| fail("state_unavailable"))?;
+            self.measure_node_latency(captured_record, &node).await
+        }))
+        .buffer_unordered(3)
+        .collect::<Vec<_>>();
+        let results = tokio::select! {
+            biased;
+            _ = cancelled.changed() => return Err(fail("node_probe_cancelled")),
+            results = measurements => results.into_iter().collect::<Result<Vec<_>>>()?,
+        };
+        // Reject the whole old run if account authority or a target changed while awaiting I/O.
+        for node in &nodes {
+            self.check_node_probe(&record, node)?;
+        }
+        Ok(results)
+    }
+
+    async fn measure_node_latency(
+        &self,
+        record: &ConnectionRecord,
+        node: &NodeView,
+    ) -> Result<NodeLatencyView> {
+        let mut target = url::Url::parse(&node.base_url).map_err(|_| fail("invalid_node_probe"))?;
+        if target.scheme() != "https"
+            || !target.username().is_empty()
+            || target.password().is_some()
+            || target.query().is_some()
+            || target.fragment().is_some()
+            || target.path() != "/v1"
+        {
+            return Err(fail("invalid_node_probe"));
+        }
+        target.set_path("/healthz");
+        let sample = async {
+            let mut samples = Vec::with_capacity(3);
+            // Discard the first request so connection establishment does not dominate the sample.
+            for index in 0..4 {
+                self.check_node_probe(record, node)?;
+                let started = std::time::Instant::now();
+                let response = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    self.http.request(
+                        Method::GET,
+                        target.as_str(),
+                        vec![],
+                        vec![("Cache-Control".into(), "no-cache, no-store".into())],
+                        1024,
+                        Duration::from_secs(4),
+                    ),
+                )
+                .await
+                .map_err(|_| fail("node_probe_timeout"))??;
+                if response.status != 204 {
+                    return Err(fail("node_probe_failed"));
+                }
+                if index > 0 {
+                    samples.push((started.elapsed().as_millis() as u64).max(1));
+                }
+            }
+            samples.sort_unstable();
+            Ok(samples[1])
+        }
+        .await;
+        let (status, milliseconds) = match sample {
+            Ok(value) => (NodeLatencyStatus::Available, Some(value)),
+            Err(error)
+                if error.code == "connection_conflict"
+                    || error.code == "session_expired"
+                    || error.code == "update_busy" =>
+            {
+                return Err(error);
+            }
+            Err(error) if error.code == "node_probe_timeout" => (NodeLatencyStatus::Timeout, None),
+            Err(_) => (NodeLatencyStatus::Failed, None),
+        };
+        Ok(NodeLatencyView {
+            node_id: node.id.clone(),
+            node_revision: node.revision.clone(),
+            status,
+            milliseconds,
+            measured_at: chrono::Utc::now().to_rfc3339(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,241 +600,5 @@ mod tests {
                 .unwrap_err();
             assert_eq!(error.code, "connection_conflict");
         }
-    }
-}
-
-impl Default for NodeProbes {
-    fn default() -> Self {
-        Self {
-            active: Mutex::new(ProbeState::default()),
-            workers: Semaphore::new(3),
-        }
-    }
-}
-
-struct ProbeRun<'a> {
-    probes: &'a NodeProbes,
-    id: String,
-}
-
-impl Drop for ProbeRun<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut active) = self.probes.active.lock()
-            && active
-                .running
-                .as_ref()
-                .is_some_and(|(id, _)| id == &self.id)
-        {
-            active.running = None;
-        }
-    }
-}
-
-impl Service {
-    // Probing is independent of inference permission, credentials and catalogue refresh.
-    fn node_probe_context(
-        &self,
-        id: &str,
-        revision: u64,
-    ) -> Result<(ConnectionRecord, AccountCache)> {
-        self.ensure_mutations_available()?;
-        let record = self.record(id)?;
-        let active = self
-            .active_record()?
-            .ok_or_else(|| fail("session_expired"))?;
-        if active.view.id != id
-            || record.view.revision != revision
-            || record.session_status != "authenticated"
-            || record
-                .session_expires_at
-                .is_none_or(|at| at <= chrono::Utc::now().timestamp())
-        {
-            return Err(fail("connection_conflict"));
-        }
-        self.ensure_installation_available(&record.installation_id)?;
-        let cache = self.account_cache(&record)?;
-        Ok((record, cache))
-    }
-
-    fn check_node_probe(&self, record: &ConnectionRecord, node: &NodeView) -> Result<()> {
-        let (current, cache) = self.node_probe_context(&record.view.id, record.view.revision)?;
-        if current.authorization_epoch != record.authorization_epoch
-            || current.installation_id != record.installation_id
-            || current.view.account_id != record.view.account_id
-            || current.view.panel_origin != record.view.panel_origin
-            || !cache.nodes.iter().any(|entry| {
-                entry.id == node.id
-                    && entry.revision == node.revision
-                    && entry.base_url == node.base_url
-                    && entry.available
-            })
-        {
-            return Err(fail("connection_conflict"));
-        }
-        Ok(())
-    }
-
-    pub fn cancel_node_probes(&self, probe_id: &str) -> Result<()> {
-        validate_uuid(probe_id)?;
-        let mut active = self
-            .node_probes
-            .active
-            .lock()
-            .map_err(|_| fail("state_unavailable"))?;
-        if let Some((id, cancel)) = active.running.as_ref()
-            && id == probe_id
-        {
-            cancel.send_replace(true);
-        }
-        if !active.cancelled.iter().any(|id| id == probe_id) {
-            if active.cancelled.len() >= 128 {
-                active.cancelled.pop_front();
-            }
-            active.cancelled.push_back(probe_id.into());
-        }
-        Ok(())
-    }
-
-    pub async fn probe_nodes(
-        &self,
-        id: &str,
-        revision: u64,
-        node_ids: &[String],
-        probe_id: &str,
-    ) -> Result<Vec<NodeLatencyView>> {
-        validate_uuid(probe_id)?;
-        if node_ids.is_empty() || node_ids.len() > 128 {
-            return Err(fail("invalid_node_probe"));
-        }
-        let (record, cache) = self.node_probe_context(id, revision)?;
-        let mut unique = HashSet::new();
-        let nodes = node_ids
-            .iter()
-            .map(|id| {
-                if !unique.insert(id) {
-                    return Err(fail("invalid_node_probe"));
-                }
-                cache
-                    .nodes
-                    .iter()
-                    .find(|node| &node.id == id && node.available)
-                    .cloned()
-                    .ok_or_else(|| fail("node_unavailable"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let (cancel, mut cancelled) = watch::channel(false);
-        {
-            let mut active = self
-                .node_probes
-                .active
-                .lock()
-                .map_err(|_| fail("state_unavailable"))?;
-            if active.cancelled.iter().any(|id| id == probe_id) {
-                return Err(fail("node_probe_cancelled"));
-            }
-            if active
-                .running
-                .as_ref()
-                .is_some_and(|(id, _)| id == probe_id)
-            {
-                return Err(fail("invalid_node_probe"));
-            }
-            if let Some((_, previous)) = active.running.replace((probe_id.into(), cancel)) {
-                previous.send_replace(true);
-            }
-        }
-        let _run = ProbeRun {
-            probes: &self.node_probes,
-            id: probe_id.into(),
-        };
-        let captured_record = &record;
-        let measurements = stream::iter(nodes.clone().into_iter().map(|node| async move {
-            let _worker = self
-                .node_probes
-                .workers
-                .acquire()
-                .await
-                .map_err(|_| fail("state_unavailable"))?;
-            self.measure_node_latency(captured_record, &node).await
-        }))
-        .buffer_unordered(3)
-        .collect::<Vec<_>>();
-        let results = tokio::select! {
-            biased;
-            _ = cancelled.changed() => return Err(fail("node_probe_cancelled")),
-            results = measurements => results.into_iter().collect::<Result<Vec<_>>>()?,
-        };
-        // Reject the whole old run if account authority or a target changed while awaiting I/O.
-        for node in &nodes {
-            self.check_node_probe(&record, node)?;
-        }
-        Ok(results)
-    }
-
-    async fn measure_node_latency(
-        &self,
-        record: &ConnectionRecord,
-        node: &NodeView,
-    ) -> Result<NodeLatencyView> {
-        let mut target = url::Url::parse(&node.base_url).map_err(|_| fail("invalid_node_probe"))?;
-        if target.scheme() != "https"
-            || !target.username().is_empty()
-            || target.password().is_some()
-            || target.query().is_some()
-            || target.fragment().is_some()
-            || target.path() != "/v1"
-        {
-            return Err(fail("invalid_node_probe"));
-        }
-        target.set_path("/healthz");
-        let sample = async {
-            let mut samples = Vec::with_capacity(3);
-            // Discard the first request so connection establishment does not dominate the sample.
-            for index in 0..4 {
-                self.check_node_probe(record, node)?;
-                let started = std::time::Instant::now();
-                let response = tokio::time::timeout(
-                    Duration::from_secs(3),
-                    self.http.request(
-                        Method::GET,
-                        target.as_str(),
-                        vec![],
-                        vec![("Cache-Control".into(), "no-cache, no-store".into())],
-                        1024,
-                        Duration::from_secs(4),
-                    ),
-                )
-                .await
-                .map_err(|_| fail("node_probe_timeout"))??;
-                if response.status != 204 {
-                    return Err(fail("node_probe_failed"));
-                }
-                if index > 0 {
-                    samples.push((started.elapsed().as_millis() as u64).max(1));
-                }
-            }
-            samples.sort_unstable();
-            Ok(samples[1])
-        }
-        .await;
-        let (status, milliseconds) = match sample {
-            Ok(value) => (NodeLatencyStatus::Available, Some(value)),
-            Err(error)
-                if error.code == "connection_conflict"
-                    || error.code == "session_expired"
-                    || error.code == "update_busy" =>
-            {
-                return Err(error);
-            }
-            Err(error) if error.code == "node_probe_timeout" => (NodeLatencyStatus::Timeout, None),
-            Err(_) => (NodeLatencyStatus::Failed, None),
-        };
-        Ok(NodeLatencyView {
-            node_id: node.id.clone(),
-            node_revision: node.revision.clone(),
-            status,
-            milliseconds,
-            measured_at: chrono::Utc::now().to_rfc3339(),
-        })
     }
 }

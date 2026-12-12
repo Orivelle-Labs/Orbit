@@ -83,24 +83,24 @@ impl ImageStream {
                 if let Some(preview) = self.dispatch()? {
                     out.push(preview);
                 }
-            } else if !line.starts_with(b":") {
-                if let Some(split) = line.iter().position(|c| *c == b':') {
-                    let key = &line[..split];
-                    let value = line[split + 1..]
-                        .strip_prefix(b" ")
-                        .unwrap_or(&line[split + 1..]);
-                    if key == b"event" {
-                        if !self.name.is_empty() {
-                            return Err(fail("invalid_image_response"));
-                        }
-                        self.name = String::from_utf8(value.to_vec())
-                            .map_err(|_| fail("invalid_image_response"))?;
-                    } else if key == b"data" {
-                        if !self.data.is_empty() {
-                            self.data.push(b'\n');
-                        }
-                        self.data.extend_from_slice(value);
+            } else if !line.starts_with(b":")
+                && let Some(split) = line.iter().position(|c| *c == b':')
+            {
+                let key = &line[..split];
+                let value = line[split + 1..]
+                    .strip_prefix(b" ")
+                    .unwrap_or(&line[split + 1..]);
+                if key == b"event" {
+                    if !self.name.is_empty() {
+                        return Err(fail("invalid_image_response"));
                     }
+                    self.name = String::from_utf8(value.to_vec())
+                        .map_err(|_| fail("invalid_image_response"))?;
+                } else if key == b"data" {
+                    if !self.data.is_empty() {
+                        self.data.push(b'\n');
+                    }
+                    self.data.extend_from_slice(value);
                 }
             }
             start = end + 1;
@@ -128,10 +128,10 @@ impl ImageStream {
         if self.done || self.completed.len() >= self.expected {
             return Err(fail("invalid_image_response"));
         }
-        if let Ok(value) = serde_json::from_slice::<Value>(&data) {
-            if name == "error" || value.get("error").is_some() {
-                return Err(crate::images::generation_failure(502, &data));
-            }
+        if let Ok(value) = serde_json::from_slice::<Value>(&data)
+            && (name == "error" || value.get("error").is_some())
+        {
+            return Err(crate::images::generation_failure(502, &data));
         }
         let event: Event =
             serde_json::from_slice(&data).map_err(|_| fail("invalid_image_response"))?;

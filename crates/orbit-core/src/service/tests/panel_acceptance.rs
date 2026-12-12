@@ -933,10 +933,10 @@ impl Harness {
         .map_err(|_| "report_write_failed")
     }
     async fn cleanup(&self) {
-        if let Ok(view) = self.service.bootstrap() {
-            if let Some(pending) = view.pending_authorization {
-                let _ = self.service.cancel_login(&pending.request_id);
-            }
+        if let Ok(view) = self.service.bootstrap()
+            && let Some(pending) = view.pending_authorization
+        {
+            let _ = self.service.cancel_login(&pending.request_id);
         }
         if let Ok(Some(record)) = self.service.active_record()
             && record.session_status == "authenticated"

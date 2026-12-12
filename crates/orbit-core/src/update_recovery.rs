@@ -1006,10 +1006,10 @@ fn sanitize_backup(layout: &Layout, journal: &Journal) -> Result<PathBuf> {
                 .cloned()
                 .unwrap_or_default();
             for field in ["session_reference", "credential_reference"] {
-                if let Some(reference) = value[field].as_str() {
-                    if !cleanup.contains(&json!(reference)) {
-                        cleanup.push(json!(reference));
-                    }
+                if let Some(reference) = value[field].as_str()
+                    && !cleanup.contains(&json!(reference))
+                {
+                    cleanup.push(json!(reference));
                 }
             }
             value["cleanup_references"] = json!(cleanup);
@@ -1216,18 +1216,15 @@ fn boot_with(
         journal.phase = Phase::Validating;
         layout.save(&journal)?;
         fault.checkpoint("validating")?;
-        match validate(&layout) {
-            Ok(output) => {
-                if content_hash(&layout.root.join(FAMILY[0]))? != journal.baseline_content {
-                    return Err(fail("update_recovery_conflict"));
-                }
-                publish(&layout, &mut journal, &output, "upgrade", fault)?;
-                journal.phase = Phase::Committed;
-                layout.save(&journal)?;
-                fault.checkpoint("committed")?;
-                return Ok(BootDisposition::Ready);
+        if let Ok(output) = validate(&layout) {
+            if content_hash(&layout.root.join(FAMILY[0]))? != journal.baseline_content {
+                return Err(fail("update_recovery_conflict"));
             }
-            Err(_) => {}
+            publish(&layout, &mut journal, &output, "upgrade", fault)?;
+            journal.phase = Phase::Committed;
+            layout.save(&journal)?;
+            fault.checkpoint("committed")?;
+            return Ok(BootDisposition::Ready);
         }
     }
     // An earlier validating process did not commit. Do not infer success from

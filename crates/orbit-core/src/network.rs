@@ -14,6 +14,12 @@ use url::Url;
 pub const PRODUCTION_PANEL_ORIGIN: &str = "https://orivelle.powerbyte.io";
 const USER_AGENT: &str = concat!("Orivelle-Orbit/", env!("CARGO_PKG_VERSION"));
 
+pub struct ResponseLimits {
+    pub bytes: u64,
+    pub timeout: Duration,
+}
+pub type ResponseObservation = std::sync::Arc<std::sync::Mutex<Option<(u16, Option<String>)>>>;
+
 #[derive(Clone)]
 pub struct Http {
     client: Client,
@@ -338,8 +344,18 @@ impl Http {
         limit: u64,
         timeout: Duration,
     ) -> Result<RemoteResponse> {
-        self.request_observed(method, url, body, headers, limit, timeout, None)
-            .await
+        self.request_observed(
+            method,
+            url,
+            body,
+            headers,
+            ResponseLimits {
+                bytes: limit,
+                timeout,
+            },
+            None,
+        )
+        .await
     }
     /// A single image POST with bounded streaming reads. Redirects and network
     /// ambiguity never cause the request to be replayed.
@@ -348,9 +364,11 @@ impl Http {
         url: &str,
         body: Vec<u8>,
         headers: Vec<(String, String)>,
-        limit: u64,
-        timeout: Duration,
-        observation: std::sync::Arc<std::sync::Mutex<Option<(u16, Option<String>)>>>,
+        ResponseLimits {
+            bytes: limit,
+            timeout,
+        }: ResponseLimits,
+        observation: ResponseObservation,
         mut consume: F,
     ) -> Result<RemoteResponse> {
         let url = self.validate_url(url)?;
@@ -446,9 +464,11 @@ impl Http {
         url: &str,
         body: Vec<u8>,
         headers: Vec<(String, String)>,
-        limit: u64,
-        timeout: Duration,
-        observation: Option<std::sync::Arc<std::sync::Mutex<Option<(u16, Option<String>)>>>>,
+        ResponseLimits {
+            bytes: limit,
+            timeout,
+        }: ResponseLimits,
+        observation: Option<ResponseObservation>,
     ) -> Result<RemoteResponse> {
         let url = self.validate_url(url)?;
         #[cfg(test)]
@@ -517,10 +537,10 @@ impl Http {
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             })
             .map(str::to_owned);
-        if let Some(observation) = observation {
-            if let Ok(mut value) = observation.lock() {
-                *value = Some((status, request_id.clone()));
-            }
+        if let Some(observation) = observation
+            && let Ok(mut value) = observation.lock()
+        {
+            *value = Some((status, request_id.clone()));
         }
         Ok(RemoteResponse {
             status,
@@ -920,8 +940,10 @@ mod tests {
                 url,
                 vec![],
                 vec![],
-                1024,
-                Duration::from_secs(2),
+                ResponseLimits {
+                    bytes: 1024,
+                    timeout: Duration::from_secs(2),
+                },
                 observation.clone(),
                 |_| Ok(()),
             )
@@ -1152,8 +1174,10 @@ mod tests {
                     &format!("http://{addr}/images/generations"),
                     b"{}".to_vec(),
                     vec![],
-                    if case == 3 { 4 } else { 1024 },
-                    Duration::from_secs(5),
+                    ResponseLimits {
+                        bytes: if case == 3 { 4 } else { 1024 },
+                        timeout: Duration::from_secs(5),
+                    },
                     observation.clone(),
                     |chunk| {
                         bytes.extend_from_slice(chunk);
@@ -1248,7 +1272,7 @@ mod tests {
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut request = [0; 4096];
-            stream.read(&mut request).await.unwrap();
+            assert!(stream.read(&mut request).await.unwrap() > 0);
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n")
                 .await
@@ -1295,7 +1319,7 @@ mod tests {
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut request = [0; 4096];
-            stream.read(&mut request).await.unwrap();
+            assert!(stream.read(&mut request).await.unwrap() > 0);
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc")
                 .await
@@ -1346,7 +1370,7 @@ mod tests {
             let server = tokio::spawn(async move {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut request = [0; 4096];
-                stream.read(&mut request).await.unwrap();
+                assert!(stream.read(&mut request).await.unwrap() > 0);
                 stream
                     .write_all(
                         format!("HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\nabc")

@@ -44,34 +44,31 @@ impl Service {
     }
 
     fn note_catalog_sync(&self, state: &str, count: usize, error: Option<String>) {
-        if let Ok(mut clients) = self.clients.lock() {
-            if let Some(client) = clients
+        if let Ok(mut clients) = self.clients.lock()
+            && let Some(client) = clients
                 .iter_mut()
                 .find(|client| client.client == ClientKind::Codex)
-            {
-                client.catalog_sync = Some(CatalogSyncView {
-                    state: state.into(),
-                    checked_at: chrono::Utc::now().to_rfc3339(),
-                    model_count: count,
-                    error,
-                });
-                // A verified no-op also upgrades receipts from clients predating field ownership.
-                if state == "updated"
-                    || (state == "current" && client.codex_route_revision.is_none())
-                {
-                    client.configuration_state = "saved".into();
-                    let revision =
-                        codex_file_revisions(&self.paths.codex_config, &self.paths.codex_catalog())
-                            .unwrap_or_default();
-                    client.configuration_revision = revision.files;
-                    client.codex_route_revision = revision.route;
-                    client.loaded_state = "restart_required".into();
-                    client.loaded_evidence = None;
-                    client.connection_evidence = None;
-                    client.connection_state = "not_tested".into();
-                }
-                let _ = self.store.put("client-state", "codex", "local", client);
+        {
+            client.catalog_sync = Some(CatalogSyncView {
+                state: state.into(),
+                checked_at: chrono::Utc::now().to_rfc3339(),
+                model_count: count,
+                error,
+            });
+            // A verified no-op also upgrades receipts from clients predating field ownership.
+            if state == "updated" || (state == "current" && client.codex_route_revision.is_none()) {
+                client.configuration_state = "saved".into();
+                let revision =
+                    codex_file_revisions(&self.paths.codex_config, &self.paths.codex_catalog())
+                        .unwrap_or_default();
+                client.configuration_revision = revision.files;
+                client.codex_route_revision = revision.route;
+                client.loaded_state = "restart_required".into();
+                client.loaded_evidence = None;
+                client.connection_evidence = None;
+                client.connection_state = "not_tested".into();
             }
+            let _ = self.store.put("client-state", "codex", "local", client);
         }
         let _ = self.refresh_client_activations();
         // The native sync publishes the catalog and this receipt together. A failed

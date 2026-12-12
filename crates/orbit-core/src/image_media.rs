@@ -216,15 +216,17 @@ fn safe_css(value: &str) -> Result<()> {
 }
 fn svg_tree(bytes: &[u8]) -> Result<usvg::Tree> {
     let text = svg_guard(bytes)?;
-    let mut options = usvg::Options::default();
-    options.image_href_resolver = usvg::ImageHrefResolver {
-        resolve_string: Box::new(|_, _| None),
-        resolve_data: Box::new(|mime, data, _| match mime {
-            "image/png" => Some(usvg::ImageKind::PNG(data)),
-            "image/jpeg" => Some(usvg::ImageKind::JPEG(data)),
-            "image/webp" => Some(usvg::ImageKind::WEBP(data)),
-            _ => None,
-        }),
+    let mut options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_string: Box::new(|_, _| None),
+            resolve_data: Box::new(|mime, data, _| match mime {
+                "image/png" => Some(usvg::ImageKind::PNG(data)),
+                "image/jpeg" => Some(usvg::ImageKind::JPEG(data)),
+                "image/webp" => Some(usvg::ImageKind::WEBP(data)),
+                _ => None,
+            }),
+        },
+        ..Default::default()
     };
     if text {
         static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
@@ -338,14 +340,13 @@ pub(crate) fn svg_pixels(bytes: &[u8]) -> Result<RgbaImage> {
     let pixmap = render_svg(&tree, false)?;
     let (width, height) = (pixmap.width(), pixmap.height());
     let mut bytes = pixmap.take();
-    for pixel in bytes.chunks_exact_mut(4) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
         for channel in &mut pixel[..3] {
-            *channel = if alpha == 0 {
-                0
-            } else {
-                ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8
-            };
+            *channel = (u32::from(*channel) * 255 + alpha / 2)
+                .checked_div(alpha)
+                .unwrap_or(0)
+                .min(255) as u8;
         }
     }
     RgbaImage::from_raw(width, height, bytes).ok_or_else(|| fail("invalid_image"))
@@ -471,12 +472,12 @@ fn composite_frame(canvas: &mut RgbaImage, frame: &gif::Frame<'_>) -> Result<()>
     {
         return Err(fail("invalid_image"));
     }
-    for (index, pixel) in frame.buffer.chunks_exact(4).enumerate() {
+    for (index, pixel) in frame.buffer.as_chunks::<4>().0.iter().enumerate() {
         if pixel[3] != 0 {
             canvas.put_pixel(
                 u32::from(frame.left) + index as u32 % u32::from(frame.width),
                 u32::from(frame.top) + index as u32 / u32::from(frame.width),
-                image::Rgba(pixel.try_into().unwrap()),
+                image::Rgba(*pixel),
             );
         }
     }

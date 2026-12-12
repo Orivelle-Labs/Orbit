@@ -885,7 +885,7 @@ fn parse_result(bytes: &[u8], maximum_results: u8, api: bool) -> Result<ImageRes
     }
     let mut images = Vec::new();
     for data in response.data {
-        if data.b64_json.len() as u64 > ((MAX_IMAGE_BYTES + 2) / 3) * 4
+        if data.b64_json.len() as u64 > MAX_IMAGE_BYTES.div_ceil(3) * 4
             || data.b64_json.bytes().any(|b| b.is_ascii_whitespace())
         {
             return Err(fail("image_limit_exceeded"));

@@ -315,7 +315,7 @@ async fn selection_keeps_bound_credentials_and_frozen_image_authority_then_fails
 async fn a_delivery_finishing_after_an_account_switch_never_stores_or_returns_the_secret() {
     let (_dir, service, _vault, record, _) = super::super::tests::setup();
     let selected = key('A', false);
-    profile(&service, &record, &[selected.clone()]);
+    profile(&service, &record, std::slice::from_ref(&selected));
     let store = service.store.clone();
     let sent = selected.clone();
     service.http.scripted(Arc::new(move |request| {
@@ -418,7 +418,7 @@ async fn ambiguous_mutations_are_recovered_with_the_same_body_and_block_new_muta
 fn clipboard_final_write_rechecks_scope_and_per_reference_fences_survive_vault_deletion_failure() {
     let (_dir, service, vault, record, _) = super::super::tests::setup();
     let key = key('A', false);
-    profile(&service, &record, &[key.clone()]);
+    profile(&service, &record, std::slice::from_ref(&key));
     let request = reference(&record, &key);
     let secret = RevealedApiKey {
         api_key_id: key.id,
@@ -481,7 +481,7 @@ fn clipboard_final_write_rechecks_scope_and_per_reference_fences_survive_vault_d
 async fn remembered_default_requires_the_same_actor_installation_and_a_new_explicit_use_scope() {
     let (_dir, service, _vault, mut record, _) = super::super::tests::setup();
     let key = key('A', false);
-    profile(&service, &record, &[key.clone()]);
+    profile(&service, &record, std::slice::from_ref(&key));
     selection_transport(&service, vec![key.clone()]);
     service
         .select_api_key(&reference(&record, &key))
@@ -526,7 +526,7 @@ async fn remembered_default_requires_the_same_actor_installation_and_a_new_expli
             .credential_reference
             .is_none()
     );
-    profile(&service, &record, &[key.clone()]);
+    profile(&service, &record, std::slice::from_ref(&key));
     service
         .restore_local_key_selection(&record.view.id)
         .await

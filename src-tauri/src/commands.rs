@@ -6,7 +6,7 @@ use orbit_core::{
     clipboard::{ClipboardImage, ImageClipboardSink},
     dto::*,
     error::{Result, fail},
-    service::Service,
+    service::{ImageMaterials, Service},
     updates,
 };
 use serde::{Deserialize, Serialize};
@@ -580,9 +580,11 @@ pub async fn create_image_task(native: State<'_, Native>, request: CreateTask) -
             &request.model_id,
             request.prompt,
             request.parameters,
-            request.input_ids,
-            request.mask_input_id,
-            request.markup_input_id,
+            ImageMaterials {
+                input_ids: request.input_ids,
+                mask_id: request.mask_input_id,
+                markup_id: request.markup_input_id,
+            },
         )
     })
     .await
