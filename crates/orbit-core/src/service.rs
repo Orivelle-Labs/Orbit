@@ -4136,6 +4136,7 @@ impl Service {
         if active_tasks + retained >= 2 {
             return Err(fail("image_busy"));
         }
+        images::ensure_image_output_space(&self.store)?;
         let mut inputs = vec![];
         let mut unique = HashSet::new();
         for input_id in input_ids {
@@ -4265,6 +4266,7 @@ impl Service {
                     "binding_disabled",
                     "connection_conflict",
                     "image_limit_exceeded",
+                    "image_disk_limit",
                     "image_access_denied",
                     "image_rate_limited",
                     "invalid_image_request",
@@ -4639,6 +4641,8 @@ impl Service {
         {
             return Err(fail("connection_conflict"));
         }
+        // Another result or import can consume the last bytes while this task is queued.
+        images::ensure_image_output_space(&self.store)?;
         snapshot.task.state = "sending".into();
         self.persist_task(snapshot)
     }
@@ -4761,7 +4765,15 @@ impl Service {
                 received.remove(id);
             }
         }
-        let images = images::finish_local_save(&self.store, &snapshot)?;
+        let images = match images::finish_local_save(&self.store, &snapshot) {
+            Err(error) if error.code == "local_result_incomplete" => {
+                snapshot.task.local_save_available = false;
+                snapshot.task.error = Some(error.clone());
+                self.persist_task(&snapshot)?;
+                return Err(error);
+            }
+            result => result?,
+        };
         snapshot.task.image_ids = images.into_iter().map(|i| i.id).collect();
         snapshot.task.state = if snapshot.task.image_ids.len() < snapshot.maximum_results as usize
             || snapshot
@@ -5598,6 +5610,7 @@ mod tests {
     mod exclusive_native;
     mod image_live_demo;
     mod image_pricing;
+    mod image_recovery;
     mod image_workbench;
     #[cfg(target_os = "macos")]
     mod macos_config_roundtrip;

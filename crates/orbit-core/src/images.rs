@@ -264,6 +264,11 @@ pub fn ensure_disk_budget(store: &Store, new_bytes: u64) -> Result<()> {
     }
     Ok(())
 }
+/// A paid request needs some free space. The exact result size is only known at staging.
+pub(crate) fn ensure_image_output_space(store: &Store) -> Result<()> {
+    let _files = store.image_files_lock()?;
+    ensure_disk_budget(store, 1)
+}
 pub fn save_preview(store: &Store, id: &str, bytes: &[u8]) -> Result<Option<String>> {
     let _files = store.image_files_lock()?;
     save_preview_inner(store, id, bytes)
@@ -963,9 +968,16 @@ pub struct SaveManifest {
     pub images: Vec<PendingImage>,
 }
 pub fn local_material_available(store: &Store, snapshot: &TaskSnapshot) -> Result<bool> {
-    let Some(manifest) = store.get::<SaveManifest>("local-save-manifest", &snapshot.task.id)?
-    else {
-        return Ok(false);
+    Ok(verified_save_manifest(store, snapshot)?.is_some())
+}
+/// Startup and a local retry must agree on the entire observed set, including
+/// files already moved to their final destination before an interruption.
+fn verified_save_manifest(store: &Store, snapshot: &TaskSnapshot) -> Result<Option<SaveManifest>> {
+    let manifest = match store.get::<SaveManifest>("local-save-manifest", &snapshot.task.id) {
+        Ok(Some(manifest)) => manifest,
+        Ok(None) => return Ok(None),
+        Err(error) if error.code == "local_metadata_invalid" => return Ok(None),
+        Err(error) => return Err(error),
     };
     if manifest.task_id != snapshot.task.id
         || manifest.account_id != snapshot.task.account_id
@@ -973,24 +985,31 @@ pub fn local_material_available(store: &Store, snapshot: &TaskSnapshot) -> Resul
         || manifest.images.is_empty()
         || manifest.images.len() > snapshot.maximum_results as usize
     {
-        return Ok(false);
+        return Ok(None);
     }
-    for image in manifest.images {
-        crate::identity::validate_uuid(&image.id)?;
+    for image in &manifest.images {
+        if image.task_id != manifest.task_id
+            || image.account_id != manifest.account_id
+            || crate::identity::validate_uuid(&image.id).is_err()
+        {
+            return Ok(None);
+        }
         let source = store.root.join("pending-save").join(&image.file_name);
-        let target = owned_image_path(store, &image.file_name)?;
+        let Ok(target) = owned_image_path(store, &image.file_name) else {
+            return Ok(None);
+        };
         let bytes = match bounded_read(
             if source.exists() { &source } else { &target },
             MAX_IMAGE_BYTES,
         ) {
             Ok(b) => b,
-            Err(_) => return Ok(false),
+            Err(_) => return Ok(None),
         };
         if sha256(&bytes) != image.hash || bytes.len() as u64 != image.bytes {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    Ok(true)
+    Ok(Some(manifest))
 }
 /// This is local result material only. There is no endpoint or mechanism to fetch it again.
 pub fn stage_received(
@@ -1075,31 +1094,8 @@ fn validate_uuid_image(id: &str) -> Result<()> {
 }
 pub fn finish_local_save(store: &Store, snapshot: &TaskSnapshot) -> Result<Vec<HistoryImage>> {
     let _files = store.image_files_lock()?;
-    let mut manifest = store
-        .get::<SaveManifest>("local-save-manifest", &snapshot.task.id)?
-        .ok_or_else(|| fail("local_result_incomplete"))?;
-    if manifest.task_id != snapshot.task.id
-        || manifest.account_id != snapshot.task.account_id
-        || manifest.panel_origin != snapshot.panel_origin
-        || manifest.images.is_empty()
-        || manifest.images.len() > snapshot.maximum_results as usize
-    {
-        return Err(fail("local_result_incomplete"));
-    }
-    // Missing any observed material stays incomplete, even if another image was saved.
-    for item in &manifest.images {
-        crate::identity::validate_uuid(&item.id)?;
-        let source = store.root.join("pending-save").join(&item.file_name);
-        let target = owned_image_path(store, &item.file_name)?;
-        let bytes = bounded_read(
-            if source.exists() { &source } else { &target },
-            MAX_IMAGE_BYTES,
-        )
-        .map_err(|_| fail("local_result_incomplete"))?;
-        if bytes.len() as u64 != item.bytes || sha256(&bytes) != item.hash {
-            return Err(fail("local_result_incomplete"));
-        }
-    }
+    let mut manifest =
+        verified_save_manifest(store, snapshot)?.ok_or_else(|| fail("local_result_incomplete"))?;
     let pending = manifest.images.clone();
     let mut out = Vec::new();
     for item in pending {

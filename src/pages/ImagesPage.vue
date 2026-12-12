@@ -1203,6 +1203,7 @@ function copyLabel(image: HistoryImage) {
               imageFailureMessage(
                 activeTask.error.code,
                 activeTask.error.unsupported_parameters,
+                activeTask.local_save_available,
               )
             }}
           </p>
