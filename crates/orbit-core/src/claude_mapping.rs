@@ -151,7 +151,7 @@ impl MappingPlan {
         };
         let valid_version = match self.version {
             1 => self.models.is_none(),
-            2 | 3 | 4 => self.models.is_some(),
+            2..=4 => self.models.is_some(),
             _ => false,
         };
         let valid_aliases = if self.version == 4 {

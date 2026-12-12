@@ -260,6 +260,44 @@ export const useOrbitStore = defineStore("orbit", () => {
       ? `${activeConnection.value.panel_origin}/${activeConnection.value.account_id}/${activeConnection.value.id}`
       : "none",
   );
+  const draftInputIds = computed(() => {
+    const ids = new Set(imageDraft.inputs.map((input) => input.id));
+    if (imageDraft.mask) ids.add(imageDraft.mask.id);
+    if (imageDraft.markup) ids.add(imageDraft.markup.id);
+    return ids;
+  });
+  type DraftOwner = Pick<ConnectionView, "account_id" | "id">;
+  let draftOwner: DraftOwner | null = null;
+
+  // The previous draft still belongs to its original connection when
+  // acceptState resets it after an account change. A key change only
+  // refreshes previews and keeps all input IDs.
+  watch(
+    draftInputIds,
+    (current, previous) => {
+      if (!previous.size) draftOwner = activeConnection.value;
+      if (draftOwner && previous.size)
+        void releaseImageInputs(draftOwner, [...previous]);
+      if (!current.size) draftOwner = null;
+    },
+    { flush: "sync" },
+  );
+  async function releaseImageInputs(owner: DraftOwner, ids: string[]) {
+    const removed = [...new Set(ids)].filter(
+      (id) => !draftInputIds.value.has(id),
+    );
+    if (!removed.length) return;
+    try {
+      // Independent removals can overlap. They must not share a busy key.
+      await call("release_image_inputs", {
+        account_id: owner.account_id,
+        connection_id: owner.id,
+        input_ids: removed,
+      });
+    } catch {
+      if (!disposed) notify(t("images.releaseFailed"), "warning");
+    }
+  }
   const canLogin = computed(
     () =>
       !["authenticated", "refreshing", "authorizing"].includes(
@@ -372,12 +410,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     const generation = ++imageDraftGeneration;
     const captured = scope.value;
     const connection = activeConnection.value;
-    const selected = [
-      ...imageDraft.inputs,
-      ...[imageDraft.mask, imageDraft.markup].filter(
-        (input): input is ImageInput => input !== null,
-      ),
-    ];
+    const selected = [...draftInputIds.value];
     imageDraftInputsError.value = false;
     imageDraftRefreshing.value = !!connection && selected.length > 0;
     if (!connection || !selected.length) return;
@@ -385,7 +418,7 @@ export const useOrbitStore = defineStore("orbit", () => {
       const refreshed = await call("refresh_image_inputs", {
         connection_id: connection.id,
         expected_revision: connection.revision,
-        input_ids: [...new Set(selected.map((input) => input.id))],
+        input_ids: selected,
       });
       if (generation !== imageDraftGeneration || captured !== scope.value)
         return;
@@ -1551,6 +1584,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     imageDraftScope,
     imageDraftRefreshing,
     imageDraftInputsError,
+    releaseImageInputs,
     refreshImageDraftInputs,
     imagePreviewTask,
     imageTasksToReview,

@@ -53,6 +53,15 @@ pub struct TaskSnapshot {
     #[serde(default)]
     pub api_contract: Option<String>,
 }
+impl TaskSnapshot {
+    pub(crate) fn materials(&self) -> impl Iterator<Item = &InputRecord> {
+        self.inputs
+            .iter()
+            .chain(self.mask.iter())
+            .chain(self.markup.iter())
+    }
+}
+
 #[derive(Clone)]
 pub struct ValidatedImage {
     pub mime: &'static str,
@@ -260,11 +269,28 @@ pub fn disk_usage(root: &Path) -> Result<u64> {
     }
     Ok(total)
 }
+#[derive(Serialize)]
+pub struct ImageStorageUsage {
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub pending_bytes: u64,
+}
+
+pub(crate) fn storage_usage(store: &Store) -> Result<ImageStorageUsage> {
+    Ok(ImageStorageUsage {
+        input_bytes: disk_usage(&store.root.join("inputs"))?,
+        output_bytes: disk_usage(&store.root.join("images"))?,
+        pending_bytes: disk_usage(&store.root.join("pending-save"))?,
+    })
+}
+
 pub fn ensure_disk_budget(store: &Store, new_bytes: u64) -> Result<()> {
     let settings = store.settings()?;
-    let used = disk_usage(&store.root.join("images"))?
-        .saturating_add(disk_usage(&store.root.join("inputs"))?)
-        .saturating_add(disk_usage(&store.root.join("pending-save"))?);
+    let usage = storage_usage(store)?;
+    let used = usage
+        .output_bytes
+        .saturating_add(usage.input_bytes)
+        .saturating_add(usage.pending_bytes);
     if used.saturating_add(new_bytes) > settings.image_disk_limit_bytes {
         return Err(fail("image_disk_limit"));
     }
@@ -651,12 +677,7 @@ pub fn request_bytes(store: &Store, snapshot: &TaskSnapshot) -> Result<Vec<u8>> 
     let mut estimated = serde_json::to_vec(&skeleton)
         .map_err(|_| fail("serialization_failed"))?
         .len();
-    for input in snapshot
-        .inputs
-        .iter()
-        .chain(snapshot.mask.iter())
-        .chain(snapshot.markup.iter())
-    {
+    for input in snapshot.materials() {
         if input.file_name.contains('/')
             || input.file_name.contains('\\')
             || input.file_name.contains("..")
@@ -692,12 +713,7 @@ pub fn request_bytes(store: &Store, snapshot: &TaskSnapshot) -> Result<Vec<u8>> 
         return Err(fail("image_limit_exceeded"));
     }
     let mut references = Vec::new();
-    for input in snapshot
-        .inputs
-        .iter()
-        .chain(snapshot.mask.iter())
-        .chain(snapshot.markup.iter())
-    {
+    for input in snapshot.materials() {
         if input.account_id != snapshot.task.account_id
             || input.connection_id != snapshot.task.connection_id
             || input.connection_revision != snapshot.task.connection_revision
@@ -885,7 +901,7 @@ fn parse_result(bytes: &[u8], maximum_results: u8, api: bool) -> Result<ImageRes
     }
     let mut images = Vec::new();
     for data in response.data {
-        if data.b64_json.len() as u64 > ((MAX_IMAGE_BYTES + 2) / 3) * 4
+        if data.b64_json.len() as u64 > MAX_IMAGE_BYTES.div_ceil(3) * 4
             || data.b64_json.bytes().any(|b| b.is_ascii_whitespace())
         {
             return Err(fail("image_limit_exceeded"));

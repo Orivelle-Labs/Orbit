@@ -170,8 +170,12 @@ test("editing selects scoped PNG mask or markup and clears it when the reference
   await page.getByRole("button", { name: "选择标注 PNG" }).click();
   await expect(page.locator(".image-materials")).toContainText("markup.png");
   await expect(page.locator(".image-materials")).not.toContainText("mask.png");
+  expect(await lastImageRequest(page, "release_image_inputs")).toMatchObject({
+    input_ids: ["mask"],
+  });
   await page.locator(".input-images .icon-button").click();
   await expect(page.locator(".image-materials")).toHaveCount(0);
+  expect(await calls(page, "release_image_inputs")).toBe(3);
   await expect(page.locator(".image-parameter-summary")).toHaveText("默认");
   await page.getByRole("button", { name: "添加参考图", exact: true }).click();
   await page.getByRole("button", { name: "选择标注 PNG" }).click();
@@ -184,6 +188,148 @@ test("editing selects scoped PNG mask or markup and clears it when the reference
   });
   expect(await request(page)).not.toHaveProperty("mask_input_id");
   expect(await calls(page, "select_image_inputs")).toBe(5);
+});
+
+function lastImageRequest(page: Page, name: string) {
+  return page.evaluate(
+    (command) =>
+      (window as unknown as { __ORBIT_TEST__: FixtureControl }).__ORBIT_TEST__
+        .lastRequests[command],
+    name,
+  );
+}
+function drop(page: Page, count: number, revision = 1) {
+  return page.evaluate(
+    ([count, revision]) =>
+      (
+        window as unknown as { __ORBIT_TEST__: FixtureControl }
+      ).__ORBIT_TEST__.dropImages({
+        account_id: "synthetic-account-a",
+        connection_id: "connection-synthetic-account-a",
+        connection_revision: revision!,
+        count: count!,
+        drop_id: "pending-drop",
+      }),
+    [count, revision],
+  );
+}
+function pausePicker(page: Page, paused: boolean) {
+  return page.evaluate(
+    (pause) =>
+      (
+        window as unknown as { __ORBIT_TEST__: FixtureControl }
+      ).__ORBIT_TEST__.pauseImagePicker(pause),
+    paused,
+  );
+}
+
+test("only the current composer accepts a fitting drop and the retained draft releases the last input", async ({
+  page,
+}) => {
+  await fixture(page, { imageInputs: [input("dropped")] });
+  await page.goto("/#/settings");
+  const usage = page.locator(".storage-groups");
+  await expect(usage).toContainText("170 B");
+  await expect(usage).toContainText("1 MiB");
+  await expect(usage).toContainText("2 KiB");
+  await drop(page, 1);
+  const navigate = (name: string) =>
+    page
+      .getByRole("navigation")
+      .getByRole("link", { name, exact: true })
+      .click();
+  await navigate("图片工作台");
+  await page.getByRole("tab", { name: "本地历史" }).click();
+  await drop(page, 1);
+  await page.getByRole("tab", { name: "创作" }).click();
+  await drop(page, 1, 2);
+  await drop(page, 6);
+  await expect(page.locator(".toast")).toContainText("超过当前模型上限");
+  expect(await calls(page, "select_image_inputs")).toBe(0);
+  await drop(page, 1);
+  await expect(page.locator(".input-images")).toContainText("dropped.png");
+  expect(await lastImageRequest(page, "select_image_inputs")).toEqual({
+    connection_id: "connection-synthetic-account-a",
+    expected_revision: 1,
+    remaining: 5,
+    drop_id: "pending-drop",
+  });
+  await drop(page, 5);
+  expect(await calls(page, "select_image_inputs")).toBe(1);
+  await navigate("设置");
+  await expect(usage).toBeVisible();
+  await drop(page, 1);
+  await navigate("图片工作台");
+  await expect(page.locator(".input-images")).toContainText("dropped.png");
+  expect(await calls(page, "select_image_inputs")).toBe(1);
+  expect(await calls(page, "release_image_inputs")).toBe(0);
+  await page.locator(".input-images .icon-button").click();
+  expect(await lastImageRequest(page, "release_image_inputs")).toEqual({
+    account_id: "synthetic-account-a",
+    connection_id: "connection-synthetic-account-a",
+    input_ids: ["dropped"],
+  });
+  await page.getByRole("button", { name: "添加参考图", exact: true }).click();
+  await page.locator(".input-images .icon-button").click();
+  expect(await calls(page, "release_image_inputs")).toBe(2);
+});
+
+test("a late input is released under its original connection after navigation", async ({
+  page,
+}) => {
+  await fixture(page, { imageInputs: [input("late")] });
+  await page.goto("/#/images");
+  const add = page.getByRole("button", { name: "添加参考图", exact: true });
+  await expect(add).toBeEnabled();
+  await pausePicker(page, true);
+  await add.click();
+  await expect(add).toBeDisabled();
+  await drop(page, 1);
+  expect(await calls(page, "select_image_inputs")).toBe(1);
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "设置", exact: true })
+    .click();
+  await expect(page.locator(".storage-groups")).toBeVisible();
+  await pushState(page, bootstrap("synthetic-account-b", 2));
+  await pausePicker(page, false);
+  await expect.poll(() => calls(page, "release_image_inputs")).toBe(1);
+  expect(await lastImageRequest(page, "release_image_inputs")).toEqual({
+    account_id: "synthetic-account-a",
+    connection_id: "connection-synthetic-account-a",
+    input_ids: ["late"],
+  });
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "图片工作台", exact: true })
+    .click();
+  await expect(add).toBeEnabled();
+  await expect(page.locator(".input-images")).toHaveCount(0);
+});
+
+test("an incompatible PNG layer is released without touching the reference", async ({
+  page,
+}) => {
+  await fixture(page, {
+    models: [model],
+    imageInputs: [input("reference")],
+    imageMaterials: { mask: { ...input("bad-mask"), height: 30 } },
+  });
+  await page.goto("/#/images");
+  await choose(page, "image-model", "synthetic-image");
+  await page.getByRole("button", { name: "添加参考图", exact: true }).click();
+  await page.getByRole("button", { name: "高级选项" }).click();
+  await page.getByRole("button", { name: "选择蒙版 PNG" }).click();
+  await expect(page.locator(".toast")).toContainText("尺寸一致");
+  expect(await lastImageRequest(page, "select_image_inputs")).toMatchObject({
+    purpose: "mask",
+    remaining: 1,
+    expected_revision: 1,
+  });
+  expect(await lastImageRequest(page, "release_image_inputs")).toMatchObject({
+    input_ids: ["bad-mask"],
+  });
+  await expect(page.locator(".input-images")).toContainText("reference.png");
 });
 
 test("format controls expose custom sizes, compression, SVG and GIF options and validate combinations", async ({

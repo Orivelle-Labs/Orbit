@@ -169,16 +169,15 @@ pub fn validate(
     {
         return Err(fail("unsupported_image_parameter"));
     }
-    if let Some(svg) = &p.svg {
-        if !valid_model_id(&svg.model)
+    if let Some(svg) = &p.svg
+        && (!valid_model_id(&svg.model)
             || svg
                 .reasoning
                 .as_ref()
                 .and_then(|r| r.effort.as_ref())
-                .is_some_and(|v| !caps.svg_reasoning_efforts.contains(v))
-        {
-            return Err(fail("unsupported_image_parameter"));
-        }
+                .is_some_and(|v| !caps.svg_reasoning_efforts.contains(v)))
+    {
+        return Err(fail("unsupported_image_parameter"));
     }
     if let Some(size) = p.size.as_deref().filter(|v| *v != "auto") {
         let valid = if p.output_format.as_deref() == Some("gif") {
@@ -272,8 +271,8 @@ mod tests {
             ..Default::default()
         };
         assert!(adjusted(&defaults, 5, "ordinary", false, false).is_empty());
-        assert_eq!(
-            validate(
+        assert!(
+            !validate(
                 &model(false),
                 &defaults,
                 "ordinary",
@@ -283,8 +282,7 @@ mod tests {
                 false
             )
             .unwrap()
-            .2,
-            false
+            .2
         );
         let advanced = ImageParameters {
             quality: Some("high".into()),

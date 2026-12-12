@@ -40,6 +40,9 @@ fn published_revisions(context: &ClaudeContext) -> Result<ConfigurationFileRevis
     })
 }
 
+// Optional library metadata and the selected profile's ID and file contents.
+type ClaudeSource = (Option<Vec<u8>>, Option<(String, Vec<u8>)>);
+
 pub(super) struct SwitchDraft {
     pub mapping: ClaudeModelMapping,
     source_revision: String,
@@ -547,7 +550,7 @@ impl Service {
         }
     }
 
-    pub(super) fn claude_source(&self) -> Result<(Option<Vec<u8>>, Option<(String, Vec<u8>)>)> {
+    pub(super) fn claude_source(&self) -> Result<ClaudeSource> {
         let metadata = read_file(&self.paths.claude_library.join("_meta.json"))?;
         let active = metadata
             .as_deref()

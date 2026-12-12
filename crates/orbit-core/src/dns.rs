@@ -209,14 +209,13 @@ impl TrustedDns {
             if expires > Instant::now() {
                 let mut cache = self.0.cache.lock().map_err(|_| DnsError)?;
                 cache.retain(|_, entry| entry.expires > Instant::now());
-                if cache.len() >= MAX_CACHE_ENTRIES {
-                    if let Some(oldest) = cache
+                if cache.len() >= MAX_CACHE_ENTRIES
+                    && let Some(oldest) = cache
                         .iter()
                         .min_by_key(|(_, entry)| entry.expires)
                         .map(|(key, _)| key.clone())
-                    {
-                        cache.remove(&oldest);
-                    }
+                {
+                    cache.remove(&oldest);
                 }
                 cache.insert(
                     key,

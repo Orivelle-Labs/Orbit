@@ -1574,7 +1574,10 @@ mod tests {
             effect: Effect::Behavior,
             digest: "synthetic".into(),
         };
-        assert!(Snapshot::resolve(&target(), &[source.clone()], false).state == State::Unknown);
+        assert!(
+            Snapshot::resolve(&target(), std::slice::from_ref(&source), false).state
+                == State::Unknown
+        );
         assert!(Snapshot::resolve(&target(), &[source], true).state == State::No);
     }
     #[test]
@@ -1610,7 +1613,7 @@ mod tests {
         let source = file_source("system", &path, Format::Toml);
         assert!(source.status == Status::Present && source.effect == Effect::Managed);
         let mut view = target();
-        Snapshot::resolve(&view, &[source.clone()], false).project(&mut view);
+        Snapshot::resolve(&view, std::slice::from_ref(&source), false).project(&mut view);
         for text in [
             serde_json::to_string(&view).unwrap(),
             serde_json::to_string(&source).unwrap(),

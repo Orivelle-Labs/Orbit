@@ -198,6 +198,16 @@ impl ClaudeMainPreferencesRestoreV1 {
     }
 }
 
+#[derive(Default)]
+struct OperationOptions<'a> {
+    enable_binding: Option<String>,
+    disable_bindings: Vec<String>,
+    codex_context: Option<CodexContext>,
+    claude_context: Option<ClaudeContext>,
+    restore: bool,
+    preferences_restore: Option<ClaudePreferencesRestoreSeed<'a>>,
+}
+
 struct ClaudePreferencesRestoreSeed<'a> {
     source: &'a Journal,
     grants_after: Vec<HelperBinding>,
@@ -307,13 +317,16 @@ impl std::fmt::Debug for Journal {
             .finish_non_exhaustive()
     }
 }
+type CodexGuard<'a> = dyn Fn(Option<&CodexContext>, bool) -> Result<()> + 'a;
+type ClaudeGuard<'a> = dyn Fn(&ClaudeContext, bool) -> Result<()> + 'a;
+
 pub struct ConfigEngine<'a> {
     pub store: &'a Store,
     pub vault: &'a dyn Vault,
     pub allowed_roots: Vec<PathBuf>,
     pub(crate) policy_guard: Option<&'a dyn Fn() -> Result<()>>,
-    pub(crate) context_guard: Option<&'a dyn Fn(Option<&CodexContext>, bool) -> Result<()>>,
-    pub(crate) claude_context_guard: Option<&'a dyn Fn(&ClaudeContext, bool) -> Result<()>>,
+    pub(crate) context_guard: Option<&'a CodexGuard<'a>>,
+    pub(crate) claude_context_guard: Option<&'a ClaudeGuard<'a>>,
 }
 pub fn read_file(path: &Path) -> Result<Option<Vec<u8>>> {
     let metadata = match fs::symlink_metadata(path) {
@@ -1110,12 +1123,11 @@ impl ConfigEngine<'_> {
             account,
             installation,
             files,
-            enable_binding,
-            disable_bindings,
-            None,
-            None,
-            false,
-            None,
+            OperationOptions {
+                enable_binding,
+                disable_bindings,
+                ..Default::default()
+            },
         )
     }
     pub(crate) fn prepare_codex(
@@ -1132,12 +1144,12 @@ impl ConfigEngine<'_> {
             account,
             installation,
             files,
-            enable_binding,
-            disable_bindings,
-            Some(context),
-            None,
-            false,
-            None,
+            OperationOptions {
+                enable_binding,
+                disable_bindings,
+                codex_context: Some(context),
+                ..Default::default()
+            },
         )
     }
     pub(crate) fn prepare_claude(
@@ -1153,12 +1165,12 @@ impl ConfigEngine<'_> {
             account,
             installation,
             files,
-            Some(context.binding_id.clone()),
-            disable_bindings,
-            None,
-            Some(context),
-            false,
-            None,
+            OperationOptions {
+                enable_binding: Some(context.binding_id.clone()),
+                disable_bindings,
+                claude_context: Some(context),
+                ..Default::default()
+            },
         )
     }
     fn prepare_operation(
@@ -1167,14 +1179,17 @@ impl ConfigEngine<'_> {
         account: &str,
         installation: &Installation,
         files: Vec<FileChange>,
-        enable_binding: Option<String>,
-        disable_bindings: Vec<String>,
-        codex_context: Option<CodexContext>,
-        claude_context: Option<ClaudeContext>,
-        restore: bool,
-        preferences_restore: Option<ClaudePreferencesRestoreSeed<'_>>,
+        options: OperationOptions<'_>,
     ) -> Result<Journal> {
         self.check_policy()?;
+        let OperationOptions {
+            enable_binding,
+            disable_bindings,
+            codex_context,
+            claude_context,
+            restore,
+            preferences_restore,
+        } = options;
         if files.is_empty() || files.len() > 8 {
             return Err(fail("invalid_configuration"));
         }
@@ -1311,7 +1326,7 @@ impl ConfigEngine<'_> {
                     &nonce,
                     Payload {
                         msg: &plain,
-                        aad: Self::aad(&journal).as_bytes(),
+                        aad: Self::aad(journal).as_bytes(),
                     },
                 )
                 .map_err(|_| fail("backup_invalid"))?,
@@ -1637,16 +1652,15 @@ impl ConfigEngine<'_> {
         self.check_policy()?;
         self.store
             .put("journal", &journal.id, &journal.account_id, journal)?;
-        if operation.files.iter().any(|file| file.after.is_some()) {
-            if let Some(target) = operation
+        if operation.files.iter().any(|file| file.after.is_some())
+            && let Some(target) = operation
                 .codex_context
                 .as_ref()
                 .and_then(|context| context.configuration_target.as_ref())
-            {
-                self.check_policy()?;
-                self.check_context(journal, operation)?;
-                target.ensure_root()?;
-            }
+        {
+            self.check_policy()?;
+            self.check_context(journal, operation)?;
+            target.ensure_root()?;
         }
         for file in &operation.files {
             self.check_policy()?;
@@ -1682,18 +1696,18 @@ impl ConfigEngine<'_> {
                 self.store.put("binding", id, &b.account_id, &b)?;
             }
         }
-        if operation.grants_after.is_empty() {
-            if let Some(id) = &operation.enable_binding {
-                self.check_policy()?;
-                let mut b = self
-                    .store
-                    .get::<HelperBinding>("binding", id)?
-                    .ok_or_else(|| fail("binding_disabled"))?;
-                b.enabled = true;
-                self.check_policy()?;
-                self.check_context(journal, operation)?;
-                self.store.put("binding", id, &b.account_id, &b)?;
-            }
+        if operation.grants_after.is_empty()
+            && let Some(id) = &operation.enable_binding
+        {
+            self.check_policy()?;
+            let mut b = self
+                .store
+                .get::<HelperBinding>("binding", id)?
+                .ok_or_else(|| fail("binding_disabled"))?;
+            b.enabled = true;
+            self.check_policy()?;
+            self.check_context(journal, operation)?;
+            self.store.put("binding", id, &b.account_id, &b)?;
         }
         for grant in grants {
             self.check_policy()?;
@@ -2114,12 +2128,13 @@ impl ConfigEngine<'_> {
             &journal.account_id,
             &journal.installation,
             files,
-            None,
-            original.enable_binding.clone().into_iter().collect(),
-            original.codex_context.clone(),
-            original.claude_context.clone(),
-            true,
-            None,
+            OperationOptions {
+                disable_bindings: original.enable_binding.clone().into_iter().collect(),
+                codex_context: original.codex_context.clone(),
+                claude_context: original.claude_context.clone(),
+                restore: true,
+                ..Default::default()
+            },
         )?;
         let mut operation = self.decrypt(&restored)?;
         operation.restore = true;
@@ -2271,22 +2286,23 @@ impl ConfigEngine<'_> {
             &selected.account_id,
             &selected.installation,
             files,
-            None,
-            original.enable_binding.clone().into_iter().collect(),
-            None,
-            original.claude_context.clone(),
-            true,
-            Some(ClaudePreferencesRestoreSeed {
-                source: &source,
-                grants_after: original.grants_before.clone(),
-                proof: ClaudeMainPreferencesRestoreV1 {
-                    original_main_before: original_main_before.clone(),
-                    preserve_main_settings,
-                    library: library.then(|| ClaudeLibraryRestore {
-                        original_metadata_before: original.files[1].before.clone(),
-                    }),
-                },
-            }),
+            OperationOptions {
+                disable_bindings: original.enable_binding.clone().into_iter().collect(),
+                claude_context: original.claude_context.clone(),
+                restore: true,
+                preferences_restore: Some(ClaudePreferencesRestoreSeed {
+                    source: &source,
+                    grants_after: original.grants_before.clone(),
+                    proof: ClaudeMainPreferencesRestoreV1 {
+                        original_main_before: original_main_before.clone(),
+                        preserve_main_settings,
+                        library: library.then(|| ClaudeLibraryRestore {
+                            original_metadata_before: original.files[1].before.clone(),
+                        }),
+                    },
+                }),
+                ..Default::default()
+            },
         )?;
         if selected.purpose == JournalPurpose::Switch {
             self.mark_switch(&mut restored)?;
@@ -2450,7 +2466,7 @@ pub fn codex_redacted_diff(before: Option<&[u8]>, after: &[u8]) -> Result<String
             None => "<absent>".into(),
             Some(value) => {
                 if previous
-                    && path.iter().any(|p| *p == "auth")
+                    && path.contains(&"auth")
                     && path.last().is_some_and(|p| ["command", "args"].contains(p))
                 {
                     return "<redacted previous helper value>".into();

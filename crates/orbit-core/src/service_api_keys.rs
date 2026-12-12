@@ -451,21 +451,20 @@ impl Service {
                 // not turn a completed create/rotate into an invitation to repeat it.
                 let _ = self.refresh_account_cache(&record.view.id, false).await;
                 let current = self.record(&record.view.id)?;
-                if let Some(key) = &result.api_key {
-                    if current.api_key_id.as_deref() == Some(&key.id)
-                        && current.credential_reference.is_none()
-                        && key.selectable
-                        && !key.legacy_issued
-                    {
-                        let _ = self
-                            .select_api_key(&KeyReference {
-                                connection_id: current.view.id.clone(),
-                                expected_revision: current.view.revision,
-                                api_key_id: key.id.clone(),
-                                key_revision: key.key_revision.clone(),
-                            })
-                            .await;
-                    }
+                if let Some(key) = &result.api_key
+                    && current.api_key_id.as_deref() == Some(&key.id)
+                    && current.credential_reference.is_none()
+                    && key.selectable
+                    && !key.legacy_issued
+                {
+                    let _ = self
+                        .select_api_key(&KeyReference {
+                            connection_id: current.view.id.clone(),
+                            expected_revision: current.view.revision,
+                            api_key_id: key.id.clone(),
+                            key_revision: key.key_revision.clone(),
+                        })
+                        .await;
                 }
                 Ok(result)
             }
@@ -855,29 +854,27 @@ impl Service {
             &record.credential_reference,
             &record.api_key_id,
             &record.view.credential_revision,
-        ) {
-            if self
-                .store
-                .get::<KeyCredential>("api-key-credential", reference)?
-                .is_none()
-            {
-                self.store.put(
-                    "api-key-credential",
-                    reference,
-                    &record.view.account_id,
-                    &KeyCredential {
-                        origin: record.view.panel_origin.clone(),
-                        account_id: record.view.account_id.clone(),
-                        installation_id: record.installation_id.clone(),
-                        api_key_id: id.clone(),
-                        key_revision: revision.clone(),
-                        secret_reference: reference.clone(),
-                        expires_at: record.credential_expires_at,
-                        authorization_epoch: record.authorization_epoch,
-                        enabled: record.credential_state == "active",
-                    },
-                )?;
-            }
+        ) && self
+            .store
+            .get::<KeyCredential>("api-key-credential", reference)?
+            .is_none()
+        {
+            self.store.put(
+                "api-key-credential",
+                reference,
+                &record.view.account_id,
+                &KeyCredential {
+                    origin: record.view.panel_origin.clone(),
+                    account_id: record.view.account_id.clone(),
+                    installation_id: record.installation_id.clone(),
+                    api_key_id: id.clone(),
+                    key_revision: revision.clone(),
+                    secret_reference: reference.clone(),
+                    expires_at: record.credential_expires_at,
+                    authorization_epoch: record.authorization_epoch,
+                    enabled: record.credential_state == "active",
+                },
+            )?;
         }
         Ok(())
     }

@@ -20,6 +20,11 @@ mod windows_installation_verification;
 #[cfg(windows)]
 pub(crate) use windows_installation_verification::InstallationVerificationScope;
 
+#[cfg(test)]
+type ClientProbe<T> = std::sync::Arc<dyn Fn(&ClientView) -> T + Send + Sync>;
+#[cfg(test)]
+type ConfigurationProbe<T> = std::sync::Arc<dyn Fn(&ClientView, bool) -> Result<T> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct SystemPaths {
     pub codex_config: PathBuf,
@@ -41,24 +46,15 @@ pub struct SystemPaths {
     #[cfg(test)]
     pub fixture_clients: Option<Vec<ClientView>>,
     #[cfg(test)]
-    pub(crate) fixture_policy:
-        Option<std::sync::Arc<dyn Fn(&ClientView) -> crate::policy::Snapshot + Send + Sync>>,
+    pub(crate) fixture_policy: Option<ClientProbe<crate::policy::Snapshot>>,
     #[cfg(test)]
-    pub(crate) fixture_client_processes: Option<
-        std::sync::Arc<
-            dyn Fn(&ClientView) -> Option<Vec<crate::client_process::Process>> + Send + Sync,
-        >,
-    >,
+    pub(crate) fixture_client_processes:
+        Option<ClientProbe<Option<Vec<crate::client_process::Process>>>>,
     #[cfg(test)]
-    pub(crate) fixture_configuration_target: Option<
-        std::sync::Arc<dyn Fn(&ClientView, bool) -> Result<CodexConfigurationTarget> + Send + Sync>,
-    >,
+    pub(crate) fixture_configuration_target: Option<ConfigurationProbe<CodexConfigurationTarget>>,
     #[cfg(test)]
-    pub(crate) fixture_claude_configuration_target: Option<
-        std::sync::Arc<
-            dyn Fn(&ClientView, bool) -> Result<ClaudeConfigurationTarget> + Send + Sync,
-        >,
-    >,
+    pub(crate) fixture_claude_configuration_target:
+        Option<ConfigurationProbe<ClaudeConfigurationTarget>>,
 }
 
 const CONFIGURATION_BUNDLE_ID: &str = "com.openai.codex";
@@ -1105,10 +1101,9 @@ impl SystemPaths {
             .lock()
             .map_err(|_| fail("state_unavailable"))?
             .get(path)
+            && cached_stamp == &stamp
         {
-            if cached_stamp == &stamp {
-                return Ok(digest.clone());
-            }
+            return Ok(digest.clone());
         }
         let digest = crate::client_compatibility::observe(file, features, 1024 * 1024 * 1024)?;
         let after = configuration_file_stamp(&configuration_file(path)?)?;
@@ -1601,10 +1596,10 @@ fn bounded_command_with_timeout(mut command: Command, timeout: Duration) -> Opti
 }
 pub fn detect_clients(paths: &SystemPaths) -> Vec<ClientView> {
     #[cfg(test)]
-    if paths.isolated {
-        if let Some(clients) = &paths.fixture_clients {
-            return clients.clone();
-        }
+    if paths.isolated
+        && let Some(clients) = &paths.fixture_clients
+    {
+        return clients.clone();
     }
     let mut clients = vec![
         base_view(ClientKind::Codex, paths),

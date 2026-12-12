@@ -47,6 +47,7 @@ export function publicFailure(error: unknown): OrbitError {
     orbit_delivery_unusable: "keys.errorDelivery",
     orbit_credential_unavailable: "keys.errorUnavailable",
     invalid_image_title: "images.invalidTitle",
+    image_input_limit_exceeded: "images.inputLimit",
   };
   const parameters = Array.isArray(value?.unsupported_parameters)
     ? [

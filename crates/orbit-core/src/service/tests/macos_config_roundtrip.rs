@@ -481,7 +481,7 @@ fn scripted_panel(
 fn random_secret(prefix: &str) -> String {
     let mut bytes = Zeroizing::new([0u8; 32]);
     OsRng.fill_bytes(&mut *bytes);
-    format!("{prefix}{}", URL_SAFE_NO_PAD.encode(&*bytes))
+    format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes.as_slice()))
 }
 fn require_private_directory(path: &Path) -> ProbeResult<()> {
     let meta = fs::symlink_metadata(path).map_err(|_| "evidence_directory_unavailable")?;
@@ -775,7 +775,7 @@ impl NativeRun {
         let secret = Seed {
             origin: self.installation.origin.clone(),
             installation_id: self.installation.id.clone(),
-            seed: URL_SAFE_NO_PAD.encode(&*seed),
+            seed: URL_SAFE_NO_PAD.encode(seed.as_slice()),
         };
         let bytes = Zeroizing::new(
             serde_json::to_vec(&secret).map_err(|_| "synthetic_signing_encode_failed")?,
@@ -1157,13 +1157,13 @@ impl NativeRun {
     fn cleanup(&mut self) -> ProbeResult<()> {
         self.cleanup_attempted = true;
         let result = self.cleanup_inner();
-        if let Err(code) = result {
-            if let Ok(mut record) = self.recovery.lock() {
-                record.step = "cleanup_incomplete";
-                record.state = "retain_project_store_and_owned_backup_refs";
-                record.last_error = Some(code);
-                let _ = record.persist();
-            }
+        if let Err(code) = result
+            && let Ok(mut record) = self.recovery.lock()
+        {
+            record.step = "cleanup_incomplete";
+            record.state = "retain_project_store_and_owned_backup_refs";
+            record.last_error = Some(code);
+            let _ = record.persist();
         }
         result
     }

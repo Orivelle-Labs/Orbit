@@ -11,7 +11,7 @@ use crate::{
         bound_helper_token, canonical_origin, sha256, uuid, validate_uuid,
     },
     images::{self, InputRecord, TaskSnapshot},
-    network::{CredentialDelivery, Http, ProofSession, TokenResponse},
+    network::{CredentialDelivery, Http, ProofSession, ResponseLimits, TokenResponse},
     service_session_packages::{advance_package_frontier, map_session_packages},
     store::Store,
     system::{ClaudeConfigurationTarget, CodexConfigurationTarget, SystemPaths, detect_clients},
@@ -175,6 +175,15 @@ fn configuration_target_view(
 }
 type Observer = Arc<dyn Fn(BootstrapView) + Send + Sync>;
 type AuthorizationObserver = Arc<dyn Fn(AuthorizationEvent) + Send + Sync>;
+struct LoginCallback {
+    installation: Installation,
+    request_id: String,
+    nonce: String,
+    state: String,
+    verifier: Zeroizing<String>,
+    redirect_uri: String,
+    epoch: u64,
+}
 struct PendingAuthorization {
     view: LoginStart,
     epoch: u64,
@@ -183,6 +192,12 @@ struct PendingAuthorization {
 }
 pub struct MutationLease {
     count: Arc<AtomicU64>,
+}
+#[derive(Default)]
+pub struct ImageMaterials {
+    pub input_ids: Vec<String>,
+    pub mask_id: Option<String>,
+    pub markup_id: Option<String>,
 }
 struct ImageExportScope {
     connection_id: String,
@@ -437,6 +452,7 @@ impl Service {
         }
         service.upgrade_claude_display_revision()?;
         service.coordinate_configuration_recovery()?;
+        service.store.recover_image_inputs()?;
         let _ = service.refresh_client_activations();
         Ok(service)
     }
@@ -736,6 +752,11 @@ impl Service {
     fn persist_task(&self, snap: &TaskSnapshot) -> Result<()> {
         self.ensure_mutations_available()?;
         self.store.put_task(snap)?;
+        // A filesystem error must not reverse a committed cancellation or
+        // cause another upstream attempt. Startup retries any orphaned files.
+        if let Err(error) = self.store.collect_task_inputs(snap) {
+            eprintln!("Orbit image input cleanup: {}", error.code);
+        }
         self.image_generation.fetch_add(1, Ordering::Release);
         self.changed();
         Ok(())
@@ -1122,11 +1143,19 @@ impl Service {
         let pending_id = view.request_id.clone();
         tokio::spawn(async move {
             let _operation = operation;
+            let callback = LoginCallback {
+                installation,
+                request_id: start.authorization_request_id,
+                nonce: start.proof_nonce,
+                state,
+                verifier,
+                redirect_uri,
+                epoch,
+            };
             let result = tokio::select! {
-                _=cancel.notified()=>Err(fail("authorization_cancelled")),
-                result=tokio::time::timeout(Duration::from_secs(seconds),service.finish_login(listener,installation,
-                    start.authorization_request_id,start.proof_nonce,state,verifier,redirect_uri,epoch)) =>
-                    result.unwrap_or_else(|_|Err(fail("authorization_expired"))),
+                _ = cancel.notified() => Err(fail("authorization_cancelled")),
+                result = tokio::time::timeout(Duration::from_secs(seconds), service.finish_login(listener, callback)) =>
+                    result.unwrap_or_else(|_| Err(fail("authorization_expired"))),
             };
             let _ = service.finish_authorization(&pending_id, result);
         });
@@ -1135,13 +1164,7 @@ impl Service {
     async fn finish_login(
         self: &Arc<Self>,
         listener: TcpListener,
-        installation: Installation,
-        request_id: String,
-        nonce: String,
-        state: String,
-        verifier: Zeroizing<String>,
-        redirect_uri: String,
-        epoch: u64,
+        callback: LoginCallback,
     ) -> Result<()> {
         let (mut socket, peer) = listener
             .accept()
@@ -1150,18 +1173,7 @@ impl Service {
         if !peer.ip().is_loopback() {
             return Err(fail("invalid_callback"));
         }
-        let result = self
-            .finish_login_callback(
-                &mut socket,
-                installation,
-                request_id,
-                nonce,
-                state,
-                verifier,
-                redirect_uri,
-                epoch,
-            )
-            .await;
+        let result = self.finish_login_callback(&mut socket, callback).await;
         let response = crate::authorization_callback::response(&result);
         // A browser that stops reading must not delay the desktop's terminal event.
         let _ = tokio::time::timeout(
@@ -1175,14 +1187,17 @@ impl Service {
     async fn finish_login_callback(
         self: &Arc<Self>,
         socket: &mut TcpStream,
-        installation: Installation,
-        request_id: String,
-        nonce: String,
-        state: String,
-        verifier: Zeroizing<String>,
-        redirect_uri: String,
-        epoch: u64,
+        callback: LoginCallback,
     ) -> Result<()> {
+        let LoginCallback {
+            installation,
+            request_id,
+            nonce,
+            state,
+            verifier,
+            redirect_uri,
+            epoch,
+        } = callback;
         let mut request = vec![0u8; 8193];
         let count = tokio::time::timeout(Duration::from_secs(5), async {
             let mut count = 0;
@@ -1303,11 +1318,12 @@ impl Service {
                     true,
                 )
                 .await;
-            if let Ok(delivery) = delivery {
-                if self.login_epoch.load(Ordering::SeqCst) == epoch {
-                    self.accept_credential(&mut record, &installation, delivery)?;
-                }
-            } /* Lost single-use delivery is never replayed. Account login remains available. */
+            // Lost single-use delivery is never replayed. Account login remains available.
+            if let Ok(delivery) = delivery
+                && self.login_epoch.load(Ordering::SeqCst) == epoch
+            {
+                self.accept_credential(&mut record, &installation, delivery)?;
+            }
         }
         self.refresh_account_cache(&record.view.id, false).await?;
         {
@@ -1410,15 +1426,15 @@ impl Service {
         if let Some(old) = existing
             .as_ref()
             .and_then(|r| r.credential_reference.as_ref())
+            && !record.cleanup_references.contains(old)
         {
-            if !record.cleanup_references.contains(old) {
-                record.cleanup_references.push(old.clone());
-            }
+            record.cleanup_references.push(old.clone());
         }
-        if let Some(old) = existing.as_ref().map(|r| &r.session_reference) {
-            if old != &record.session_reference && !record.cleanup_references.contains(old) {
-                record.cleanup_references.push(old.clone());
-            }
+        if let Some(old) = existing.as_ref().map(|r| &r.session_reference)
+            && old != &record.session_reference
+            && !record.cleanup_references.contains(old)
+        {
+            record.cleanup_references.push(old.clone());
         }
         record.authorization_epoch = self.advance_authorization_epoch(&record)?;
         record.session_status = "authorizing".into();
@@ -1442,12 +1458,11 @@ impl Service {
             .lock()
             .map_err(|_| fail("state_unavailable"))?
             .as_mut()
+            && pending.epoch == epoch
         {
-            if pending.epoch == epoch {
-                pending.committed_connection = Some(record.view.id.clone());
-                self.store.set_meta("active_connection", &record.view.id)?;
-                self.invalidate_evidence()?;
-            }
+            pending.committed_connection = Some(record.view.id.clone());
+            self.store.set_meta("active_connection", &record.view.id)?;
+            self.invalidate_evidence()?;
         }
         Ok(record)
     }
@@ -1505,12 +1520,11 @@ impl Service {
             Zeroizing::new(serde_json::to_vec(&secret).map_err(|_| fail("serialization_failed"))?);
         self.vault.put(&reference, &bytes)?;
         record.cleanup_references.retain(|r| r != &reference);
-        if let Some(old) = record.credential_reference.take() {
-            if old != reference {
-                if !record.cleanup_references.contains(&old) {
-                    record.cleanup_references.push(old);
-                }
-            }
+        if let Some(old) = record.credential_reference.take()
+            && old != reference
+            && !record.cleanup_references.contains(&old)
+        {
+            record.cleanup_references.push(old);
         }
         record.credential_reference = Some(reference);
         record.view.credential_revision = Some(delivery.key_revision);
@@ -1785,10 +1799,10 @@ impl Service {
         // The durable authorization epoch and non-ready record precede all fallible
         // secret deletion, so a denied delete can never reopen a helper grant.
         record.authorization_epoch = self.advance_authorization_epoch(record)?;
-        if let Some(reference) = record.credential_reference.take() {
-            if !record.cleanup_references.contains(&reference) {
-                record.cleanup_references.push(reference);
-            }
+        if let Some(reference) = record.credential_reference.take()
+            && !record.cleanup_references.contains(&reference)
+        {
+            record.cleanup_references.push(reference);
         }
         record.view.credential_revision = None;
         record.credential_expires_at = None;
@@ -2268,10 +2282,10 @@ impl Service {
                 .cleanup_references
                 .push(record.session_reference.clone());
         }
-        if let Some(reference) = record.credential_reference.take() {
-            if !record.cleanup_references.contains(&reference) {
-                record.cleanup_references.push(reference);
-            }
+        if let Some(reference) = record.credential_reference.take()
+            && !record.cleanup_references.contains(&reference)
+        {
+            record.cleanup_references.push(reference);
         }
         record.view.credential_revision = None;
         record.credential_state = "unavailable".into();
@@ -4008,17 +4022,70 @@ impl Service {
             );
         Ok(preview)
     }
+    pub fn image_drop_connection(&self) -> Result<Option<ConnectionView>> {
+        Ok(self
+            .active_record()?
+            .filter(|r| r.session_status == "authenticated")
+            .map(|r| r.view))
+    }
+
     pub fn import_inputs(&self, id: &str, paths: &[PathBuf]) -> Result<Vec<ImageInput>> {
+        self.import_selected_inputs(id, self.record(id)?.view.revision, 16, paths)
+    }
+
+    pub fn import_selected_inputs(
+        &self,
+        id: &str,
+        revision: u64,
+        remaining: usize,
+        paths: &[PathBuf],
+    ) -> Result<Vec<ImageInput>> {
+        if !(1..=16).contains(&remaining) || paths.len() > remaining {
+            return Err(fail("image_input_limit_exceeded"));
+        }
         let _operation = self.begin_mutation()?;
         let _gate = self
             .account_gate
             .lock()
             .map_err(|_| fail("state_unavailable"))?;
         let _permit = self.image_memory_permit()?;
-        let record = self.record(id)?;
-        let record = self.image_preparation_connection(id, record.view.revision)?;
+        let record = self.image_preparation_connection(id, revision)?;
         images::import_inputs(&self.store, paths, &record.view)
     }
+
+    pub fn release_image_inputs(
+        &self,
+        account: &str,
+        connection: &str,
+        input_ids: &[String],
+    ) -> Result<()> {
+        if input_ids.is_empty() || input_ids.len() > 18 {
+            return Err(fail("image_input_limit_exceeded"));
+        }
+        let _operation = self.begin_mutation()?;
+        let _gate = self
+            .account_gate
+            .lock()
+            .map_err(|_| fail("state_unavailable"))?;
+        self.store.release_drafts(account, connection, input_ids)
+    }
+
+    /// Called on final process exit, never when the main window is hidden.
+    /// If the updater or another writer owns the gate, startup handles cleanup.
+    pub fn release_image_drafts_on_exit(&self) {
+        if let Ok(_gate) = self.account_gate.try_lock()
+            && self.ensure_mutations_available().is_ok()
+            && let Err(error) = self.store.release_all_drafts()
+        {
+            eprintln!("Orbit image draft cleanup: {}", error.code);
+        }
+    }
+
+    pub fn image_storage_usage(&self) -> Result<images::ImageStorageUsage> {
+        let _files = self.store.image_files_lock()?;
+        images::storage_usage(&self.store)
+    }
+
     pub fn use_history_as_input(
         &self,
         image_id: &str,
@@ -4128,7 +4195,15 @@ impl Service {
         input_ids: Vec<String>,
     ) -> Result<TaskView> {
         self.create_image_task_with_materials(
-            id, revision, model_id, prompt, parameters, input_ids, None, None,
+            id,
+            revision,
+            model_id,
+            prompt,
+            parameters,
+            ImageMaterials {
+                input_ids,
+                ..Default::default()
+            },
         )
     }
     pub fn create_image_task_with_materials(
@@ -4138,10 +4213,13 @@ impl Service {
         model_id: &str,
         prompt: String,
         parameters: ImageParameters,
-        input_ids: Vec<String>,
-        mask_id: Option<String>,
-        markup_id: Option<String>,
+        materials: ImageMaterials,
     ) -> Result<TaskView> {
+        let ImageMaterials {
+            input_ids,
+            mask_id,
+            markup_id,
+        } = materials;
         let _operation = self.begin_mutation()?;
         let _gate = self
             .account_gate
@@ -4457,6 +4535,9 @@ impl Service {
                 .acquire_owned()
                 .await
                 .map_err(|_| fail("image_busy"))?;
+            // A cancellation may release the last reference while this worker
+            // is waiting for the memory permit. Never unlink mid-read.
+            let _files = self.store.image_files_lock()?;
             images::request_bytes(&self.store, snapshot)?
         };
         let mut url = self.http.validate_url(&snapshot.edge_base_url)?;
@@ -4472,6 +4553,10 @@ impl Service {
         url.set_path(&format!("{base}/{target}"));
         self.claim_image_send(snapshot)?;
         let observation = Arc::new(Mutex::new(None));
+        let limits = ResponseLimits {
+            bytes: images::MAX_RESPONSE_BYTES,
+            timeout: Duration::from_secs(images::REQUEST_TIMEOUT_SECONDS),
+        };
         let stream = snapshot.task.parameters.stream == Some(true);
         let mut reader = crate::images_stream::ImageStream::new(
             &snapshot.task.parameters,
@@ -4483,7 +4568,7 @@ impl Service {
                     url.as_str(),
                     body,
                     vec![
-                        ("Authorization".into(), format!("Bearer {}", &*token)),
+                        ("Authorization".into(), format!("Bearer {}", token.as_str())),
                         ("Content-Type".into(), "application/json".into()),
                         ("Accept".into(), "text/event-stream".into()),
                         (
@@ -4491,8 +4576,7 @@ impl Service {
                             images::API_CONTRACT.into(),
                         ),
                     ],
-                    images::MAX_RESPONSE_BYTES,
-                    Duration::from_secs(images::REQUEST_TIMEOUT_SECONDS),
+                    limits,
                     observation.clone(),
                     |chunk| {
                         if let Some((_, id)) = observation
@@ -4516,7 +4600,7 @@ impl Service {
                     url.as_str(),
                     body,
                     vec![
-                        ("Authorization".into(), format!("Bearer {}", &*token)),
+                        ("Authorization".into(), format!("Bearer {}", token.as_str())),
                         ("Content-Type".into(), "application/json".into()),
                         ("Accept".into(), "application/json".into()),
                         (
@@ -4528,8 +4612,7 @@ impl Service {
                             },
                         ),
                     ],
-                    images::MAX_RESPONSE_BYTES,
-                    Duration::from_secs(images::REQUEST_TIMEOUT_SECONDS),
+                    limits,
                     Some(observation.clone()),
                 )
                 .await
@@ -5033,7 +5116,6 @@ impl Service {
         if self.image_workers.available_permits() != 2 {
             return Err(fail("image_busy"));
         }
-        let _files = self.store.image_files_lock()?;
         if !confirmed || ids.is_empty() || ids.len() > 100 {
             return Err(fail("confirmation_required"));
         }
@@ -5051,6 +5133,7 @@ impl Service {
             return Err(fail("image_busy"));
         }
         for (image, mut snapshot) in selected {
+            let files = self.store.image_files_lock()?;
             if let Some(name) = self.store.get::<String>("image-file", &image.id)? {
                 let path = images::owned_image_path(&self.store, &name)?;
                 if path.exists() {
@@ -5073,16 +5156,15 @@ impl Service {
             if let Some(mut manifest) = self
                 .store
                 .get::<images::SaveManifest>("local-save-manifest", &snapshot.task.id)?
+                && manifest.phase == "completed"
             {
-                if manifest.phase == "completed" {
-                    manifest.images.retain(|i| i.id != image.id);
-                    self.store.put(
-                        "local-save-manifest",
-                        &snapshot.task.id,
-                        &snapshot.task.account_id,
-                        &manifest,
-                    )?;
-                }
+                manifest.images.retain(|i| i.id != image.id);
+                self.store.put(
+                    "local-save-manifest",
+                    &snapshot.task.id,
+                    &snapshot.task.account_id,
+                    &manifest,
+                )?;
             }
             let task = self
                 .store
@@ -5090,6 +5172,7 @@ impl Service {
                 .ok_or_else(|| fail("task_unavailable"))?;
             snapshot.task = task;
             snapshot.task.image_ids.retain(|id| id != &image.id);
+            drop(files);
             self.persist_task(&snapshot)?; /* Retain safe task metadata; deletion never changes server usage or charges. */
         }
         self.changed();
@@ -5696,6 +5779,7 @@ mod tests {
     mod background_reads;
     #[cfg(not(windows))]
     mod exclusive_native;
+    mod image_inputs;
     mod image_live_demo;
     mod image_pricing;
     mod image_recovery;
@@ -8992,7 +9076,9 @@ mod tests {
                 .unwrap();
             let expected = if change == "deleted" {
                 assert_eq!(
-                    service.delete_history(&[image.id.clone()], true).unwrap(),
+                    service
+                        .delete_history(std::slice::from_ref(&image.id), true)
+                        .unwrap(),
                     1
                 );
                 "local_image_missing"
@@ -11422,7 +11508,9 @@ mod tests {
             );
             assert!(service.send_image_once(&mut snapshot).await.is_err());
             assert_eq!(calls.load(Ordering::SeqCst), 1);
-            service.delete_history(&[id.clone()], true).unwrap();
+            service
+                .delete_history(std::slice::from_ref(id), true)
+                .unwrap();
             assert!(service.read_preview_media_asset(&path).is_err());
             for extension in ["png", "gif"] {
                 assert!(
@@ -11511,9 +11599,11 @@ mod tests {
                     &model_id,
                     "Synthetic advanced edit".into(),
                     parameters.clone(),
-                    vec![imported[0].id.clone()],
-                    (!markup).then(|| material.to_owned()),
-                    markup.then(|| material.to_owned()),
+                    ImageMaterials {
+                        input_ids: vec![imported[0].id.clone()],
+                        mask_id: (!markup).then(|| material.to_owned()),
+                        markup_id: markup.then(|| material.to_owned()),
+                    },
                 )
             };
             assert_eq!(
