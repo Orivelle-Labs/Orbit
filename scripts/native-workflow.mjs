@@ -248,6 +248,7 @@ if (mode === "preflight") {
     "orbit-credential-helper",
   ]);
   await run(cargo, ["check", "--locked", "-p", "orivelle-orbit"]);
+  await run(cargo, ["test", "--locked", "-p", "orivelle-orbit", "--lib"]);
 } else if (mode === "signer-probe") {
   const cli = path.join(root, "node_modules/@tauri-apps/cli/tauri.js");
   await access(cli);

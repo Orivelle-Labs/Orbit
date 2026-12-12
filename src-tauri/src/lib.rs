@@ -4,7 +4,7 @@ mod menubar;
 mod menubar_geometry;
 #[cfg(all(target_os = "macos", feature = "native-acceptance"))]
 mod native_acceptance;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod startup;
 use menubar::menubar_control;
 #[cfg(not(any(
