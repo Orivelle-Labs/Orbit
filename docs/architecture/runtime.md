@@ -86,9 +86,7 @@ Token、调用费额度和并发限速分别显示对应单位；调用费保持
 数字零仍是零，字段缺失或合同未知不能解释为不限量或免费。只显示确有的恢复时刻，没有
 时刻时明确无自动恢复。按量接续状态未知时不推断为开启或关闭；Orbit 不提供接续开关。
 
-新图像次数投影使用 `image-count-packages-v1`，且必须精确匹配
-`kind=images/budget_basis=image_count_only_v1`。两档次数继续独立显示；包内仅扣最终交付张数，
-不消耗金额预算。零金额预算核销不代表模型免费或实际 Token 为零；原模型价格和独立计量仍保留。
+两档图像次数独立显示，包内仅扣最终交付张数。零金额预算核销不代表模型免费或实际 Token 为零；原模型价格和独立计量仍保留。
 旧 `session-packages-v2` 图像订单继续沿其历史语义显示，不把缺失的新字段推断为新权益。
 
 独享投影使用 `session-packages-v3/kind=exclusive_account`，嵌套 `exclusive-account-v1`。
@@ -199,7 +197,7 @@ Panel 对超出权益的独享请求明确拒绝；Orbit 保留原参数交服�
 `ConnectionView.api_key_id` 只读投影原生当前连接的 Key 身份，用于状态隔离。图像界面不从绑定行、过期/用尽显示、余额、接续布尔值或旧 indexed-finals 声明推断本次资金来源，也不据此阻挡合法的多图 SSE 参数。每次请求直接经过原生生成入口和 Edge/Panel 权威授权；实际获授次数包仍必须通过服务端逐成品身份验证，钱包接续和独享沿各自获授合同执行。授权失败保留明确错误，不改参数、不切来源、不自动重发；Key或账户切换后的迟到结果不能恢复旧任务或能力。
 周期 Token 的业务“订阅”与上游 ChatGPT/Codex 订阅来源是两个概念。
 Orbit 的 ready 标志只描述本地接入条件，不能替代实际来源的输入证明、输出限制和逐次授权。
-升级顺序见[开发与发布](../development/build-and-release.md#场次套餐的协同升级)。
+升级顺序见[开发与发布](../development/build-and-release.md#平台与客户端协同升级)。
 
 ## Panel 桌面授权与凭据
 
@@ -303,7 +301,11 @@ Codex 配置与模型目录通过同一事务发布：[catalog binding](../../cr
 
 接入状态另由 `client_process` 与 `service_activation` 管理。原生后台每两秒读取当前用户的应用进程路径和启动时间，按实际选用的 helper、配置路由及文件保存时间建立持久记录；旧记录缺失时从当前接入文件迁移。旧实例或相关后台进程仍在时为「待重启」，没有新的桌面实例时为「待启动」，所有相关实例均在配置保存后启动且绑定仍有效时为「已连接」。macOS 使用 libproc，Windows 使用进程快照、进程映像路径/创建时间和桌面窗口 PID，避免把同名程序或独立 CLI 当作桌面重启。Orbit 重启后恢复检查，隐藏窗口后继续运行；配置路由更新会重新等待启动，用户偏好修改不会重置既有记录。Claude 的映射服务也须在运行。此状态不填充 `loaded_evidence` 或 `connection_evidence`，不读取 Vault、不发送验证推理请求，也不授权任何配置或凭据操作。
 
-目录 `slug` 保留 Panel 的调用别名，`display_name` 使用平台显示名；可打印 ASCII 别名允许 `/`、`:`、`@` 等字符。当前 Panel 不再下发旧模板声明；缺少声明时，Orbit 复用包内固定版本的客户端字段结构，以 Responses 能力生成兼容目录，不按模型名猜测上游。此路径关闭 WebSocket、verbosity、并行工具、搜索、推理摘要和服务档位声明，不声称已知上游上下文窗口，不声明 Freeform patch 工具；图片输入仅随 `vision` 能力开放。推理选项和默认值仅使用当前允许的档位；声明为 unknown/not_applicable 时不生成推理选项、不写入默认推理参数，并清除已有根配置和活动 profile 的旧默认值。缺失或非法推理策略仍拒绝接入。可空字段及模型自定义推理档位遵循固定源码版本的 [Codex ModelInfo/ReasoningEffort 类型](https://github.com/openai/codex/blob/4ebc485ca321243727539187169425fcf972f2c4/codex-rs/protocol/src/openai_models.rs)。
+目录 `slug` 保留 Panel 的调用别名，`display_name` 使用平台显示名；可打印 ASCII 别名允许 `/`、`:`、`@` 等字符。缺少旧显式模板声明时，Orbit 以已审阅的 Codex 0.177.1 [ModelInfo/schema 来源](../../crates/orbit-core/resources/codex/0.177.1/PROVENANCE.json)编译 Responses 目录。这个版本只标识构建资料。配置接入继续按能力、签名、目录归属和变更检测判断，不对实际客户端发行版本设白名单；配置保存、目录生成或安装包核验均不证明客户端已载入或连接。
+
+可选 `model_capabilities` 使用[跨仓合同](../contracts/gpt63-astra-compat-v1.md)中当前已知能力生成上下文、媒体、Fast 和客户端协议字段。API 上下文与 Codex 上下文独立，后者使用 `context.codex`；`input_modalities` 支持经核实的 text/image/audio，视频通过原生 Responses 的 `video_read` 工具与引用项表达。`codex_client` 明确声明时才投影 `shell_type`、`use_responses_lite` 和配置更新能力。缺少或 unknown 的能力继续关闭未声明的 transport、verbosity、并行工具、搜索和服务档位，图片输入仅随既有 `vision` 声明开放。API 支持的 persistent/音视频不据此变成 Codex OAuth wire 已验证。
+
+固定推理选项与默认值按当前允许的 effort 生成。`ultra` 和 `persistent` 是客户端选项或独立模式，不能写入普通 effort 或本地默认 effort。persistent 的 `24h` deadline、clock、续接和权限由 Panel/Edge 原生合同管理，Orbit 保留独立的模式与渠道支持状态。unknown/not_applicable 推理不生成选项、不写默认参数，并清除已有根配置和活动 profile 的旧默认值；缺失或非法推理策略仍拒绝接入。旧显式 binding 继续使用不可变的 0.163.0-alpha.10.2 模板与来源 hash。加密快照的 profile namespace 保持稳定，已保存的旧来源 context 可读取并恢复，也可经既有目录同步事务更新到新来源；首次接入前的原始字节与后续个人非路由修改继续保留。
 
 为兼容旧服务端，合法的显式模板声明仍采用原包内模板与推理权限交集；非法显式声明保持不可用，不通过兼容目录绕过。目录编译、配置确认、后台同步及 Claude 三角色映射均不比较模型来源与凭据命名空间；确认期间目录、权限、凭据或配置变化仍要求重新审阅。
 
@@ -388,7 +390,7 @@ Orbit 不决定平台价格、余额、预算或结算，也不以本地图片�
 ## 更新与桌面生命周期
 
 [更新模块](../../crates/orbit-core/src/updates.rs)只有编译入审核过的渠道/公钥才启用应用内
-更新，支持 macOS arm64 和 Windows x64 的正式构建。下载与安装分别确认；候选须匹配平台、更高版本、
+更新，支持 macOS arm64 和 Windows x64 的正式构建。默认启动时及每两小时检查，发现新版后静默下载，准备好后提示；用户确认后才安装。关闭自动检查与下载后可手动操作。候选须匹配平台、更高版本、
 签名版本及归档边界，下载 URL/重定向限于固定渠道规则，不能由 WebView 或设置提供信任根。
 
 安装进入 maintenance，排除在途任务、配置操作与授权，并独占 helper 更新锁。

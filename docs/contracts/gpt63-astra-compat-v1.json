@@ -1,0 +1,428 @@
+{
+  "contract": "orivelle.gpt63-astra-compat.v1",
+  "reviewed_on": "2026-12-12",
+  "model": "gpt-6.3-astra",
+  "evidence": {
+    "model": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+    "migration": "https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra",
+    "persistent": "https://developers.openai.com/api/docs/guides/persistent-reasoning",
+    "audio": "https://developers.openai.com/api/docs/guides/audio-understanding",
+    "video": "https://developers.openai.com/api/docs/guides/tools-video-understanding",
+    "pricing": "https://developers.openai.com/api/docs/pricing",
+    "steering": "https://developers.openai.com/api/docs/guides/steering",
+    "background": "https://developers.openai.com/api/docs/guides/background",
+    "codex_source": "https://github.com/openai/codex/tree/68bee04c62461278e97c4b88a9b04770aaa8539b"
+  },
+  "resolution": {
+    "manifest_precedence": true,
+    "unknown_is_unsupported": false,
+    "exact_model_fallback": true,
+    "validate_resolved_model_and_channel": true
+  },
+  "reasoning": {
+    "fixed_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "modes": [
+      "fixed",
+      "persistent"
+    ],
+    "unsupported_modes": [
+      "pro"
+    ],
+    "client_only_options": [
+      "ultra",
+      "persistent"
+    ],
+    "persistent": {
+      "deadline_values": [
+        "24h"
+      ],
+      "requires_clock": true,
+      "effort_must_be_omitted": true,
+      "reasoning_path": "reasoning.experimental.persistent.deadline",
+      "unsupported_parameters": [
+        "truncation",
+        "conversation"
+      ],
+      "deadline_output_authoritative": true,
+      "top_level_repetition_renews": false,
+      "configuration_update_renews": true,
+      "compaction_renews": false
+    }
+  },
+  "mode_contract": {
+    "intent_field": "reasoning_mode_intent",
+    "policy_field": "reasoning_mode_policy",
+    "intent_example": {
+      "contract": "reasoning-mode-intent-v1",
+      "raw": {
+        "state": "value",
+        "mode": "persistent",
+        "deadline": "24h",
+        "effort_present": false,
+        "clock_present": true
+      },
+      "top": {
+        "state": "value",
+        "mode": "persistent",
+        "deadline": "24h",
+        "effort_present": false,
+        "clock_present": true
+      },
+      "updates": [],
+      "inheritance": {
+        "state": "fresh",
+        "mode": null,
+        "deadline": null
+      },
+      "error_code": null,
+      "error_path": null
+    },
+    "control_states": [
+      "absent",
+      "value",
+      "invalid"
+    ],
+    "control_modes": [
+      null,
+      "fixed",
+      "pro",
+      "persistent"
+    ],
+    "policy_example": {
+      "contract": "reasoning-mode-policy-v1",
+      "provider_model_id": "resolved-model-id",
+      "upstream_model": "gpt-6.3-astra",
+      "channel": "openai-api",
+      "supported_modes": [
+        "fixed",
+        "persistent"
+      ],
+      "allowed_modes": null,
+      "deadline_values": [
+        "24h"
+      ],
+      "requires_clock": true,
+      "revision": null
+    },
+    "channels": [
+      "openai-api",
+      "codex-oauth",
+      "gateway"
+    ],
+    "restricted_effort_without_mode_grant": [
+      "fixed"
+    ],
+    "legacy_effort_contract": "subaccount-reasoning-effort-v1",
+    "legacy_public_reasoning_fields_unchanged": true,
+    "unknown_supported_modes": null,
+    "unknown_fixed_and_pro_preserve_legacy_upstream_authority": true,
+    "persistent_requires_positive_capability": true,
+    "inheritance_modes": [
+      null,
+      "fixed",
+      "pro",
+      "persistent"
+    ],
+    "legacy_unknown_mode_effort_compatibility": {
+      "scope": "other models with unknown mode capability and no explicit mode ACL",
+      "legacy_fixed_or_pro": [
+        "fixed",
+        "pro"
+      ],
+      "effort_ceiling_still_enforced": true,
+      "persistent_granted": false,
+      "source_basis": "pre-migration Pro pass-through under the original effort contract"
+    }
+  },
+  "model_capabilities": {
+    "contract": "orivelle.model-capabilities.v1",
+    "status": "known",
+    "upstream_model": "gpt-6.3-astra",
+    "fixed_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "reasoning_modes": [
+      "fixed",
+      "persistent"
+    ],
+    "service_tiers": [
+      "default",
+      "fast",
+      "priority"
+    ],
+    "context": {
+      "api": {
+        "window": 1050000,
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "codex": {
+        "window": 272000,
+        "max_window": 872000,
+        "effective_percent": 95
+      }
+    },
+    "input_modalities": [
+      "text",
+      "image",
+      "audio"
+    ],
+    "tools": {
+      "function_calling": true,
+      "structured_outputs": true,
+      "configuration_update": true,
+      "steering": true,
+      "clock": true,
+      "video_read": true
+    },
+    "channels": {
+      "openai_api": {
+        "persistent": "supported",
+        "native_media": "supported"
+      },
+      "codex_oauth": {
+        "persistent": "unknown",
+        "native_media": "unknown"
+      }
+    },
+    "codex_client": {
+      "shell_type": "unified_exec",
+      "use_responses_lite": true,
+      "supports_reasoning_effort_updates": true
+    }
+  },
+  "service_tiers": {
+    "fast_api_wire": "fast",
+    "legacy_fast_wire": "priority",
+    "unsupported": [
+      "ultrafast",
+      "flex"
+    ],
+    "pro_supported": false,
+    "auto_requires_resolved_tier_validation": true
+  },
+  "media": {
+    "input_types": [
+      "input_audio",
+      "input_video_reference"
+    ],
+    "tool_types": [
+      "clock",
+      "video_read"
+    ],
+    "preserve_output_types": [
+      "reasoning_deadline",
+      "current_time_reminder",
+      "clock_call",
+      "clock_call_output",
+      "video_metadata_call",
+      "video_metadata_call_output",
+      "video_read_call",
+      "video_read_call_output"
+    ],
+    "audio_inline_field": "audio_url",
+    "audio_file_field": "file_id",
+    "video_execution": [
+      "client",
+      "server"
+    ],
+    "client_video_identity": "video_id",
+    "server_video_identity": "file_id",
+    "file_references_require_account_project_affinity": true,
+    "video_background_requires_store_false": true,
+    "video_background_allows_previous_response_id": false,
+    "unknown_usage_must_not_be_estimated_as_text": true,
+    "input_proof_optional_billable_multiplier": 2,
+    "input_proof_context_upper_field": "input_tokens_upper",
+    "optional_execution_inheritance_field": "native_media_inherited",
+    "optional_cost_usage_marker": "native_media"
+  },
+  "billing": {
+    "reference_currency": "USD",
+    "reference_unit_tokens": 1000000,
+    "long_context_input_threshold_exclusive": 272000,
+    "standard": {
+      "short": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write_30m": 10,
+        "cache_write_12h": 20
+      },
+      "long": {
+        "input": 16,
+        "output": 60,
+        "cache_read": 0.8,
+        "cache_write_30m": 20,
+        "cache_write_12h": 40
+      }
+    },
+    "fast_multiplier": 2,
+    "batch_multiplier": 0.5,
+    "background_window_multipliers": {
+      "soonest": 1,
+      "2h": 0.7,
+      "8h": 0.6
+    },
+    "audio_context_tokens_per_minute_approximate": 600,
+    "audio_billable_input_tokens_per_second": 20,
+    "audio_billable_count_already_includes_multiplier": true,
+    "video_read_has_separate_call_fee": false,
+    "sales_reference_procurement_separate": true,
+    "historical_frozen_snapshots_immutable": true,
+    "unknown_usage_remains_unknown": true,
+    "optional_procurement_usage_fields": [
+      "input_context_tokens",
+      "audio_input_tokens"
+    ],
+    "context_band_requires_context_tokens_for_audio": true,
+    "response_cost_contract": "openai-response-cost-rating-v1",
+    "per_response_source_cost_field": "upstream_cost_usage"
+  },
+  "background": {
+    "reuse_contract": "openai-background-task-v1",
+    "completion_windows": [
+      "soonest",
+      "2h",
+      "8h"
+    ],
+    "reasoning_deadline_is_separate": true,
+    "optional_prepare_field": "reasoning_deadline_duration",
+    "optional_prepare_value": "24h",
+    "unknown_send_must_not_replay": true,
+    "terminal_deduplication_scope": [
+      "response_id",
+      "funding_binding",
+      "usage_event_id"
+    ],
+    "continuations_reauthorize": [
+      "model",
+      "account",
+      "credential_revision",
+      "key",
+      "budget",
+      "permissions"
+    ],
+    "prepare_binding_alternatives": [
+      "reservation_id",
+      "admission_id"
+    ],
+    "wallet_descriptor": {
+      "funding_kind": "wallet",
+      "reservation_id": null,
+      "order_id": null,
+      "admission_id": "original-generation-admission-id"
+    },
+    "optional_native_media": true,
+    "optional_deadline_observation": {
+      "at": "absolute-UTC-deadline",
+      "reason": "activated|turn_start|updated"
+    },
+    "deadline_basis_values": [
+      "local_bound",
+      "pending_observation",
+      "upstream_observed"
+    ],
+    "pending_observation_absolute_deadline": null
+  },
+  "client_source": {
+    "desktop_version": "26.1209.22210",
+    "desktop_build": "38863",
+    "cli_version": "0.177.1",
+    "full_request_headers_captured": false,
+    "catalog_source_commit": "68bee04c62461278e97c4b88a9b04770aaa8539b",
+    "catalog_source_sha256": "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068",
+    "schema_source_sha256": "0b12ffb2a8b29e3e9b9f92f222690fbe92c566d1c122854932ccfd8d62dc2e8f",
+    "source_version_is_runtime_version": false
+  },
+  "acceptance": {
+    "local_or_lab_required": true,
+    "real_upstream_verified": false,
+    "production_access_authorized": false,
+    "paid_api_or_real_oauth_authorized": false
+  },
+  "http_continuation": {
+    "authorization_field": "previous_response_hash",
+    "source_contract": "openai-response-usage-segment-v1",
+    "bind_original": [
+      "actor",
+      "key",
+      "model",
+      "account",
+      "credential_revision",
+      "project"
+    ],
+    "unknown_owner_must_not_reselect": true,
+    "per_response_optional_facts": [
+      "admission_id",
+      "mode",
+      "native_media",
+      "reasoning_deadline_at",
+      "reasoning_deadline_basis"
+    ]
+  },
+  "api_websocket": {
+    "capability": "openai-api-stateful-v1",
+    "transport_profile": "openai_api_stateful",
+    "configuration_flag": "openai_api_stateful_websocket_enabled",
+    "identity_namespace": "openai-api-account-affinity-v1",
+    "namespace_components": [
+      "account",
+      "credential_id",
+      "credential_revision",
+      "organization",
+      "project",
+      "provider_model_id",
+      "upstream_model"
+    ],
+    "upstream_http_url": "https://api.openai.com/v1/responses",
+    "internal_beta_marker": "responses-api-v1",
+    "send_codex_beta_header": false,
+    "fingerprint_convergence": null,
+    "fallback_http": false,
+    "reconnect_attempts": 0
+  },
+  "model_capability_semantics": {
+    "public_catalog": {
+      "omitted_fields": ["upstream_model"],
+      "independent_capabilities_remain_available": true,
+      "supplied_identity_if_any_must_still_be_valid": true,
+      "machine_execution_snapshot_requires_actual_upstream_identity": true
+    },
+    "status_known_means": "reviewed provenance; each field retains its own evidence state",
+    "nullable_lists": [
+      "fixed_efforts",
+      "reasoning_modes",
+      "service_tiers",
+      "input_modalities"
+    ],
+    "nullable_objects": [
+      "context",
+      "tools",
+      "channels",
+      "codex_client"
+    ],
+    "unknown": "missing or null; never normalize to an empty list or false",
+    "known_negative": "empty list or false; do not replace with a positive fallback",
+    "context": "api/codex objects and their numeric fields may be null; validate every supplied number and every supplied pair of bounds",
+    "tools": "each defined flag may be boolean or null",
+    "channels": "openai_api/codex_oauth may be null; persistent/native_media may be supported, unsupported, unknown, null or absent; only supported is positive evidence",
+    "fallback": "reviewed exact-model evidence may fill an unknown field only where that consumer contract permits; it never overrides known negative facts, ACL or wire-shape validation",
+    "generic_modes": [
+      "fixed",
+      "pro",
+      "persistent"
+    ]
+  }
+}

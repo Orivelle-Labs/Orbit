@@ -13,43 +13,11 @@
 
 [native-workflow.mjs](../../scripts/native-workflow.mjs)只使用已有工具，不安装工具链。它将 Cargo home/target、临时文件及日志放在项目 `runtime/`，npm 缓存在 `.cache/npm/`，并清理继承的构建/签名覆盖变量。`ORBIT_RUST_BIN` 可指向已有锁定 Rust 工具目录；缺少前置条件时先准备环境。
 
-## 场次套餐的协同升级
+## 平台与客户端协同升级
 
-先按 Panel 的迁移与部署说明升级全部 reader、writer 和 worker，再更新承载套餐请求的 Edge。
-新普通套餐 Dispatch 首次显式协商 `session-packages-v4`、`session-package-usage-v4` 与独立
-`resource-execution-terminal-v1`，随后才启用对应后端配置并验收。每个实际生成的 19 键计量
-保留 nullable 缺失事实、原发送许可和独立采购观察；父响应只是原生成事实的投影，不能用汇总倒分每次计量。
-物理结束、未知金额预算与计量核对分别处理；释放纯并发名额不等于将缺 Token 或金额补零。
-历史 `session-packages-v1` Dispatch、v1 回执，以及周期和历史图像的 `session-packages-v2`
-冻结合同继续保留，不能根据新 Edge 的能力重写已签发资金、原订单或原期窗。
-图像有独立的最终许可/次数预占和逐成品私有回执，不把文本 Token 上界当图像支持。
-升级 Orbit 到理解 `session-packages-v2` 只读投影的构建后，才提供双窗、图像两档、续期链
-和明确接续状态。旧 Orbit 遇到 v2 投影保持未知；不能用显示未知作为服务端回退钱包的依据。
-Orbit 随后升级以显示只读状态；它不参与预占和结算。具体数据库步骤归 Panel 维护，
-不能以重新初始化现有库代替升级。
+Panel 维护套餐资金、迁移与结算，Edge 维护实际执行合同。后端先后顺序、旧 writer 排空、在途请求及 spool 保护统一见 [Panel 部署手册](https://clone.code.rowsen.com/PowerByte/Orivelle/Panel/-/blob/develop/docs/operations/panel-release-deployment.md)与[套餐合同](https://clone.code.rowsen.com/PowerByte/Orivelle/Panel/-/blob/develop/docs/architecture/prepaid-session-packages.md)。
 
-普通钱包请求及历史冻结的钱包回执继续原资金合同。Reporter 重放保留原不可变回执字节，
-旧 spool 不改合同、不补新字段；处理新合同的所有消费端与 worker 就绪后才签发新 Dispatch。
-缺少套餐执行能力的旧 Edge 不能取得对应授权；不能为兼容把未知资金合同改成钱包。旧 Orbit 没有套餐展示，不据此
-判断订单是否可用；新版 Orbit 连接旧 Panel 时保留钱包展示，不生成套餐权益。
-升级前建立的缓存不能续期，新状态的失效和读取边界见[运行机制](../architecture/runtime.md#套餐的只读状态)。
-只读消费升级还包括可选 `package_consumption.name` 与完整额外上游窗口。新名称取原订单冻结快照，旧客户端忽略未知公开字段，新客户端对旧无名称记录诚实回退。窗口沿原有五字段结构传递，更新后的 Orbit 接纳最多64窗，当前42窗须完整保留；旧客户端的32窗上限会将大投影视为未知，不能据此称完整窗口已可见。先更新服务端生产者与新版消费者再验收完整窗口。
-图像表单提交资格不以套餐状态预判资金，实际每次授权决定次数包、钱包接续或独享。
-后台任务采用首次授权协商的 `openai-background-task-v1`，先完成其独立前向 schema 与 Panel 全部消费端升级，
-再启用原 Edge 的持久任务目录、同凭据版本的机器恢复及状态 ACK 合同。仅真实官方 API 的初始 HTTP Responses
-进入此合同；JSON/SSE 交付与后台 canonical retrieve 的财务归属分开，原 Key 可继续读取已结清任务的输出。
-在途任务和固定终态回执均须保留，不能通过清目录、TTL、重新生成请求或回退旧 reader 来解除风险。
-soonest、2h、8h 沿真实 wire 冻结；没有对应时间窗采购合同的成本保持未知，不改变原销售价。
-独享商品仅覆盖平台可交付且已核验的 OpenAI OAuth 账号。非 OpenAI 账号、API Key 账号及网关不在独享商品范围。
-图像的 `stream=true` 或 `n>1` 使用高级 API 渠道，不属于 OAuth 独享权益；超出权益由 Panel 拒绝，
-Orbit 保留原参数，不以本地绑定投影前置拦截或静默切换钱包。
-自动 `context_management` 压缩与托管工具后付费仅由新商品版本显式开通，并须先升级协商
-`session-packages-postpaid-v1` 的执行、持久回执及所有消费端；旧订单和 spool 不改写。
-Orbit 只接纳独立 `session-packages-postpaid-status-v1` 和显式 `postpaid_g02` 用量事实：
-实际用量与权益扣除分开，待核对保持 null，失败/最终取消扣零，`waived_unknown` 免扣后不追扣。
-验收须覆盖原期窗超额、跨 Key/节点的共享单任务占用、未知物理终态保留、持久回执重放、
-免扣后迟到证据，以及普通硬上界、私人、钱包、图像和独享路径不变；受控回归不等同真实付费供应商验收。
-正式优惠活动 WebUI 保持关闭，不因协同升级开放入口。
+Orbit 只消费公开状态，不参与购包、预占或结算。后端准备好后更新相应客户端，并验证其实际支持的只读合同；旧或缺失合同保持未知，缓存不续期，也不据此改为钱包或宣称免费。目录与状态的失效、续期链、图像两档、独享窗口及后付费展示在[运行机制](../architecture/runtime.md#套餐的只读状态)集中维护。实际 Windows、系统 Vault、桌面工具和付费上游须分别提供证据。
 
 ## 开发与最少验证
 
@@ -107,7 +75,7 @@ macOS 候选 ZIP 位于 `runtime/candidates/`，检查 `.app` 标识、版本、
 
 ### 随包许可证
 
-[Tauri 资源清单](../../src-tauri/tauri.conf.json)显式带入 5 个声明与来源文件，合计 25,510 字节：Orbit 的 `LICENSE`/`NOTICE`，以及固定版本 Codex 的 `LICENSE`/`NOTICE`/`PROVENANCE.json`。没有通过这份清单打包完整 Codex、Claude Desktop 或开发依赖目录。Codex 的模型目录实际由 [codex_catalog.rs](../../crates/orbit-core/src/codex_catalog.rs)嵌入程序，因此保留对应 Apache-2.0 许可及声明有实际来源依据；[第 4 条](https://www.apache.org/licenses/LICENSE-2.0)规定了再分发时的许可证和适用归属声明要求。
+[Tauri 资源清单](../../src-tauri/tauri.conf.json)显式带入 8 个声明与来源文件：Orbit 的 `LICENSE`/`NOTICE`，以及 Codex 0.177.1 与 0.163.0-alpha.10.2 各自的 `LICENSE`/`NOTICE`/`PROVENANCE.json`。新来源用于能力驱动的 Responses 目录构建，旧来源仍用于显式旧 binding 与恢复兼容。候选证据以 `catalog_source_cli_version` 标识构建源，逐文件记录各自 `source_cli_version`，不把来源版本当作运行中的客户端版本。模型目录由 [codex_catalog.rs](../../crates/orbit-core/src/codex_catalog.rs)嵌入程序，对应 Apache-2.0 许可和声明随包保留；[第 4 条](https://www.apache.org/licenses/LICENSE-2.0)规定了再分发时的许可证和适用归属声明要求。
 
 Codex 原始 `NOTICE` 中的 Ratatui 归属行来自上游完整声明，不代表 Orbit 打包了 Ratatui 终端软件；当前按来源摘要保留上游文件原样，候选检查会核对其字节。`PROVENANCE.json` 是来源追踪资料，独立于许可证正文。许可证文件的存在也不能代替对其他实际分发依赖各自许可要求的检查。
 

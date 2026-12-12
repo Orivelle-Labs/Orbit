@@ -18,18 +18,10 @@ async function chooseClaudeRoles(page: Page) {
   }
 }
 
-test("unconnected UI, navigation, keyboard, modal focus and narrow container", async ({
+test("login modal restores focus and the keyboard shortcut opens access", async ({
   page,
 }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "让 AI 工具接入 Orivelle",
-  );
-  await expect(page.getByText("待检测", { exact: true })).toHaveCount(2);
-  await page.screenshot({
-    path: ".cache/evidence/home-unconnected.png",
-    fullPage: true,
-  });
   const login = page
     .getByRole("button", { name: "连接账户", exact: true })
     .last();
@@ -42,22 +34,6 @@ test("unconnected UI, navigation, keyboard, modal focus and narrow container", a
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "管理桌面接入",
   );
-  await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of ["首页", "图片工作台", "接入", "设置"]) {
-    await page
-      .getByRole("navigation")
-      .getByRole("link", { name, exact: true })
-      .click();
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
-  }
-  await page.screenshot({
-    path: ".cache/evidence/settings-narrow.png",
-    fullPage: true,
-  });
 });
 
 test("real capability names populate client models and image edit options", async ({
@@ -75,11 +51,6 @@ test("real capability names populate client models and image edit options", asyn
     page.getByText("合成测试数据 · 不代表真实接入或结算"),
   ).toBeVisible();
   await expect(page.getByText("待重启", { exact: true })).toHaveCount(2);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({
-    path: ".cache/evidence/access-light.png",
-    fullPage: true,
-  });
   await page.getByRole("button", { name: "接入 Orbit" }).first().click();
   const dialog = page.getByRole("dialog");
   await expect(

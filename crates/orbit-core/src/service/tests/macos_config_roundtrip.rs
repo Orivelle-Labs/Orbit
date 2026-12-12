@@ -494,7 +494,6 @@ fn hook_free(paths: &SystemPaths) -> bool {
     !paths.isolated
         && paths.fixture_clients.is_none()
         && paths.fixture_policy.is_none()
-        && paths.fixture_codex_runtime.is_none()
         && paths.fixture_configuration_target.is_none()
 }
 
@@ -726,7 +725,7 @@ impl NativeRun {
         bootstrap["data"]["inference_keys"][0]["key_revision"] = json!(revision);
         bootstrap["data"]["models"][0]["codex_catalog_binding"] = json!({
             "state": "declared", "verified": false, "profile_id": crate::codex_binding::PROFILE_ID,
-            "cli_version": crate::codex_catalog::SUPPORTED_CLI_VERSION, "source_sha256": crate::codex_catalog::SOURCE_SHA256, "template_slug": "gpt-5.5",
+            "cli_version": crate::codex_catalog::LEGACY_SOURCE_CLI_VERSION, "source_sha256": crate::codex_catalog::LEGACY_SOURCE_SHA256, "template_slug": "gpt-5.5",
         });
         bootstrap["data"]["models"][0]["reasoning"] = json!({ "state": "restricted", "capability_status": "supported",
             "supported_efforts": ["low", "medium", "high"], "allowed_efforts": ["medium", "high"], "default_effort": "medium", "revision": 1 });

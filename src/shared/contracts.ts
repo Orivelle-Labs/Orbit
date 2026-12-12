@@ -378,6 +378,50 @@ export type ModelReasoning = {
   default_effort: string | null;
   revision: number | null;
 };
+export type ModelCapabilities = {
+  contract: "orivelle.model-capabilities.v1";
+  status: "known" | "unknown";
+  upstream_model?: string;
+  fixed_efforts: string[] | null;
+  reasoning_modes: ("fixed" | "pro" | "persistent")[] | null;
+  service_tiers: string[] | null;
+  context: {
+    api: {
+      window: number | null;
+      max_input: number | null;
+      max_output: number | null;
+    } | null;
+    codex: {
+      window: number | null;
+      max_window: number | null;
+      effective_percent: number | null;
+    } | null;
+  } | null;
+  input_modalities: ("text" | "image" | "audio")[] | null;
+  tools: {
+    function_calling: boolean | null;
+    structured_outputs: boolean | null;
+    configuration_update: boolean | null;
+    steering: boolean | null;
+    clock: boolean | null;
+    video_read: boolean | null;
+  } | null;
+  channels: {
+    openai_api: {
+      persistent?: string | null;
+      native_media?: string | null;
+    } | null;
+    codex_oauth: {
+      persistent?: string | null;
+      native_media?: string | null;
+    } | null;
+  } | null;
+  codex_client?: {
+    shell_type: string | null;
+    use_responses_lite: boolean | null;
+    supports_reasoning_effort_updates: boolean | null;
+  } | null;
+};
 export type ModelView = {
   id: string;
   label: string;
@@ -390,6 +434,7 @@ export type ModelView = {
   image_pricing?: ImagePricingProfile[] | null;
   reasoning_efforts: string[];
   reasoning: ModelReasoning | null;
+  model_capabilities?: ModelCapabilities | null;
   codex_catalog_binding: CodexCatalogBinding | null;
   support_status: "verified" | "unverified" | "unsupported";
   image_parameters: ImageParameterConstraints | null;
@@ -573,7 +618,7 @@ type ConfigPreviewBase = {
   } | null;
   codex_catalog: {
     profile_id: string;
-    cli_version: string;
+    source_cli_version: string;
     source_sha256: string;
     sha256: string;
     scope_revision: string;

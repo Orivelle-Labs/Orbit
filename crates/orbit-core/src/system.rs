@@ -44,9 +44,6 @@ pub struct SystemPaths {
     pub(crate) fixture_policy:
         Option<std::sync::Arc<dyn Fn(&ClientView) -> crate::policy::Snapshot + Send + Sync>>,
     #[cfg(test)]
-    pub(crate) fixture_codex_runtime:
-        Option<std::sync::Arc<dyn Fn() -> CodexRuntimeSnapshot + Send + Sync>>,
-    #[cfg(test)]
     pub(crate) fixture_client_processes: Option<
         std::sync::Arc<
             dyn Fn(&ClientView) -> Option<Vec<crate::client_process::Process>> + Send + Sync,
@@ -452,7 +449,7 @@ impl CodexConfigurationTarget {
                 .unwrap_or_else(|| "synthetic-installed-app".into()),
             bundle_id: target.bundle_id.clone().unwrap_or_default(),
             desktop_version: target.version.clone().unwrap_or_default(),
-            cli_version: crate::codex_catalog::SUPPORTED_CLI_VERSION.into(),
+            cli_version: crate::codex_catalog::CATALOG_SOURCE_CLI_VERSION.into(),
             profile_id: crate::codex_binding::PROFILE_ID.into(),
             config_root,
             root_anchor,
@@ -854,48 +851,6 @@ fn claude_native_migration_clear(root: &Path) -> Result<()> {
     claude_migration_same(&root_before, &named.metadata().map_err(|_| unverified())?)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CodexRuntimeIdentity {
-    pub(crate) cli_version: String,
-    pub(crate) revision: String,
-}
-
-pub(crate) struct CodexRuntimeSnapshot {
-    identity: Option<CodexRuntimeIdentity>,
-}
-impl CodexRuntimeSnapshot {
-    pub(crate) fn unverified() -> Self {
-        Self { identity: None }
-    }
-    pub(crate) fn require_verified(&self) -> Result<CodexRuntimeIdentity> {
-        self.identity
-            .clone()
-            .filter(|identity| {
-                identity.cli_version == crate::codex_catalog::SUPPORTED_CLI_VERSION
-                    && identity.revision.len() == 64
-                    && identity
-                        .revision
-                        .bytes()
-                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-            })
-            .ok_or_else(|| fail("codex_runtime_unverified"))
-    }
-    pub(crate) fn view(&self) -> CodexRuntimeView {
-        let verified = self.require_verified().ok();
-        CodexRuntimeView {
-            state: if verified.is_some() {
-                "verified"
-            } else {
-                "unverified"
-            }
-            .into(),
-            cli_version: verified
-                .as_ref()
-                .map(|identity| identity.cli_version.clone()),
-            revision: verified.map(|identity| identity.revision),
-        }
-    }
-}
 impl SystemPaths {
     /// Metadata-only installation freshness; configuration state and existing
     /// saved/conflict evidence stay with the caller's cached view.
@@ -1170,14 +1125,13 @@ impl SystemPaths {
         self.codex_config
             .with_file_name("orivelle-orbit.models.json")
     }
-    pub(crate) fn codex_runtime(&self) -> CodexRuntimeSnapshot {
-        #[cfg(test)]
-        if let Some(adapter) = &self.fixture_codex_runtime {
-            return adapter();
+    pub(crate) fn codex_runtime(&self) -> CodexRuntimeView {
+        // No production observer proves a loaded executable or connection.
+        CodexRuntimeView {
+            state: "unverified".into(),
+            cli_version: None,
+            revision: None,
         }
-        // An installed package/version is not evidence of the executable or
-        // daemon selected by Desktop. No production verified producer exists.
-        CodexRuntimeSnapshot::unverified()
     }
     /// Metadata-only freshness for the installed configuration target. This is
     /// a UI hint, never a signed receipt and never a running-runtime assertion.
@@ -1423,7 +1377,6 @@ impl SystemPaths {
             #[cfg(test)]
             fixture_policy: None,
             #[cfg(test)]
-            fixture_codex_runtime: None,
             #[cfg(test)]
             fixture_client_processes: None,
             #[cfg(test)]
@@ -1467,7 +1420,6 @@ impl SystemPaths {
             #[cfg(test)]
             fixture_policy: None,
             #[cfg(test)]
-            fixture_codex_runtime: None,
             #[cfg(test)]
             fixture_client_processes: None,
             #[cfg(test)]

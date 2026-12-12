@@ -44,22 +44,25 @@
 
 当前退出的范围包括双平台/双宽度的窗口几何与滚动恢复矩阵、API Key 页搜索图标/窄窗布局、菜单栏主题/CSS/截图排列、首页及设置页文案/控件清单、图片比例和统一缩略图布局，以及重复的更新通知几何/普通倒计时检查。这些界面细节以后不再有等价的完整自动回归。
 
-本轮另退出 Claude 映射提示和已绑定显示的多宽度布局/截图、用量错误提示的间距与右对齐、分页滚动几何、英文暗色价格窄窗布局、Windows UA 窗口控件投影烟测，以及 Codex 目录同步通知的文案与静默排列。这些展示和通知细节不再有等价的完整自动回归；用量错误重试后保留统计、分页仅重读记录且不重建统计或导航、已绑定模型与跨账户隔离仍有代表性浏览器流程。Windows 真实启动、原生事件、更新以及键盘/焦点入口继续保留。
+另已退出 Claude 映射提示和已绑定显示的多宽度布局/截图、用量错误提示的间距与右对齐、分页滚动几何、英文暗色价格窄窗布局、Windows UA 窗口控件投影烟测，以及 Codex 目录同步通知的文案与静默排列。这些展示和通知细节不再有等价的完整自动回归；用量错误重试后保留统计、分页仅重读记录且不重建统计或导航、已绑定模型与跨账户隔离仍有代表性浏览器流程。Windows 真实启动、原生事件、更新以及键盘/焦点入口继续保留。
 
 保留账户切换与迟到响应隔离、精确金额/币种/未知费用、凭据与恢复快照边界、生成前确认及禁止重试收费请求、更新下载取消/迟到事件/安装确认，以及图片保存、局部删除和持久改名。菜单栏的隐藏轮询、财务与账户隔离保留在 unit，键盘/焦点和 Escape 保留在 menubar-focus 浏览器入口；更新通知仍验证更新结果、倒计时替换和错误提示不被旧计时器清除。保存配置/Key 绑定的保留用例同步当前成功提示和独立状态徽标，继续要求明确确认、只提交一次，以及没有载入/连接成功的虚假声明。原生 Rust、安装/签名测试、测试发现和 CI 入口保留。浏览器 fixture 不代表真实系统托盘、原生安装或上游验收。
+
+刷新提示的成功/失败来源与自动静默排列、主窗口窄窗导航、图片高级参数标签顺序/间距和历史标题截断，以及恢复任务的模型名称排列已退出自动回归，没有逐项等价替代。菜单栏焦点仅保留一个 UA 的 DOM 代表流程：两个 UA 在 `main.ts` 中只选择样式，共用 `MenubarApp` 的打开事件、Tab/Enter/Escape 控制流；原生双平台入口继续保留。图片实际提交、数量/格式约束、保存及持久改名，账户/凭据隔离、目录刷新与配置确认失效、金额和错误恢复仍由现有测试保护。测试发现、原生测试及 CI 门禁未改变。
 
 ## 保留的原生回执
 
 机器 JSON 按原字节保留，绑定其源码、平台和实际包；旧参数及界面只描述当时版本。原生包只允许构建合同规定的 Tauri UNK→NSS 标记差异，不能泛化任意摘要差异。
 
-| 回执                                                          | 用途与范围                                                                         |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [Windows v1.0.2](evidence/v1.0.2-windows.json)                | v1.0.1 到候选的安装与数据保留，使用受控 HTTPS peer                                 |
-| [DMG v1.0.2](evidence/v1.0.2-dmg.json)                        | 挂载与 Finder 布局，不含安装后更新或重启                                           |
-| [macOS 快捷面板](evidence/menubar-native-2026-11-14.json)     | 单屏/全屏点击及修复，多屏与后续右键另验                                            |
-| [Windows 原生客户端](evidence/windows-native-2026-11-15.json) | 托盘、客户端请求与恢复；按 current_delivery / follow_up_ordinary_user 判断最终交付 |
-| [Windows updater](evidence/windows-updater-2026-11-15.json)   | 临时信任密钥下 NSIS 实装/重启，构建与验收脚本来源分别绑定                          |
-| [macOS 焦点](evidence/tray-focus-native-2026-11-16.json)      | NSPanel/WKWebView 焦点，不代替完整 Tauri 或真实图标点击                            |
+| 回执                                                          | 用途与范围                                                                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [2026-12-09 增量复核](evidence/launch-readiness.json)         | v1.0.16 到 1d761c8 的定向检查与既有精确候选 CI 证据，未新增正式旧包升级或真实上游验收 |
+| [Windows v1.0.2](evidence/v1.0.2-windows.json)                | v1.0.1 到候选的安装与数据保留，使用受控 HTTPS peer                                    |
+| [DMG v1.0.2](evidence/v1.0.2-dmg.json)                        | 挂载与 Finder 布局，不含安装后更新或重启                                              |
+| [macOS 快捷面板](evidence/menubar-native-2026-11-14.json)     | 单屏/全屏点击及修复，多屏与后续右键另验                                               |
+| [Windows 原生客户端](evidence/windows-native-2026-11-15.json) | 托盘、客户端请求与恢复；按 current_delivery / follow_up_ordinary_user 判断最终交付    |
+| [Windows updater](evidence/windows-updater-2026-11-15.json)   | 临时信任密钥下 NSIS 实装/重启，构建与验收脚本来源分别绑定                             |
+| [macOS 焦点](evidence/tray-focus-native-2026-11-16.json)      | NSPanel/WKWebView 焦点，不代替完整 Tauri 或真实图标点击                               |
 
 Windows 普通用户入口为 [with-panel-fixture.ps1](../../tests/windows/with-panel-fixture.ps1) 的 `-OrdinaryUser`，仅适用于明确标记的 disposable VM。使用已有 .NET Framework 将 [hidden-test-host.cs](../../tests/windows/hidden-test-host.cs) 编为 GUI host，测试启动器和观察器不进入发行物。
 
@@ -74,6 +77,18 @@ Windows 普通用户入口为 [with-panel-fixture.ps1](../../tests/windows/with-
 
 图片草稿隔离、标题持久化、模型目录同步与配置恢复的现行行为由单元/浏览器/Rust 回归维护；源码入口见上表和[运行机制](../architecture/runtime.md)，失效演示端口及逐轮统计不作为使用前提。
 
+## DoH 受控 TLS 夹具
+
+[本地 HTTPS peer](../../tests/support/doh/server.mjs)供原生 DNS 测试使用。`.test` 域名、CA 和服务端私钥都是公开测试数据；只有测试客户端显式信任 `ca.pem`，不安装系统 CA，也不修改 hosts、DNS 或代理。CA 签名私钥不随仓库分发。证书覆盖 `doh.orbit.test` 与 `origin.orbit.test`，`wrong.orbit.test` 用于验证主机名拒绝，有效期至 2036 年 12 月。
+
+原生测试启动现有 Node，临时文件写入项目 `.cache/trusted-doh/tests`。受控 TLS 通过与公开 Cloudflare/Google 解析器连通性分别记录；公开服务用例默认 ignored，须明确选中运行。
+
 ## 结果维护
 
 说明保留必要的源码、环境、替换组件与结论，现存回执直接关联到本页。更新现有主题，清理无继续价值的阶段过程和失效路径；不通过旧稿索引或固定提交查询维持文档可用性。可执行 Panel 夹具继续位于 [tests/acceptance/panel](../../tests/acceptance/panel/)。
+
+## GPT-6.3 Astra 兼容验证
+
+2026-12-12 本机[验证回执](evidence/gpt63-astra-compat-orbit.json)记录前端、核心/辅助、原生源构建与双来源资源检查。使用已安装的 Rust/Cargo 1.98.0 和项目内离线依赖，未执行锁定 1.97.1 的正式候选打包。能力、渠道和价格的核对来源见[共享合同](../contracts/gpt63-astra-compat-v1.md)。Rust 的目录/配置测试覆盖别名保留、五档固定 effort、独立 persistent 状态、Codex 与 API 上下文、原生音频投影、客户端字段、能力变化引发的 scope 失效，以及旧来源快照同步和原始配置恢复。最终增量通过 2 项能力读取及 54 项 Codex 回归，逐字段保留 null、空列表和 false；独立 Pro 声明不会丢失其他能力，也不会给 Astra 增加 Pro 支持。最终 macOS system-integration 开发构建通过，未启动应用。构建脚本测试核对双来源许可证与来源摘要。
+
+合成通过不证明真实 Codex 已载入或上游 OAuth 原生 persistent/音视频可用。真实验收需在单独授权的测试账户上，确认配置加载与所选实际渠道，分别执行固定推理、工具/流式、配置更新、persistent deadline/取消续接、音视频与可信 usage，检查 Panel/Edge 返回的权限和冻结计费证据。

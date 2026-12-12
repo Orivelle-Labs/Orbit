@@ -15,14 +15,13 @@ use App\Models\TlsCertificate;
 use App\Models\User;
 use App\Services\CertificateMaterialInspector;
 use App\Services\Console\NodeAccessData;
-use App\Services\Orbit\CodexCatalogBinding;
 use App\Services\Orbit\OrbitAccountData;
 use Database\Seeders\FoundationSeeder;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 
-// Fixture for the separately pinned Panel 01d8f67a5af6ba189c933a6f214de5ecfb8010e3.
+// Synthetic fixture for the current Panel Responses/reasoning capability contract.
 // It never migrates, resets, grants an installation, issues a key, or makes a node online.
 ini_set('display_errors', '0');
 ini_set('log_errors', '0');
@@ -165,11 +164,6 @@ try {
                 'supported_reasoning_efforts' => ['low', 'medium', 'high'],
                 'allowed_reasoning_efforts' => ['medium'],
             ]);
-            if ($public) {
-                $model->codex_catalog_binding = $app->make(CodexCatalogBinding::class)->normalize($model, [
-                    'profile_id' => CodexCatalogBinding::PROFILE_ID, 'template_slug' => 'gpt-6.1-sol',
-                ]);
-            }
             $model->save();
             foreach ([PricingMeter::Input, PricingMeter::Output] as $meter) {
                 ModelPrice::query()->create([

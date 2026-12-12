@@ -210,6 +210,8 @@ impl Service {
         if !changed
             && previous.models == context.models
             && previous.catalog_revision == context.catalog_revision
+            && previous.profile_id == context.profile_id
+            && previous.source_sha256 == context.source_sha256
         {
             // prepare_codex_sync also checks the authenticated source bytes;
             // the lightweight source check avoids creating journals on a poll.

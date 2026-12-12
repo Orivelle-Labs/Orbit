@@ -52,7 +52,7 @@ async function fixture(t) {
     await mkdir(path.dirname(target), { recursive: true });
     await copyFile(
       new URL(
-        `../../crates/orbit-core/resources/codex/${CODEX_SOURCE_MATERIALS.cli_version}/${material.name}`,
+        `../../crates/orbit-core/resources/codex/${material.source_cli_version}/${material.name}`,
         import.meta.url,
       ),
       target,
@@ -74,10 +74,10 @@ test("bundle proof includes resources, metadata and executable permissions", asy
   const before = await inspectMacApp(options);
   assert.deepEqual(before.codex_source_materials, {
     project: "OpenAI Codex",
-    cli_version: "0.163.0-alpha.10.2",
-    source_commit: "4ebc485ca321243727539187169425fcf972f2c4",
+    catalog_source_cli_version: "0.177.1",
+    source_commit: "68bee04c62461278e97c4b88a9b04770aaa8539b",
     catalog_sha256:
-      "943ca7fe1d19ed019054158303f0dbbd80b3bef43b3aa425a71aa7cb3fb52c2b",
+      "d50b6749506d97e5f334dbabcb666eb1689f423cf3e88cfabdcf3c536b873068",
     files: CODEX_SOURCE_MATERIALS.files.map(({ path, bytes, sha256 }) => ({
       path,
       bytes,

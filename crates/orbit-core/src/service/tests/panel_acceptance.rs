@@ -272,7 +272,6 @@ impl Harness {
                 && paths.codex_config.starts_with(&store.root)
                 && paths.claude_library.starts_with(&store.root)
                 && paths.fixture_policy.is_none()
-                && paths.fixture_codex_runtime.is_none()
                 && paths.fixture_configuration_target.is_none(),
             "fixture_path_scope_invalid",
         )?;
@@ -785,9 +784,20 @@ impl Harness {
                     .all(|denied| !ids.contains(denied)),
             "models_endpoint_permissions_incorrect",
         )?;
-        checked(models.iter().all(|model| matches!(&model.codex_catalog_binding,
-            Some(CodexCatalogBindingView::Declared { verified: false, profile_id, cli_version, source_sha256, .. })
-                if profile_id == crate::codex_binding::PROFILE_ID && cli_version == crate::codex_catalog::SUPPORTED_CLI_VERSION && source_sha256 == crate::codex_catalog::SOURCE_SHA256)), "real_declared_catalog_binding_missing")?;
+        checked(
+            models.iter().all(|model| {
+                model.codex_catalog_binding.is_none()
+                    && model
+                        .capabilities
+                        .iter()
+                        .any(|capability| capability == "openai.responses")
+                    && model
+                        .reasoning
+                        .as_ref()
+                        .is_some_and(|policy| policy.capability_status == "supported")
+            }),
+            "real_responses_capability_contract_missing",
+        )?;
         match self.service.select_node(
             &record.view.id,
             &self.input.expected_node_id,
