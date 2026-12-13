@@ -56,7 +56,15 @@ export const useApiKeysStore = defineStore("api-keys", () => {
     const request = ++generation;
     error.value = null;
     if (!queryScope || !orbit.native) {
-      page.value = null;
+      listScope = "";
+      // Token rotation keeps the same actor. Retain its metadata while reads
+      // pause, but never preserve an expired or logged-out account's page.
+      if (
+        !orbit.native ||
+        !identity.value ||
+        orbit.state.session.status !== "refreshing"
+      )
+        page.value = null;
       loading.value = false;
       return;
     }
@@ -185,13 +193,13 @@ export const useApiKeysStore = defineStore("api-keys", () => {
   }
   async function details(key: ApiKeyView) {
     const request = reference(key);
-    const actor = identity.value;
+    const captured = orbit.scope;
     if (!request) return;
     try {
       const result = await call("get_api_key", request);
-      if (actor === identity.value) return result;
+      if (captured === orbit.scope) return result;
     } catch (reason) {
-      if (actor === identity.value) orbit.report(reason);
+      if (captured === orbit.scope) throw publicFailure(reason);
     }
     return;
   }
@@ -225,6 +233,14 @@ export const useApiKeysStore = defineStore("api-keys", () => {
   watch([() => orbit.scope, busy], () => {
     if (requested && !busy.value && listScope !== orbit.scope) void load();
   });
+  watch(
+    () => orbit.state.session.status,
+    (session) => {
+      if (requested && (session !== "authenticated" || !busy.value))
+        void load();
+    },
+    { flush: "sync" },
+  );
   return {
     page,
     loading,

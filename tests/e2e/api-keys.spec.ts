@@ -3,6 +3,54 @@ import { apiKeyPage } from "../api-key-fixtures";
 import { bootstrap } from "../fixtures";
 import { calls, fixture } from "./native-fixture";
 
+test("API Key details open immediately during a slow refresh and remain closed after dismissal", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/#/api-keys");
+  await expect(page.locator(".key-table tbody tr")).toHaveCount(3);
+  await page.evaluate(() => {
+    const native = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            command: string,
+            args?: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = native.invoke;
+    let release: (() => void) | undefined;
+    native.invoke = async (command, args) => {
+      if (command === "get_api_key")
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return invoke(command, args);
+    };
+    Object.assign(window, {
+      __ORBIT_TEST_FINISH_KEY_DETAILS__: () => release?.(),
+    });
+  });
+  await page.getByRole("button", { name: "详情", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "日常开发" })).toBeVisible();
+  await expect(dialog.getByRole("status")).toHaveText("正在更新密钥详情…");
+  await expect(
+    dialog.getByRole("button", { name: "查看与复制", exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => {
+    (
+      window as unknown as { __ORBIT_TEST_FINISH_KEY_DETAILS__: () => void }
+    ).__ORBIT_TEST_FINISH_KEY_DETAILS__();
+  });
+  await expect.poll(() => calls(page, "get_api_key")).toBe(1);
+  await expect(dialog).toHaveCount(0);
+});
+
 test("API Key list aligns its actions and creates and selects a key while preserving client bindings", async ({
   page,
 }) => {

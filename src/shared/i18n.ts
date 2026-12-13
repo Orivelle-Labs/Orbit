@@ -243,6 +243,8 @@ const zh = {
   "keys.currency": "金额单位",
   "keys.detailTitle": "密钥详情",
   "keys.detailHint": "查看密钥状态、消费与接入信息。",
+  "keys.detailRefreshing": "正在更新密钥详情…",
+  "keys.detailRefreshFailed": "详情未能更新，当前显示上次读取的信息。",
   "keys.lastUsed": "最近使用",
   "keys.createdAt": "创建时间",
   "keys.limitMode": "额度模式",
@@ -1194,6 +1196,9 @@ const en: Record<keyof typeof zh, string> = {
   "keys.currency": "Currency",
   "keys.detailTitle": "Key details",
   "keys.detailHint": "View status, spending and local bindings.",
+  "keys.detailRefreshing": "Updating key details…",
+  "keys.detailRefreshFailed":
+    "Details could not be updated. Showing the last information received.",
   "keys.lastUsed": "Last used",
   "keys.createdAt": "Created",
   "keys.limitMode": "Limit mode",

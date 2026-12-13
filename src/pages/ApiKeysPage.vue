@@ -16,7 +16,7 @@ import OrbitSelect from "../components/OrbitSelect.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import { useApiKeysStore } from "../stores/api-keys";
 import { useOrbitStore } from "../stores/orbit";
-import { call } from "../shared/bridge";
+import { call, publicFailure } from "../shared/bridge";
 import { formatDecimal } from "../shared/format";
 import { localDate } from "../shared/usage";
 import { locale, t } from "../shared/i18n";
@@ -50,9 +50,19 @@ const api = useApiKeysStore();
 const store = useOrbitStore();
 const router = useRouter();
 const clientLabels = { codex: "Codex", claude: "Claude Desktop" };
-const readOnly = computed(
-  () => !api.page?.can_write || api.busy || !!api.page?.pending_operation,
+const sessionReady = computed(
+  () =>
+    store.state.session.status === "authenticated" &&
+    !store.state.maintenance_active,
 );
+const readOnly = computed(
+  () =>
+    !sessionReady.value ||
+    !api.page?.can_write ||
+    api.busy ||
+    !!api.page?.pending_operation,
+);
+const canReveal = computed(() => sessionReady.value && !!api.page?.can_reveal);
 const search = computed({
   get: () => api.search,
   set: (value) => {
@@ -129,6 +139,12 @@ const windowOptions = computed(() => [
 const switchOpen = ref(false);
 const detailsOpen = ref(false);
 const detail = ref<ApiKey | null>(null);
+const detailLoading = ref(false);
+const detailError = ref("");
+const detailPending = computed(
+  () => detailLoading.value || !!detailError.value,
+);
+let detailGeneration = 0;
 const editorOpen = ref(false);
 const editingKey = ref<ApiKey | null>(null);
 const editingId = computed(() => editingKey.value?.id ?? null);
@@ -203,10 +219,26 @@ const percent = (key: ApiKey) =>
 const canSelect = (key: ApiKey) => key.info.selectable;
 const notify = (message: string) => store.notify(message, "neutral", 4500);
 async function inspect(key: ApiKey) {
-  const fresh = await api.details(key.info);
-  if (fresh) {
-    detail.value = adapt(fresh);
-    detailsOpen.value = true;
+  const generation = ++detailGeneration;
+  const scope = store.scope;
+  detail.value = key;
+  detailsOpen.value = true;
+  detailLoading.value = true;
+  detailError.value = "";
+  const current = () =>
+    generation === detailGeneration &&
+    detailsOpen.value &&
+    scope === store.scope;
+  try {
+    const fresh = await api.details(key.info);
+    if (current()) {
+      if (fresh) detail.value = adapt(fresh);
+      else detailError.value = t("keys.errorChanged");
+    }
+  } catch (reason) {
+    if (current()) detailError.value = publicFailure(reason).message;
+  } finally {
+    if (generation === detailGeneration) detailLoading.value = false;
   }
 }
 async function choose(key: ApiKey) {
@@ -217,9 +249,11 @@ async function choose(key: ApiKey) {
   }
 }
 function openSwitch() {
+  if (readOnly.value) return;
   switchOpen.value = true;
 }
 function edit(key?: ApiKey) {
+  if (readOnly.value) return;
   detailsOpen.value = false;
   editingKey.value = key ?? null;
   form.value = {
@@ -264,6 +298,7 @@ async function save() {
   } else notify(editingKey.value ? t("keys.settingsSaved") : t("keys.created"));
 }
 function requestAction(action: Action, key: ApiKey) {
+  if (readOnly.value) return;
   detailsOpen.value = false;
   pending.value = { action, key };
   confirmOpen.value = true;
@@ -290,7 +325,7 @@ function hideSecret() {
   clearTimeout(revealTimer);
 }
 function openReveal(key: ApiKey) {
-  if (!api.page?.can_reveal || key.status === "retired") return;
+  if (!canReveal.value || key.status === "retired") return;
   hideSecret();
   detailsOpen.value = false;
   revealKey.value = key;
@@ -298,7 +333,8 @@ function openReveal(key: ApiKey) {
 }
 async function reveal() {
   const key = revealKey.value;
-  if (!key || revealing.value) return;
+  if (!key || !canReveal.value || key.status === "retired" || revealing.value)
+    return;
   const generation = ++revealGeneration;
   revealing.value = true;
   try {
@@ -329,7 +365,12 @@ async function reveal() {
   }
 }
 async function copy() {
-  if (revealKey.value && (await api.copy(revealKey.value.info)))
+  if (
+    canReveal.value &&
+    revealKey.value &&
+    revealKey.value.status !== "retired" &&
+    (await api.copy(revealKey.value.info))
+  )
     notify(t("keys.copied"));
 }
 function requestUpdate(client: "codex" | "claude") {
@@ -366,6 +407,30 @@ watch(revealOpen, (open) => {
   }
 });
 watch(
+  sessionReady,
+  (ready) => {
+    if (!ready) hideSecret();
+  },
+  { flush: "sync" },
+);
+watch(detailsOpen, (open) => {
+  if (!open) {
+    ++detailGeneration;
+    detailLoading.value = false;
+    detailError.value = "";
+  }
+});
+watch(
+  () => store.scope,
+  () => {
+    ++detailGeneration;
+    detailsOpen.value = false;
+    detailLoading.value = false;
+    detailError.value = "";
+  },
+  { flush: "sync" },
+);
+watch(
   () => api.identity,
   () => {
     hideSecret();
@@ -391,6 +456,7 @@ onMounted(() => {
   document.addEventListener("visibilitychange", onVisibility);
 });
 onUnmounted(() => {
+  ++detailGeneration;
   hideSecret();
   clearTimeout(searchTimer);
   window.removeEventListener("blur", hideSecret);
@@ -673,9 +739,7 @@ onUnmounted(() => {
                           }}</DropdownMenuItem
                         ><DropdownMenuItem
                           class="key-menu-item"
-                          :disabled="
-                            !api.page?.can_reveal || key.status === 'retired'
-                          "
+                          :disabled="!canReveal || key.status === 'retired'"
                           @select="openReveal(key)"
                           ><OrbitIcon name="key" :size="15" />{{
                             t("keys.viewCopy")
@@ -806,11 +870,20 @@ onUnmounted(() => {
     :title="detail?.name ?? t('keys.detailTitle')"
     :description="t('keys.detailHint')"
     ><template v-if="detail"
-      ><div class="key-detail-secret">
+      ><p v-if="detailLoading" class="muted" role="status">
+        {{ t("keys.detailRefreshing") }}
+      </p>
+      <div v-else-if="detailError" class="key-message" role="alert">
+        <span>{{ t("keys.detailRefreshFailed") }} {{ detailError }}</span>
+        <button class="text-button" @click="inspect(detail)">
+          {{ t("keys.retry") }}
+        </button>
+      </div>
+      <div class="key-detail-secret">
         <code>{{ detail.prefix }}</code
         ><button
           class="text-button"
-          :disabled="!api.page?.can_reveal || detail.status === 'retired'"
+          :disabled="detailPending || !canReveal || detail.status === 'retired'"
           @click="openReveal(detail)"
         >
           {{ t("keys.viewCopy") }}<OrbitIcon name="external" :size="13" />
@@ -908,13 +981,18 @@ onUnmounted(() => {
       <div class="dialog-actions">
         <button
           class="button secondary"
-          :disabled="readOnly || ['revoked', 'retired'].includes(detail.status)"
+          :disabled="
+            detailPending ||
+            readOnly ||
+            ['revoked', 'retired'].includes(detail.status)
+          "
           @click="edit(detail)"
         >
           <OrbitIcon name="edit" :size="14" />{{ t("keys.edit") }}</button
         ><button
           class="button primary"
           :disabled="
+            detailPending ||
             readOnly ||
             !canSelect(detail) ||
             (detail.id === defaultId && api.page?.selected_ready)
@@ -1092,11 +1170,11 @@ onUnmounted(() => {
     <div class="dialog-actions">
       <button
         class="button secondary"
-        :disabled="revealing"
+        :disabled="revealing || !canReveal"
         @click="revealed ? hideSecret() : reveal()"
       >
         {{ revealed ? t("keys.hide") : t("keys.reveal") }}</button
-      ><button class="button primary" @click="copy">
+      ><button class="button primary" :disabled="!canReveal" @click="copy">
         <OrbitIcon name="copy" :size="15" />{{ t("keys.copy") }}
       </button>
     </div></OrbitDialog

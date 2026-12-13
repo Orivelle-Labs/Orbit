@@ -543,7 +543,11 @@ export const useOrbitStore = defineStore("orbit", () => {
         !activeConnection.value?.node_id ||
         (!refreshingRemote && canRefresh())
       )
-        void loadModels({ silent: refreshFeedback });
+        void loadModels({
+          // State events are background reads. A missing node still needs the
+          // existing selection hint; network errors belong to model consumers.
+          silent: !!activeConnection.value?.node_id || refreshFeedback,
+        });
     }
     if (
       !connectionTasks.value.some(
@@ -1225,7 +1229,7 @@ export const useOrbitStore = defineStore("orbit", () => {
           activeConnection.value?.node_id &&
           (notifyResult || canRefresh()) &&
           !(await loadModels({
-            silent: notifyResult,
+            silent: true,
             syncCatalog:
               notifyResult &&
               switchSnapshots.value.some(
@@ -1258,6 +1262,16 @@ export const useOrbitStore = defineStore("orbit", () => {
   async function refreshData() {
     await refresh(true, true);
   }
+  function clearSubscriptions() {
+    unsubscribe?.();
+    unsubscribe = undefined;
+    unsubscribeErrors?.();
+    unsubscribeErrors = undefined;
+    unsubscribeAuthorization?.();
+    unsubscribeAuthorization = undefined;
+    unsubscribeUpdateSchedule?.();
+    unsubscribeUpdateSchedule = undefined;
+  }
   async function initialize(): Promise<void> {
     if (initPromise) return initPromise;
     initPromise = (async () => {
@@ -1282,6 +1296,10 @@ export const useOrbitStore = defineStore("orbit", () => {
         report(error);
       } finally {
         detecting.value = false;
+        if (!initialized.value) {
+          clearSubscriptions();
+          initPromise = undefined;
+        }
       }
     })();
     return initPromise;
@@ -1292,8 +1310,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     modelScopeGeneration++;
     clearModelPriceTimer();
     clearTimeout(updateCheckTimer);
-    unsubscribeUpdateSchedule?.();
-    unsubscribeUpdateSchedule = undefined;
+    clearSubscriptions();
     ++packageGeneration;
     clearTimeout(packageTimer);
     packagesFresh.value = false;
@@ -1306,12 +1323,6 @@ export const useOrbitStore = defineStore("orbit", () => {
     if (typeof document !== "undefined")
       document.removeEventListener("visibilitychange", resumeData);
     clearNotice();
-    unsubscribe?.();
-    unsubscribe = undefined;
-    unsubscribeErrors?.();
-    unsubscribeErrors = undefined;
-    unsubscribeAuthorization?.();
-    unsubscribeAuthorization = undefined;
   }
   onScopeDispose(dispose);
   async function login() {
@@ -1328,6 +1339,16 @@ export const useOrbitStore = defineStore("orbit", () => {
     };
     loginAttempt = attempt;
     try {
+      // Windows prepares native services asynchronously. Every platform must
+      // first restore its local session before deciding whether to authorize.
+      if (!initialized.value) await initialize();
+      if (
+        loginAttempt !== attempt ||
+        disposed ||
+        !initialized.value ||
+        !canLogin.value
+      )
+        return undefined;
       const result = await perform("login", "start_login", {});
       if (result) {
         const terminal = attempt.terminalEvents.get(result.request_id);
@@ -1343,10 +1364,12 @@ export const useOrbitStore = defineStore("orbit", () => {
       }
       return result;
     } finally {
-      loginAttempt = null;
+      if (loginAttempt === attempt) loginAttempt = null;
     }
   }
   async function cancelLogin() {
+    // No native authorization exists while an early click is waiting on startup.
+    if (!busy.value.has("login")) loginAttempt = null;
     const id = loginRequestId.value;
     if (loginPending.value && id) {
       const result = await perform("login-cancel", "cancel_login", {
