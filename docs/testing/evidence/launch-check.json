@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-13",
+  "repository": "Orbit",
+  "scope": "Formal v1.0.18 to pinned develop candidate plus the bounded confirmed preview-reader fix; actual affected old behavior only.",
+  "baseline": {
+    "tag": "v1.0.18",
+    "sha": "2b3d4d9efd83ce768376f764d57e7bd60a409027"
+  },
+  "candidate_branch": "develop",
+  "base_candidate": "746513e7e3966ae3fed5f3df93c77f72e103f56e",
+  "task_branch": "feature/launch-check",
+  "changed_runtime": [
+    {
+      "path": "crates/orbit-core/src/images_stream.rs",
+      "sha256": "6d1ea6da835ea901712497256fe3303baf1c0e1604e5baf54bd2353f08485144",
+      "root_cause": "Edge stages final frames until whole-result validation; legitimate n2 wire partial0,partial0,completed,completed was rejected by the single preview-index counter in stable and candidate Orbit",
+      "fix": "bounded preview groups with ordered partial indices; final count/terminal/type/bytes and strict pixel decoding unchanged; added two formal regressions without deleting or relaxing existing tests"
+    }
+  ],
+  "passed": {
+    "npm_check_tests": 375,
+    "rust_core_macos_1_98": 455,
+    "helper_tests_macos_1_98": 2,
+    "desktop_lib_tests_macos_1_98": 11,
+    "desktop_check_macos_1_98": true,
+    "rust_fmt": true,
+    "clippy_macos_all_targets_deny_warnings": true,
+    "affected_browser_tests": 81,
+    "build_evidence_tests": 90,
+    "installer_pinned_template_nsis_3_09_compile": true,
+    "actual_native_image_cases": 5,
+    "actual_native_readonly_usage_case": true
+  },
+  "actual_image_components": [
+    "Rust Orbit Service native reqwest strict TLS and image persistence",
+    "independent Go test-binary process selecting actual Edge Server, signed Client, persistent Reporter",
+    "real Laravel HTTP kernel and isolated MySQL8 authorization/settlement",
+    "controlled loopback image upstream"
+  ],
+  "image_fixture_boundaries": [
+    "synthetic preseeded session and memory Vault",
+    "controlled upstream transport redirect",
+    "production Edge main not executed",
+    "actual Panel catalog projection supplied by guarded PHP service"
+  ],
+  "images": {
+    "native-old-panel-new-edge-fixed": {
+      "result": "native-old-panel-new-edge-fixed/result.json",
+      "cases": [
+        {
+          "case": "api_stream_once",
+          "exit": 0,
+          "seconds": 4.076,
+          "upstream_writes": 1
+        }
+      ],
+      "total_charge_usd": "1.6",
+      "owner_balance_usd": "998.40000000",
+      "active_leases": 0,
+      "cleanup": {
+        "database_absent": true,
+        "user_absent": true,
+        "all_owned_processes_stopped": true
+      }
+    },
+    "native-current-persistent-identity": {
+      "result": "native-current-persistent-identity/result.json",
+      "cases": [
+        {
+          "case": "subscription_png_once",
+          "exit": 0,
+          "seconds": 3.249,
+          "upstream_writes": 1
+        },
+        {
+          "case": "api_stream_once",
+          "exit": 0,
+          "seconds": 4.414,
+          "upstream_writes": 1
+        },
+        {
+          "case": "api_mask_edit_once",
+          "exit": 0,
+          "seconds": 3.604,
+          "upstream_writes": 1
+        }
+      ],
+      "total_charge_usd": "2.5",
+      "owner_balance_usd": "997.50000000",
+      "active_leases": 0,
+      "cleanup": {
+        "database_absent": true,
+        "user_absent": true,
+        "all_owned_processes_stopped": true
+      }
+    },
+    "native-new-panel-formal-edge": {
+      "result": "native-new-panel-formal-edge/result.json",
+      "cases": [
+        {
+          "case": "api_stream_once",
+          "exit": 0,
+          "seconds": 4.34,
+          "upstream_writes": 1
+        }
+      ],
+      "total_charge_usd": "1.6",
+      "owner_balance_usd": "998.40000000",
+      "active_leases": 0,
+      "cleanup": {
+        "database_absent": true,
+        "user_absent": true,
+        "all_owned_processes_stopped": true
+      }
+    }
+  },
+  "readonly_usage": {
+    "result": "native-usage-final/result.json",
+    "consumer_result": "native-usage-final/usage/evidence/orbit-cache-usage.json",
+    "wallets_and_ledger_unchanged": true,
+    "actual_components": [
+      "Rust Orbit Service read_usage_summary/list_usage_records",
+      "strict native reqwest TLS/Ed25519",
+      "real Laravel usage controllers and isolated MySQL8",
+      "usage generated separately through actual Edge Server/Client/Reporter and controlled upstream"
+    ],
+    "boundaries": [
+      "synthetic preseeded sessions and memory Vault",
+      "production Edge main not executed",
+      "owned TLS terminator into real Laravel HTTP kernel",
+      "controlled loopback Responses upstream"
+    ],
+    "cleanup": {
+      "database_absent": true,
+      "user_absent": true,
+      "all_owned_processes_stopped": true
+    }
+  },
+  "compatibility_and_upgrade": [
+    "Formal old Panel1.11.3 with fixed Edge and fixed Orbit: API stream n2 passed; new Panel with formal old Edge1.9.4 runtime and fixed Orbit: API stream n2 passed.",
+    "Formal old Edge tree has a shared test-only liveReasoningResponse cache/service_tier fixture delta; all production runtime files match the formal tag, and the Images worker does not call that helper.",
+    "Formal Orbit1.0.18 has the same preview grouping defect. Multiple-image preview streaming needs upgraded Orbit; no successful old Orbit acceptance is claimed. Edge wire format unchanged.",
+    "Orbit fix changes no local persistence schema, database migration, endpoint, billing semantics or system permissions.",
+    "Preview partial_image_index is sequence position only. Upstream image/generation identity is validated by Edge and stripped before client-facing SSE; Orbit does not validate an identity that is not transmitted.",
+    "Installer compilation uses exact locked Tauri2.12.2 embedded init/language template with existing NSIS3.09-4, never executes the compiled fixture. Windows lifecycle/NSIS3.11 remains unrun."
+  ],
+  "failed_supplemental_checks": {
+    "linux_core_pin1_97_1": {
+      "passed": 324,
+      "failed": 39,
+      "ignored": 8,
+      "final_reader_source": false
+    },
+    "linux_helper_non_test": "unsupported-target compile_error",
+    "windows_msvc_check": "aws-lc-sys native prerequisite failure"
+  },
+  "unrun": [
+    "supported macOS/Windows Rust1.97.1 final-source full gates",
+    "Windows native process/runtime and installation, online update, failure recovery, rollback and uninstall lifecycle",
+    "formal NSIS3.11",
+    "system Vault, actual installed Codex/Claude and user client configuration",
+    "real login/consent UI, Tauri main application runtime and production Edge main executable",
+    "real upstream, paid API and production",
+    "remote CI and signed delivery artifacts"
+  ],
+  "local_evidence_root": "Orivelle/output/launch-check/orbit",
+  "evidence_index": {
+    "path": "review-result.json",
+    "sha256": "6a438061e6b657597da00f82b61124ff99b00f33b641eed6c16d26b3eb8ecdb8",
+    "bytes": 25675
+  },
+  "runtime_source_manifest": {
+    "path": "tested-source-manifest.json",
+    "sha256": "2b92dd431bf5b49f816563e228595a7948bb108c6aed7daa88ec4abff97c1654",
+    "bytes": 61265
+  },
+  "historical_failures": "Initial failures, unchanged full-group recoveries and component/fixture boundaries are retained in the evidence index; old Linux pin evidence predates this reader fix.",
+  "independent_review": {
+    "owner": "/root/final_review",
+    "report": "../review/",
+    "authority": "Independent reviewer owns final findings and conclusion"
+  },
+  "delivery": "Root coordinates local commit, preserved branch and clean same-HEAD detach. Commit SHA is external local-commit.json; no push, merge, tags or production operations."
+}
