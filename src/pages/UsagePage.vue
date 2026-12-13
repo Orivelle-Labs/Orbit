@@ -505,7 +505,7 @@ function duration(value: number | null) {
       </div>
       <p v-if="recordsError" class="usage-error" role="alert">
         <span>{{ recordsError }}</span>
-        <button class="text-button" @click="usage.loadRecords()">
+        <button class="text-button" @click="usage.retryRecords">
           {{ t("action.refresh") }}
         </button>
       </p>
@@ -646,7 +646,11 @@ function duration(value: number | null) {
         </table>
       </div>
       <div v-if="!records?.data.length" class="usage-empty">
-        <OrbitIcon :name="recordsLoading ? 'loader' : 'history'" :size="25" />
+        <OrbitIcon
+          :name="recordsLoading ? 'loader' : 'history'"
+          :class="{ spinning: recordsLoading }"
+          :size="25"
+        />
         <h3>{{ recordsLoading ? t("common.loading") : t("usage.empty") }}</h3>
         <p v-if="!recordsLoading">{{ t("usage.emptyHint") }}</p>
       </div>

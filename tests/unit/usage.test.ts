@@ -61,6 +61,138 @@ function watchRecordsScroll() {
   return scroll;
 }
 describe("platform usage", () => {
+  it("reuses the current session's recent usage when returning to the page", async () => {
+    show();
+    await flushPromises();
+    wrapper!.unmount();
+    wrapper = undefined;
+    show();
+    await flushPromises();
+    for (const name of ["read_usage_summary", "list_usage_records"])
+      expect(
+        bridge.call.mock.calls.filter(([command]) => command === name),
+      ).toHaveLength(1);
+  });
+  it("joins a force refresh after leaving and returning while showing its previous snapshot immediately", async () => {
+    show();
+    await flushPromises();
+    const previous = wrapper!
+      .findAll(".usage-stat")[0]!
+      .get("strong")
+      .attributes("title");
+    let complete!: (value: ReturnType<typeof usageSummary>) => void;
+    bridge.call.mockImplementation((command, query) =>
+      command === "read_usage_summary"
+        ? new Promise((resolve) => {
+            complete = resolve;
+          })
+        : command === "list_usage_records"
+          ? usagePage(query)
+          : [],
+    );
+    await wrapper!
+      .findAll("button")
+      .find((button) => button.text() === "刷新用量")!
+      .trigger("click");
+    await flushPromises();
+    wrapper!.unmount();
+    wrapper = undefined;
+    show();
+    expect(
+      wrapper!.findAll(".usage-stat")[0]!.get("strong").attributes("title"),
+    ).toBe(previous);
+    await flushPromises();
+    expect(
+      bridge.call.mock.calls.filter(([name]) => name === "read_usage_summary"),
+    ).toHaveLength(2);
+    const updated = usageSummary();
+    updated.summary.requests = 7_654_321;
+    complete(updated);
+    await flushPromises();
+    expect(
+      wrapper!.findAll(".usage-stat")[0]!.get("strong").attributes("title"),
+    ).toBe("7,654,321");
+  });
+  it("restores applied dates, outcome and page, and explicitly refreshes that current cursor", async () => {
+    show();
+    await flushPromises();
+    await wrapper!
+      .findAll("button")
+      .find((button) => button.text() === "近 7 天")!
+      .trigger("click");
+    await flushPromises();
+    await wrapper!.get("#usage-outcome").setValue("succeeded");
+    await flushPromises();
+    watchRecordsScroll();
+    await wrapper!.findAll(".usage-pagination button")[1]!.trigger("click");
+    await flushPromises();
+    const from = (wrapper!.get("#usage-from").element as HTMLInputElement)
+      .value;
+    const before = wrapper!.get(".usage-table tbody").text();
+    wrapper!.unmount();
+    wrapper = undefined;
+    bridge.call.mockClear();
+    show();
+    await flushPromises();
+    expect(
+      (wrapper!.get("#usage-from").element as HTMLInputElement).value,
+    ).toBe(from);
+    expect(
+      (wrapper!.get("#usage-outcome").element as HTMLSelectElement).value,
+    ).toBe("succeeded");
+    expect(wrapper!.get(".usage-table tbody").text()).toBe(before);
+    expect(bridge.call).not.toHaveBeenCalled();
+    await wrapper!
+      .findAll("button")
+      .find((button) => button.text() === "刷新用量")!
+      .trigger("click");
+    await flushPromises();
+    expect(bridge.call).toHaveBeenCalledWith(
+      "list_usage_records",
+      expect.objectContaining({
+        cursor: "demo-next",
+        outcome: "succeeded",
+        date_from: from,
+      }),
+    );
+    expect(
+      bridge.call.mock.calls.filter(([name]) => name === "read_usage_summary"),
+    ).toHaveLength(1);
+  });
+  it("retries a failed records refresh over a fresh snapshot using the current cursor", async () => {
+    show();
+    await flushPromises();
+    watchRecordsScroll();
+    await wrapper!.findAll(".usage-pagination button")[1]!.trigger("click");
+    await flushPromises();
+    const previous = wrapper!.get(".usage-table tbody").text();
+    bridge.call.mockImplementation((command, query) =>
+      command === "list_usage_records"
+        ? Promise.reject(new Error("private record failure"))
+        : command === "read_usage_summary"
+          ? usageSummary(query)
+          : [],
+    );
+    await wrapper!
+      .findAll("button")
+      .find((button) => button.text() === "刷新用量")!
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper!.get(".usage-table tbody").text()).toBe(previous);
+    bridge.call
+      .mockClear()
+      .mockImplementation((command, query) =>
+        command === "list_usage_records" ? usagePage(query) : [],
+      );
+    await wrapper!.get(".usage-history .usage-error button").trigger("click");
+    await flushPromises();
+    expect(bridge.call).toHaveBeenCalledTimes(1);
+    expect(bridge.call).toHaveBeenCalledWith(
+      "list_usage_records",
+      expect.objectContaining({ cursor: "demo-next" }),
+    );
+    expect(wrapper!.find(".usage-history .usage-error").exists()).toBe(false);
+  });
   it("keeps large decimal amounts and different currencies separate", async () => {
     const data = usageSummary();
     data.summary.requests = 1000;
@@ -296,6 +428,7 @@ describe("platform usage", () => {
           : [],
     );
     show();
+    await flushPromises();
     const old = done;
     useOrbitStore().acceptState(bootstrap("synthetic-account-b", 2));
     const data = usageSummary();
