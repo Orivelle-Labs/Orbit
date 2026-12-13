@@ -6,6 +6,7 @@ import { subscribeImageInputs } from "../shared/bridge";
 import type {
   HistoryImage,
   ImageInput,
+  ImageInputsEvent,
   ImageParameters,
   TaskView,
 } from "../shared/contracts";
@@ -26,6 +27,13 @@ import ImagePricingSummary from "../components/ImagePricingSummary.vue";
 import { imagePriceProfiles } from "../shared/image-pricing";
 import StatusBadge from "../components/StatusBadge.vue";
 import {
+  imageTaskStatus,
+  localImageLabel,
+  canRetryImageSave,
+  imageInProgress,
+  needsImageAttention,
+} from "../shared/image-task";
+import {
   imageParameterFields,
   imageParameterLabel,
   supportedImageParameters,
@@ -45,6 +53,14 @@ const composer = ref<HTMLFormElement | null>(null);
 const tab = ref("create");
 const { prompt, modelId, inputs, mask, markup, parameters, advanced } = toRefs(
   store.imageDraft,
+);
+watch(
+  [tab, modelId],
+  ([currentTab, selected], _, onCleanup) => {
+    if (currentTab === "create")
+      onCleanup(store.observeData(selected ? "prices" : "catalog"));
+  },
+  { immediate: true },
 );
 const enlarged = ref<HistoryImage | null>(null);
 const detailImageId = ref<string | null>(null);
@@ -289,6 +305,30 @@ const promptLimit = computed(() =>
     : Math.min(constraints.value?.prompt_maximum_bytes ?? 32768, 32768),
 );
 const activeTask = computed(() => store.imagePreviewTask);
+const taskStatus = computed(
+  () =>
+    activeTask.value &&
+    imageTaskStatus(activeTask.value, store.state.image_history),
+);
+const retryAvailable = computed(
+  () => !!activeTask.value && canRetryImageSave(activeTask.value),
+);
+const anotherRequest = computed(
+  () => !!activeTask.value && needsImageAttention(activeTask.value),
+);
+const taskOptions = computed(() =>
+  store.imageTasksToReview.map((task) => ({
+    value: task.id,
+    label: `${task.id.slice(0, 8)} · ${localImageLabel(task)}`,
+    detail: task.started_at ? formatUpdatedAt(task.started_at) : undefined,
+  })),
+);
+watch(
+  () => store.imageTaskOpenRevision,
+  () => {
+    tab.value = "create";
+  },
+);
 const requestedModelLabel = computed(
   () =>
     activeTask.value?.requested_model_label ??
@@ -299,20 +339,36 @@ const requestedModelLabel = computed(
 const resultImages = computed(() =>
   store.history.filter(
     (image) =>
-      activeTask.value?.id === store.imagePreviewTaskId &&
-      activeTask.value?.image_ids.includes(image.id),
+      (activeTask.value?.id === store.imagePreviewTaskId ||
+        activeTask.value?.state === "partially_completed") &&
+      activeTask.value?.id === image.task_id &&
+      activeTask.value.image_ids.includes(image.id),
   ),
 );
 const active = computed(
-  () =>
-    !!activeTask.value &&
-    ["queued", "sending", "waiting", "saving"].includes(activeTask.value.state),
+  () => !!activeTask.value && imageInProgress(activeTask.value),
 );
-const canPrepare = computed(
+const inputLimit = computed(() => constraints.value?.max_inputs ?? 5);
+const remainingInputs = computed(() => inputLimit.value - inputs.value.length);
+const preparing = computed(
+  () =>
+    store.busy.has("image-inputs") ||
+    store.busy.has("image-reedit") ||
+    store.imageDraftRefreshing,
+);
+const draftLocked = computed(
+  () =>
+    store.busy.has("image-submit") ||
+    store.imageTasksToReview.some(imageInProgress),
+);
+const canManageHistory = computed(
   () =>
     !!store.account &&
     !!store.activeConnection &&
     !store.state.maintenance_active,
+);
+const canPrepare = computed(
+  () => canManageHistory.value && !preparing.value && !draftLocked.value,
 );
 const submitReason = computed<MessageKey | null>(() => {
   if (!store.initialized) return "access.waitDetection";
@@ -339,10 +395,11 @@ const submitReason = computed<MessageKey | null>(() => {
   )
     return "access.chooseNodeFirst";
   if (!store.ready) return "access.waitConnection";
-  if (store.imageDraftRefreshing) return "images.preparingInputs";
+  if (preparing.value) return "images.preparingInputs";
   if (store.imageDraftInputsError && inputs.value.length)
     return "images.prepareInputsFailed";
-  if (active.value) return "images.generationInProgress";
+  if (store.imageTasksToReview.some(imageInProgress))
+    return "images.generationInProgress";
   if (store.busy.has("image-submit")) return "images.submitting";
   if (store.modelsLoading) return "access.waitModels";
   if (!store.imageModels.length) return "images.noModels";
@@ -351,8 +408,7 @@ const submitReason = computed<MessageKey | null>(() => {
   if (!prompt.value.trim()) return "images.enterPrompt";
   if (promptBytes.value > promptLimit.value) return "images.fixPrompt";
   if (parameterError.value) return "images.fixParameters";
-  if (inputs.value.length > (constraints.value?.max_inputs ?? 5))
-    return "images.inputLimit";
+  if (remainingInputs.value < 0) return "images.inputLimit";
   if (
     !model.value.capabilities.includes(
       inputs.value.length
@@ -376,28 +432,11 @@ const elapsed = computed(() =>
       )
     : 0,
 );
-function taskLabel(task: TaskView) {
-  return t(
-    task.state === "save_failed"
-      ? "images.saveFailed"
-      : task.state === "completed"
-        ? "images.completed"
-        : task.state === "partially_completed"
-          ? "images.partiallyCompleted"
-          : task.state === "failed"
-            ? "images.failed"
-            : task.state === "cancelled"
-              ? "images.cancelled"
-              : task.state === "unconfirmed"
-                ? "images.unconfirmed"
-                : task.state === "saving"
-                  ? "images.saving"
-                  : "images.waiting",
-  );
-}
 function taskTone(task: TaskView) {
   return task.state === "completed"
-    ? ("success" as const)
+    ? task.image_ids.length
+      ? ("success" as const)
+      : ("neutral" as const)
     : task.state === "failed" || task.state === "save_failed"
       ? ("error" as const)
       : task.state === "unconfirmed" ||
@@ -452,6 +491,16 @@ watch(
       modelId.value = "";
   },
 );
+// A picker can return after navigation, a credential change or a draft reset.
+// Even switching back to the original tab must not revive that request.
+let inputContext = 0;
+watch(
+  [tab, modelId, () => store.scope, () => inputs.value[0]?.id],
+  () => {
+    inputContext++;
+  },
+  { flush: "sync" },
+);
 onMounted(async () => {
   timer = window.setInterval(() => {
     now.value = Date.now();
@@ -460,12 +509,18 @@ onMounted(async () => {
     const connection = store.activeConnection;
     if (
       alive &&
+      tab.value === "create" &&
+      document.visibilityState === "visible" &&
+      !document.querySelector('[role="dialog"]') &&
       connection &&
+      event.drop_id &&
+      Number.isSafeInteger(event.count) &&
+      event.count > 0 &&
       event.account_id === connection.account_id &&
       event.connection_id === connection.id &&
       event.connection_revision === connection.revision
     )
-      addInputs(event.inputs);
+      void chooseInputs({ drop: event });
   });
   if (alive) unsubscribe = stop;
   else stop();
@@ -475,25 +530,43 @@ onUnmounted(() => {
   if (timer) window.clearInterval(timer);
   unsubscribe?.();
 });
-function addInputs(values: ImageInput[]) {
-  const limit = constraints.value?.max_inputs ?? 5;
-  const seen = new Set(inputs.value.map((item) => item.id));
-  const added = values.filter((item) => !seen.has(item.id));
-  if (inputs.value.length + added.length > limit) {
+async function chooseInputs(
+  selection: { drop?: ImageInputsEvent; purpose?: "mask" | "markup" } = {},
+) {
+  const { drop, purpose } = selection;
+  const connection = store.activeConnection;
+  if (!alive || !connection || !canPrepare.value || tab.value !== "create")
+    return;
+  const remaining = purpose ? 1 : remainingInputs.value;
+  if ((drop?.count ?? 1) > remaining) {
     store.notify(t("images.inputLimit"), "error");
     return;
   }
-  inputs.value.push(...added);
-}
-async function chooseMaterial(kind: "mask" | "markup") {
-  const connection = store.activeConnection;
-  const captured = store.scope;
-  if (!connection || !canPrepare.value) return;
-  const result = await store.perform(`image-${kind}`, "select_image_inputs", {
+  const context = inputContext;
+  const result = await store.perform("image-inputs", "select_image_inputs", {
     connection_id: connection.id,
-    purpose: kind,
+    expected_revision: connection.revision,
+    remaining,
+    ...(drop && { drop_id: drop.drop_id }),
+    ...(purpose && { purpose }),
   });
-  if (!result?.length || captured !== store.scope) return;
+  if (!result?.length) return;
+  const release = () =>
+    store.releaseImageInputs(
+      connection,
+      result.map(({ id }) => id),
+    );
+  if (!alive || context !== inputContext || !canPrepare.value) return release();
+  if (!purpose) {
+    const seen = new Set(inputs.value.map(({ id }) => id));
+    const added = result.filter(({ id }) => !seen.has(id));
+    if (added.length > remainingInputs.value) {
+      store.notify(t("images.inputLimit"), "error");
+      return release();
+    }
+    inputs.value.push(...added);
+    return;
+  }
   const item = result[0]!;
   const first = inputs.value[0];
   if (
@@ -501,27 +574,20 @@ async function chooseMaterial(kind: "mask" | "markup") {
     item.mime !== "image/png" ||
     !first ||
     item.width !== first.width ||
-    item.height !== first.height
+    item.height !== first.height ||
+    !apiCaps.value?.[purpose] ||
+    (purpose === "mask" && parameters.value.output_format === "gif")
   ) {
     store.notify(t("images.invalidMaterial"), "error");
-    return;
+    return release();
   }
-  if (kind === "mask") {
+  if (purpose === "mask") {
     mask.value = item;
     markup.value = null;
   } else {
     markup.value = item;
     mask.value = null;
   }
-}
-async function chooseInputs() {
-  const connection = store.activeConnection;
-  const captured = store.scope;
-  if (!connection || !canPrepare.value) return;
-  const result = await store.perform("image-inputs", "select_image_inputs", {
-    connection_id: connection.id,
-  });
-  if (result && captured === store.scope) addInputs(result);
 }
 async function submit() {
   const connection = store.activeConnection;
@@ -559,17 +625,15 @@ async function cancel() {
   }
 }
 async function retrySave() {
-  if (
-    !activeTask.value ||
-    !activeTask.value.local_save_available ||
-    !["save_failed", "unconfirmed"].includes(activeTask.value.state)
-  )
-    return;
+  if (!activeTask.value || !retryAvailable.value) return;
+  const id = activeTask.value.id;
+  const scope = store.scope;
   const result = await store.perform("image-save", "retry_local_save", {
-    task_id: activeTask.value.id,
+    task_id: id,
   });
-  if (result) {
-    store.acceptTask(result);
+  if (result?.id === id && scope === store.scope) {
+    if (!store.imagePreviewTaskId || store.imagePreviewTaskId === id)
+      store.acceptTask(result);
     await store.refresh();
   }
 }
@@ -591,14 +655,16 @@ async function edit(image: HistoryImage) {
     return;
   }
   const connection = store.activeConnection;
-  const captured = store.scope;
+  const context = inputContext;
   if (!connection || !canPrepare.value) return;
   const result = await store.perform("image-reedit", "use_history_as_input", {
     image_id: image.id,
     connection_id: connection.id,
     expected_revision: connection.revision,
   });
-  if (result && captured === store.scope) {
+  if (result) {
+    if (!alive || context !== inputContext || !canPrepare.value)
+      return store.releaseImageInputs(connection, [result.id]);
     inputs.value = [result];
     if (store.imageModels.some((item) => item.id === image.requested_model))
       modelId.value = image.requested_model;
@@ -784,10 +850,8 @@ function copyLabel(image: HistoryImage) {
             ><button
               type="button"
               class="text-button"
-              :disabled="
-                !canPrepare || active || store.busy.has('image-inputs')
-              "
-              @click="chooseInputs"
+              :disabled="!canPrepare || remainingInputs <= 0"
+              @click="chooseInputs()"
             >
               <OrbitIcon name="plus" />{{ t("images.addInputs") }}
             </button>
@@ -796,8 +860,8 @@ function copyLabel(image: HistoryImage) {
             v-if="!inputs.length"
             type="button"
             class="image-drop-area"
-            :disabled="!canPrepare || active"
-            @click="chooseInputs"
+            :disabled="!canPrepare || remainingInputs <= 0"
+            @click="chooseInputs()"
           >
             <OrbitIcon name="upload" /><span>{{ t("images.drop") }}</span>
           </button>
@@ -816,7 +880,7 @@ function copyLabel(image: HistoryImage) {
               ><button
                 type="button"
                 class="icon-button"
-                :disabled="active"
+                :disabled="draftLocked"
                 :aria-label="`${t('images.removeInput')}: ${input.name}`"
                 @click="inputs = inputs.filter((item) => item.id !== input.id)"
               >
@@ -1073,16 +1137,16 @@ function copyLabel(image: HistoryImage) {
                   v-if="apiCaps.mask && parameters.output_format !== 'gif'"
                   type="button"
                   class="button secondary"
-                  :disabled="active || store.busy.has('image-mask')"
-                  @click="chooseMaterial('mask')"
+                  :disabled="!canPrepare"
+                  @click="chooseInputs({ purpose: 'mask' })"
                 >
                   {{ t("images.addMask") }}</button
                 ><button
                   v-if="apiCaps.markup"
                   type="button"
                   class="button secondary"
-                  :disabled="active || store.busy.has('image-markup')"
-                  @click="chooseMaterial('markup')"
+                  :disabled="!canPrepare"
+                  @click="chooseInputs({ purpose: 'markup' })"
                 >
                   {{ t("images.addMarkup") }}
                 </button>
@@ -1102,7 +1166,7 @@ function copyLabel(image: HistoryImage) {
                   type="button"
                   class="icon-button"
                   :aria-label="t('action.delete')"
-                  :disabled="active"
+                  :disabled="draftLocked"
                   @click="
                     mask = null;
                     markup = null;
@@ -1167,42 +1231,82 @@ function copyLabel(image: HistoryImage) {
               {{ t("action.login") }}
             </button>
           </p>
+          <p v-if="anotherRequest" class="field-hint">
+            {{ t("images.newRequestHint") }}
+          </p>
           <button
             type="submit"
-            class="button primary generate-button"
+            class="button generate-button"
+            :class="retryAvailable ? 'secondary' : 'primary'"
             :disabled="!canSubmit"
             :aria-describedby="submitReason ? 'image-submit-reason' : undefined"
           >
             <OrbitIcon name="spark" />{{
-              t(inputs.length ? "images.edit" : "images.generate")
+              t(
+                anotherRequest
+                  ? inputs.length
+                    ? "images.newEdit"
+                    : "images.newGeneration"
+                  : inputs.length
+                    ? "images.edit"
+                    : "images.generate",
+              )
             }}
           </button>
         </div>
       </form>
       <section class="image-result" :aria-label="t('images.empty')">
-        <template v-if="activeTask"
+        <div v-if="taskOptions.length > 1" class="field">
+          <label for="image-task" class="field-label">{{
+            t("images.taskPicker")
+          }}</label>
+          <OrbitSelect
+            id="image-task"
+            :model-value="activeTask?.id ?? ''"
+            :options="taskOptions"
+            @update:model-value="store.openImageTask"
+          />
+        </div>
+        <template v-if="activeTask && taskStatus"
           ><div class="task-header">
             <StatusBadge
-              :text="taskLabel(activeTask)"
+              :text="taskStatus.label"
               :tone="taskTone(activeTask)"
             /><span v-if="active" class="elapsed" role="timer"
               >{{ elapsed }} {{ t("common.seconds") }}</span
             >
           </div>
-          <p
-            v-if="activeTask.state === 'partially_completed'"
-            class="field-hint"
-            data-image-partial-results
+          <div
+            v-if="!active"
+            class="image-task-status field-hint"
+            role="status"
           >
-            {{ t("images.savedCount") }} · {{ resultImages.length }}/{{
-              activeTask.parameters.n ?? 1
-            }}
-          </p>
-          <p v-if="activeTask.error" class="error-text" role="alert">
+            <span
+              :data-image-partial-results="
+                activeTask.state === 'partially_completed' ? '' : undefined
+              "
+              >{{ t("images.savedCount") }} · {{ taskStatus.saved }}</span
+            >
+            <span
+              >{{ t("images.platformResult") }} ·
+              {{ taskStatus.platform }}</span
+            >
+            <span
+              >{{ t("images.chargeStatus") }} · {{ taskStatus.charge }}</span
+            >
+          </div>
+          <p
+            v-if="
+              activeTask.error && activeTask.error.code !== 'result_unconfirmed'
+            "
+            class="error-text"
+            role="alert"
+          >
             {{
               imageFailureMessage(
                 activeTask.error.code,
                 activeTask.error.unsupported_parameters,
+                activeTask.local_save_available,
               )
             }}
           </p>
@@ -1249,11 +1353,7 @@ function copyLabel(image: HistoryImage) {
                   <OrbitIcon name="copy" /></button
                 ><button
                   class="icon-button"
-                  :disabled="
-                    !canPrepare ||
-                    !referenceAllowed(image) ||
-                    store.busy.has('image-reedit')
-                  "
+                  :disabled="!canPrepare || !referenceAllowed(image)"
                   :title="
                     !referenceAllowed(image)
                       ? t('images.rasterReferenceOnly')
@@ -1288,11 +1388,12 @@ function copyLabel(image: HistoryImage) {
               :name="active ? 'loader' : 'images'"
               :class="{ spinning: active }"
             />
-            <p>{{ taskLabel(activeTask) }}</p>
+            <p>{{ taskStatus.label }}</p>
             <p
               v-if="
-                activeTask.state === 'unconfirmed' ||
-                activeTask.state === 'cancelled'
+                activeTask.result_state === 'unconfirmed' &&
+                (activeTask.state === 'unconfirmed' ||
+                  activeTask.state === 'cancelled')
               "
               class="muted"
             >
@@ -1300,11 +1401,7 @@ function copyLabel(image: HistoryImage) {
             </p>
           </div>
           <div
-            v-if="
-              (active && activeTask.state !== 'saving') ||
-              (activeTask.local_save_available &&
-                ['save_failed', 'unconfirmed'].includes(activeTask.state))
-            "
+            v-if="(active && activeTask.state !== 'saving') || retryAvailable"
             class="task-actions"
           >
             <button
@@ -1315,11 +1412,8 @@ function copyLabel(image: HistoryImage) {
             >
               {{ t("action.cancel") }}</button
             ><button
-              v-if="
-                activeTask.local_save_available &&
-                ['save_failed', 'unconfirmed'].includes(activeTask.state)
-              "
-              class="button secondary"
+              v-if="retryAvailable"
+              class="button primary"
               :disabled="store.busy.has('image-save')"
               @click="retrySave"
             >
@@ -1383,7 +1477,7 @@ function copyLabel(image: HistoryImage) {
                 class="icon-button history-rename"
                 :aria-label="t('images.rename')"
                 :title="t('images.rename')"
-                :disabled="!canPrepare || store.busy.has('image-rename')"
+                :disabled="!canManageHistory || store.busy.has('image-rename')"
                 @click="rename(image)"
               >
                 <OrbitIcon name="edit" :size="13" />
@@ -1422,11 +1516,7 @@ function copyLabel(image: HistoryImage) {
                 <OrbitIcon name="copy" /></button
               ><button
                 class="icon-button"
-                :disabled="
-                  !canPrepare ||
-                  !referenceAllowed(image) ||
-                  store.busy.has('image-reedit')
-                "
+                :disabled="!canPrepare || !referenceAllowed(image)"
                 :title="
                   !referenceAllowed(image)
                     ? t('images.rasterReferenceOnly')
@@ -1452,7 +1542,7 @@ function copyLabel(image: HistoryImage) {
     :image="detailImage"
     :task="detailTask"
     :title="detailImage ? historyTitle(detailImage) : ''"
-    :can-rename="canPrepare && !store.busy.has('image-rename')"
+    :can-rename="canManageHistory && !store.busy.has('image-rename')"
     @close="detailImageId = null"
     @rename="rename"
     @zoom="enlarged = $event"
@@ -1474,11 +1564,7 @@ function copyLabel(image: HistoryImage) {
       </button>
       <button
         class="button primary"
-        :disabled="
-          !canPrepare ||
-          !referenceAllowed(detailImage) ||
-          store.busy.has('image-reedit')
-        "
+        :disabled="!canPrepare || !referenceAllowed(detailImage)"
         :title="
           !referenceAllowed(detailImage)
             ? t('images.rasterReferenceOnly')
@@ -1523,11 +1609,7 @@ function copyLabel(image: HistoryImage) {
           {{ copyLabel(enlarged) }}</button
         ><button
           class="button primary"
-          :disabled="
-            !canPrepare ||
-            !referenceAllowed(enlarged) ||
-            store.busy.has('image-reedit')
-          "
+          :disabled="!canPrepare || !referenceAllowed(enlarged)"
           :title="
             !referenceAllowed(enlarged)
               ? t('images.rasterReferenceOnly')

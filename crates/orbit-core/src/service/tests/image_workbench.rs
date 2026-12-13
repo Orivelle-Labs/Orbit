@@ -1,5 +1,75 @@
 use super::*;
 
+#[test]
+fn failed_batch_import_removes_only_its_own_inputs_and_previews() {
+    let (dir, service, _vault, record, _install) = setup();
+    let source = dir.path().join("source.png");
+    let bad = dir.path().join("invalid.png");
+    let bytes = export_png(16, 16, 1);
+    std::fs::write(&source, &bytes).unwrap();
+    std::fs::write(&bad, b"invalid").unwrap();
+    let import = |paths: &[PathBuf]| service.import_inputs(&record.view.id, paths);
+    let first = import(std::slice::from_ref(&source)).unwrap().remove(0);
+    let files = |folder: &str| {
+        std::fs::read_dir(service.store.root.join(folder))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<HashSet<_>>()
+    };
+    let inputs = files("inputs");
+    let previews = files("previews");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(previews.len(), 1);
+    let unchanged = || {
+        let rows = service.store.list::<InputRecord>("input", None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].view.id, first.id);
+        assert_eq!(files("inputs"), inputs);
+        assert_eq!(files("previews"), previews);
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    };
+    assert!(import(&[source.clone(), bad]).is_err());
+    unchanged();
+    let pair = [source.clone(), source.clone()];
+    let mut settings = service.store.settings().unwrap();
+    let original_limit = settings.image_disk_limit_bytes;
+    settings.image_disk_limit_bytes = 2 * bytes.len() as u64;
+    service
+        .store
+        .put("settings", "local", "local", &settings)
+        .unwrap();
+    assert_eq!(import(&pair).unwrap_err().code, "image_disk_limit");
+    unchanged();
+    settings.image_disk_limit_bytes = original_limit;
+    service
+        .store
+        .put("settings", "local", "local", &settings)
+        .unwrap();
+
+    let db = rusqlite::Connection::open(service.store.root.join("orbit.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_second_input BEFORE INSERT ON records
+         WHEN NEW.kind='input' AND (SELECT count(*) FROM records WHERE kind='input')=2
+         BEGIN SELECT RAISE(ABORT, 'synthetic batch failure'); END;",
+    )
+    .unwrap();
+    assert_eq!(import(&pair).unwrap_err().code, "database_unavailable");
+    unchanged();
+    db.execute_batch("DROP TRIGGER fail_second_input").unwrap();
+    let imported = import(&pair).unwrap();
+    assert_ne!(imported[0].id, imported[1].id);
+    assert_eq!(
+        service
+            .store
+            .list::<InputRecord>("input", None)
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(files("inputs").len(), 3);
+    assert_eq!(files("previews").len(), 3);
+}
+
 #[tokio::test]
 async fn secure_dns_failure_marks_images_failed_without_replaying_or_weakening_ambiguous_errors() {
     for stream in [false, true] {

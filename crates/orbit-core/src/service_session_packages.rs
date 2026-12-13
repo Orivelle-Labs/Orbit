@@ -309,8 +309,8 @@ pub(crate) fn validate_package_progress(previous: &AccountView, next: &AccountVi
         if prior.exclusive.is_some() && row.exclusive.is_none() {
             return Err(fail("connection_conflict"));
         }
-        if let (Some(prior), Some(current)) = (&prior.exclusive, &row.exclusive) {
-            if current.order_revision < prior.order_revision
+        if let (Some(prior), Some(current)) = (&prior.exclusive, &row.exclusive)
+            && (current.order_revision < prior.order_revision
                 || prior
                     .assignment_revision
                     .zip(current.assignment_revision)
@@ -319,10 +319,9 @@ pub(crate) fn validate_package_progress(previous: &AccountView, next: &AccountVi
                     && prior
                         .assignment_revision
                         .zip(current.assignment_revision)
-                        .is_some_and(|(a, b)| a != b)
-            {
-                return Err(fail("connection_conflict"));
-            }
+                        .is_some_and(|(a, b)| a != b))
+        {
+            return Err(fail("connection_conflict"));
         }
     }
     Ok(())

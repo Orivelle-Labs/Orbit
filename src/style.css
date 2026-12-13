@@ -1055,6 +1055,13 @@ textarea::placeholder {
   transform: rotate(6deg);
   stroke-width: 1;
 }
+.image-task-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
 .task-header {
   display: flex;
   justify-content: space-between;

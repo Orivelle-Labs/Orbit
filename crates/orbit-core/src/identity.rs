@@ -64,7 +64,7 @@ impl Installation {
         let secret = SigningSecret {
             origin: origin.clone(),
             installation_id: id.clone(),
-            seed: URL_SAFE_NO_PAD.encode(&*seed),
+            seed: URL_SAFE_NO_PAD.encode(seed.as_slice()),
         };
         let bytes = zeroize::Zeroizing::new(
             serde_json::to_vec(&secret).map_err(|_| fail("serialization_failed"))?,

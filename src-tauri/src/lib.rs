@@ -1,10 +1,11 @@
 mod commands;
 mod desktop;
+mod image_drop;
 mod menubar;
 mod menubar_geometry;
 #[cfg(all(target_os = "macos", feature = "native-acceptance"))]
 mod native_acceptance;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod startup;
 use menubar::menubar_control;
 #[cfg(not(any(
@@ -97,6 +98,7 @@ fn prepare_native(
     Ok(Native {
         service,
         downloads: Default::default(),
+        image_drops: Default::default(),
         _instance: instance,
     })
 }
@@ -114,6 +116,18 @@ fn observe_native(app: &tauri::AppHandle, service: Arc<Service>) -> orbit_core::
                 service.reconcile_client_activations()
             })
             .await;
+        }
+    });
+    let images = Arc::downgrade(&service);
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let Some(service) = images.upgrade() else {
+                break;
+            };
+            let _ = service.reconcile_pending_images().await;
         }
     });
     let model_sync = Arc::downgrade(&service);
@@ -274,6 +288,8 @@ pub fn run() {
             preview_restore,
             restore_client_config,
             select_image_inputs,
+            release_image_inputs,
+            image_storage_usage,
             use_history_as_input,
             rename_history_image,
             refresh_image_inputs,
@@ -318,53 +334,15 @@ pub fn run() {
                         desktop::close_main(window.app_handle());
                     }
                 }
-                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
-                    let service = window.state::<Native>().service.clone();
-                    let handle = window.app_handle().clone();
-                    let paths = paths.clone();
-                    if let Ok(state) = service.bootstrap() {
-                        if let Some(id) = state.active_connection_id {
-                            if let Some(connection) =
-                                state.connections.into_iter().find(|c| c.id == id)
-                            {
-                                tauri::async_runtime::spawn_blocking(move || {
-                                    let current = service.connection_view(&id);
-                                    if current.as_ref().is_ok_and(|c| {
-                                        c.revision == connection.revision
-                                            && c.account_id == connection.account_id
-                                    }) {
-                                        match service.import_inputs(&id, &paths) {
-                                            Ok(inputs) => {
-                                                let _ = handle.emit(
-                                                    "orbit://image-inputs",
-                                                    InputsEvent {
-                                                        account_id: connection.account_id,
-                                                        connection_id: id,
-                                                        connection_revision: connection.revision,
-                                                        inputs,
-                                                    },
-                                                );
-                                            }
-                                            Err(error) => {
-                                                let _ = handle.emit(
-                                                    "orbit://error",
-                                                    ScopedErrorEvent {
-                                                        error,
-                                                        account_id: Some(
-                                                            connection.account_id.clone(),
-                                                        ),
-                                                        connection_id: Some(id.clone()),
-                                                        connection_revision: Some(
-                                                            connection.revision,
-                                                        ),
-                                                    },
-                                                );
-                                            }
-                                        }
-                                    }
-                                });
-                            }
-                        }
+                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. })
+                    if window.label() == "main" && !paths.is_empty() =>
+                {
+                    if let Some(native) = window.try_state::<Native>()
+                        && let Ok(Some(connection)) = native.service.image_drop_connection()
+                        && let Ok(offer) = native.image_drops.offer(&connection, paths)
+                    {
+                        native.image_drops.expire_later();
+                        let _ = window.emit("orbit://image-inputs", offer);
                     }
                 }
                 _ => {}
@@ -381,6 +359,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             menubar::stop_watching_outside_clicks();
             if let Some(native) = app.try_state::<Native>() {
+                native.service.release_image_drafts_on_exit();
                 native.service.stop_claude_mappings();
             }
         }

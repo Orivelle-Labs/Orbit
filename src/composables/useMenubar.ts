@@ -13,6 +13,7 @@ import type {
   MenubarRequest,
 } from "../shared/contracts";
 import { dateRange, type UsageSummary } from "../shared/usage";
+import { firstImageToReview, imageInProgress } from "../shared/image-task";
 import { locale, t } from "../shared/i18n";
 import { useAppearance } from "./useAppearance";
 
@@ -55,25 +56,14 @@ export function useMenubar() {
     state.value.tasks.filter(
       (task) =>
         task.account_id === account.value?.id &&
-        state.value.connections.some(
-          (c) =>
-            c.id === task.connection_id &&
-            c.account_id === task.account_id &&
-            c.panel_origin === connection.value?.panel_origin,
-        ),
+        task.connection_id === connection.value?.id,
     ),
   );
-  const activeTasks = computed(() =>
-    tasks.value.filter((task) =>
-      ["queued", "sending", "waiting", "saving"].includes(task.state),
-    ),
-  );
+  const activeTasks = computed(() => tasks.value.filter(imageInProgress));
   const attentionTask = computed(
     () =>
       activeTasks.value[0] ??
-      tasks.value.find((task) =>
-        ["save_failed", "unconfirmed"].includes(task.state),
-      ) ??
+      firstImageToReview(tasks.value) ??
       tasks.value.find((task) => task.state === "completed") ??
       null,
   );

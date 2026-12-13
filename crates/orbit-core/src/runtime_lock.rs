@@ -22,10 +22,10 @@ impl RuntimeLock {
         let locks = root.join("locks");
         private_directory(&locks)?;
         let path = locks.join("gui-runtime.lock");
-        if let Ok(metadata) = std::fs::symlink_metadata(&path) {
-            if metadata.file_type().is_symlink() || !metadata.is_file() {
-                return Err(fail("local_storage_unavailable"));
-            }
+        if let Ok(metadata) = std::fs::symlink_metadata(&path)
+            && (metadata.file_type().is_symlink() || !metadata.is_file())
+        {
+            return Err(fail("local_storage_unavailable"));
         }
         let file = OpenOptions::new()
             .read(true)

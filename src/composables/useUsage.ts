@@ -1,6 +1,7 @@
 import { computed, onUnmounted, ref, watch, type Ref } from "vue";
 import { useOrbitStore } from "../stores/orbit";
-import { call, OrbitError } from "../shared/bridge";
+import { useUsageSessionStore } from "../stores/usage-session";
+import { OrbitError } from "../shared/bridge";
 import {
   dateRange,
   validUsageRange,
@@ -11,6 +12,7 @@ import {
 import { t } from "../shared/i18n";
 export function useUsage(apiKeyId?: Readonly<Ref<string | undefined>>) {
   const store = useOrbitStore();
+  const session = useUsageSessionStore();
   const range = ref(dateRange(30));
   const draft = ref({ ...range.value });
   const outcome = ref("");
@@ -24,9 +26,19 @@ export function useUsage(apiKeyId?: Readonly<Ref<string | undefined>>) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   let summaryGeneration = 0,
     recordsGeneration = 0;
+  let cursor: string | undefined;
+  let restoring = false;
+  let disposed = false;
   const scope = computed(() =>
     store.account && store.activeConnection
-      ? `${store.account.id}/${store.activeConnection.panel_origin}/${store.activeConnection.id}/${store.activeConnection.revision}/${apiKeyId?.value ?? ""}`
+      ? JSON.stringify([
+          store.state.source,
+          store.account.id,
+          store.activeConnection.panel_origin,
+          store.activeConnection.id,
+          store.activeConnection.revision,
+          apiKeyId?.value ?? "",
+        ])
       : "none",
   );
   const available = computed(
@@ -36,7 +48,7 @@ export function useUsage(apiKeyId?: Readonly<Ref<string | undefined>>) {
       !!store.activeConnection &&
       store.state.session.status === "authenticated",
   );
-  function request(cursor?: string): UsageQuery {
+  function request(pageCursor = cursor): UsageQuery {
     return {
       connection_id: store.activeConnection!.id,
       expected_revision: store.activeConnection!.revision,
@@ -44,18 +56,27 @@ export function useUsage(apiKeyId?: Readonly<Ref<string | undefined>>) {
       timezone,
       ...(apiKeyId?.value ? { api_key_id: apiKeyId.value } : {}),
       ...(outcome.value ? { outcome: outcome.value } : {}),
-      ...(cursor ? { cursor } : {}),
+      ...(pageCursor ? { cursor: pageCursor } : {}),
     };
   }
-  async function loadSummary() {
-    if (!available.value) return;
+  function remember() {
+    session.saveView(apiKeyId?.value, timezone, {
+      range: range.value,
+      outcome: outcome.value,
+      cursor,
+    });
+  }
+  async function loadSummary(force = false) {
+    if (!available.value || disposed) return;
     const generation = ++summaryGeneration,
       before = scope.value;
+    const query = request();
+    summary.value = session.peekSummary(query) ?? summary.value;
     summaryLoading.value = true;
     summaryError.value = "";
     try {
-      const value = await call("read_usage_summary", request());
-      if (generation === summaryGeneration && before === scope.value)
+      const value = await session.readSummary(query, force);
+      if (generation === summaryGeneration && before === scope.value && value)
         summary.value = value;
     } catch (error) {
       if (generation === summaryGeneration && before === scope.value)
@@ -68,17 +89,24 @@ export function useUsage(apiKeyId?: Readonly<Ref<string | undefined>>) {
       if (generation === summaryGeneration) summaryLoading.value = false;
     }
   }
-  async function loadRecords(cursor?: string): Promise<boolean> {
-    if (!available.value) return false;
+  async function loadRecords(
+    pageCursor = cursor,
+    force = false,
+  ): Promise<boolean> {
+    if (!available.value || disposed) return false;
     const generation = ++recordsGeneration,
       before = scope.value;
+    const query = request(pageCursor);
+    records.value = session.peekRecords(query) ?? records.value;
     recordsLoading.value = true;
     recordsError.value = "";
     try {
-      const value = await call("list_usage_records", request(cursor));
-      if (generation !== recordsGeneration || before !== scope.value)
+      const value = await session.readRecords(query, force);
+      if (generation !== recordsGeneration || before !== scope.value || !value)
         return false;
       records.value = value;
+      cursor = value.cursor_reset ? undefined : pageCursor;
+      remember();
       return true;
     } catch {
       if (generation === recordsGeneration && before === scope.value)
@@ -88,9 +116,15 @@ export function useUsage(apiKeyId?: Readonly<Ref<string | undefined>>) {
       if (generation === recordsGeneration) recordsLoading.value = false;
     }
   }
+  function load(force = false) {
+    void loadSummary(force);
+    void loadRecords(cursor, force);
+  }
   function refresh() {
-    void loadSummary();
-    void loadRecords();
+    load(true);
+  }
+  function retryRecords() {
+    return loadRecords(cursor, true);
   }
   function applyRange() {
     if (!validUsageRange(draft.value.date_from, draft.value.date_to)) {
@@ -99,33 +133,57 @@ export function useUsage(apiKeyId?: Readonly<Ref<string | undefined>>) {
     }
     rangeError.value = "";
     range.value = { ...draft.value };
-    refresh();
+    cursor = undefined;
+    remember();
+    load();
   }
   function preset(days: number) {
     draft.value = dateRange(days);
     applyRange();
   }
-  watch(outcome, () => void loadRecords());
+  watch(
+    outcome,
+    () => {
+      if (restoring) return;
+      cursor = undefined;
+      remember();
+      void loadRecords();
+    },
+    { flush: "sync" },
+  );
   watch(
     [scope, available],
     ([next, enabled], old) => {
-      if (next === old?.[0]) {
-        if (enabled) refresh();
-        return;
-      }
       summaryGeneration++;
       recordsGeneration++;
-      summary.value = null;
-      records.value = null;
       summaryLoading.value = false;
       recordsLoading.value = false;
       summaryError.value = "";
       recordsError.value = "";
-      if (available.value) refresh();
+      if (next !== old?.[0]) {
+        summary.value = null;
+        records.value = null;
+        restoring = true;
+        const view = session.restoreView(apiKeyId?.value, timezone);
+        range.value = view.range;
+        draft.value = { ...view.range };
+        outcome.value = view.outcome;
+        cursor = view.cursor;
+        rangeError.value = "";
+        restoring = false;
+        remember();
+      }
+      if (store.activeConnection) {
+        const query = request();
+        summary.value = session.peekSummary(query) ?? summary.value;
+        records.value = session.peekRecords(query) ?? records.value;
+      }
+      if (enabled) load();
     },
     { immediate: true, flush: "sync" },
   );
   onUnmounted(() => {
+    disposed = true;
     summaryGeneration++;
     recordsGeneration++;
   });
@@ -146,5 +204,6 @@ export function useUsage(apiKeyId?: Readonly<Ref<string | undefined>>) {
     preset,
     refresh,
     loadRecords,
+    retryRecords,
   };
 }

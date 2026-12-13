@@ -262,6 +262,11 @@
 .key-spending-cell {
   width: 21%;
 }
+.key-spending,
+.key-detail-spending > strong,
+.key-confirm-note {
+  overflow-wrap: anywhere;
+}
 .key-spending {
   display: flex;
   flex-wrap: wrap;

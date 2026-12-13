@@ -50,7 +50,10 @@ async function login() {
 onMounted(() => {
   window.addEventListener("keydown", keyboard);
   if (store.native) {
-    void subscribeOpenPage((path) => void router.push(path))
+    void subscribeOpenPage((path, taskId) => {
+      if (taskId) store.openImageTask(taskId);
+      void router.push(path);
+    })
       .then((stop) => {
         if (disposed) stop();
         else unlistenPage = stop;

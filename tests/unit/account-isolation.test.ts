@@ -440,6 +440,35 @@ describe("account and revision isolation", () => {
     await vi.waitFor(() => expect(store.imageDraftRefreshing).toBe(false));
     expect(store.imageDraft.inputs[0]?.name).toBe("refreshed.png");
     expect(store.imageDraftInputsError).toBe(false);
+    expect(
+      bridge.call.mock.calls.some(([cmd]) => cmd === "release_image_inputs"),
+    ).toBe(false);
+  });
+  it("releases the last draft reference only, including mask and markup replacement", () => {
+    const store = useOrbitStore();
+    store.acceptState(bootstrap());
+    const image = {
+      id: "source",
+      name: "source.png",
+      mime: "image/png" as const,
+      width: 16,
+      height: 16,
+      bytes: 100,
+      preview_url: null,
+    };
+    const releases = () =>
+      bridge.call.mock.calls
+        .filter(([name]) => name === "release_image_inputs")
+        .map(([, args]) => args.input_ids);
+    store.imageDraft.inputs = [image];
+    store.imageDraft.mask = image;
+    store.imageDraft.inputs = [];
+    expect(releases()).toEqual([]);
+    store.imageDraft.mask = { ...image, id: "mask" };
+    store.imageDraft.markup = { ...image, id: "markup" };
+    store.imageDraft.mask = null;
+    store.imageDraft.markup = null;
+    expect(releases()).toEqual([["source"], ["mask"], ["markup"]]);
   });
   it("clears the image draft on an account change and discards a late input refresh", async () => {
     const store = useOrbitStore();
@@ -455,6 +484,7 @@ describe("account and revision isolation", () => {
     };
     store.imageDraft.prompt = "Private account A draft";
     store.imageDraft.inputs = [input];
+    store.imageDraft.mask = { ...input, id: "private-layer" };
     const response = deferred<(typeof input)[]>();
     bridge.call.mockImplementation((command) =>
       command === "refresh_image_inputs" ? response.promise : [],
@@ -466,6 +496,18 @@ describe("account and revision isolation", () => {
     store.acceptState(bootstrap("synthetic-account-b", 3));
     expect(store.imageDraft.prompt).toBe("");
     expect(store.imageDraft.inputs).toEqual([]);
+    const releases = bridge.call.mock.calls.filter(
+      ([name]) => name === "release_image_inputs",
+    );
+    for (const [, args] of releases)
+      expect(args).toMatchObject({
+        account_id: "synthetic-account-a",
+        connection_id: "connection-synthetic-account-a",
+      });
+    expect(releases.flatMap(([, args]) => args.input_ids).sort()).toEqual([
+      "private-layer",
+      "private-reference",
+    ]);
     response.resolve([input]);
     await Promise.resolve();
     expect(store.imageDraft.inputs).toEqual([]);

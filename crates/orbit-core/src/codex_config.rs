@@ -272,8 +272,40 @@ fn canonical(item: Option<&Item>) -> Option<serde_json::Value> {
 }
 
 pub(crate) fn routing_revision(bytes: Option<&[u8]>, slot: &str) -> Result<String> {
+    revision(bytes, slot, true)
+}
+
+/// Model and effort are user preferences. The provider, helper and catalog
+/// remain the authority for an existing integration.
+pub(crate) fn integration_revision(bytes: Option<&[u8]>, slot: &str) -> Result<String> {
+    revision(bytes, slot, false)
+}
+
+fn revision(bytes: Option<&[u8]>, slot: &str, preferences: bool) -> Result<String> {
     let doc = document(bytes)?;
     let name = active_profile(&doc)?;
+    let fields = |section: Option<&dyn TableLike>| {
+        if preferences {
+            fields(section)
+        } else {
+            ["model_provider", "model_catalog_json"]
+                .into_iter()
+                .map(|key| canonical(section.and_then(|s| s.get(key))))
+                .collect()
+        }
+    };
+    for section in [Some(doc.as_table() as &dyn TableLike), profile(&doc, name)]
+        .into_iter()
+        .flatten()
+    {
+        if ROUTING
+            .iter()
+            .filter_map(|key| section.get(key))
+            .any(|item| item.as_str().is_none())
+        {
+            return Err(fail("codex_configuration_invalid"));
+        }
+    }
     let selected = profile(&doc, name)
         .and_then(|p| p.get("model_provider"))
         .or_else(|| doc.get("model_provider"))
@@ -310,7 +342,95 @@ pub(crate) fn same_route(applied: Option<&[u8]>, current: Option<&[u8]>) -> Resu
         return Ok(true);
     }
     let id = applied_slot(applied)?;
-    Ok(routing_revision(applied, &id)? == routing_revision(current, &id)?)
+    Ok(integration_revision(applied, &id)? == integration_revision(current, &id)?)
+}
+
+/// A catalog refresh owns the route and supported defaults, not later choices
+/// made in the client. Keep those choices while the new catalog still permits them.
+pub(crate) fn preserve_preferences(
+    current: Option<&[u8]>,
+    patched: &[u8],
+    catalog: &[u8],
+) -> Result<Vec<u8>> {
+    let before = document(current)?;
+    let mut after = document(Some(patched))?;
+    let catalog: serde_json::Value =
+        serde_json::from_slice(catalog).map_err(|_| fail("codex_catalog_invalid_plan"))?;
+    let models = catalog["models"]
+        .as_array()
+        .ok_or_else(|| fail("codex_catalog_invalid_plan"))?;
+    let active = active_profile(&before)?.map(str::to_owned);
+    let mut clear_inherited_effort = false;
+    for (index, name) in [None, active.as_deref()].into_iter().enumerate() {
+        if index == 1 && name.is_none() {
+            continue;
+        }
+        let source: &dyn TableLike = match name {
+            Some(name) => profile(&before, Some(name))
+                .ok_or_else(|| fail("codex_config_override_unverified"))?,
+            None => before.as_table(),
+        };
+        let inherited_model = after.get("model").and_then(Item::as_str).map(str::to_owned);
+        let inherited_effort = after
+            .get("model_reasoning_effort")
+            .and_then(Item::as_str)
+            .map(str::to_owned);
+        let target: &mut dyn TableLike = match name {
+            Some(name) => after["profiles"][name]
+                .as_table_like_mut()
+                .ok_or_else(|| fail("codex_config_override_unverified"))?,
+            None => after.as_table_mut(),
+        };
+        if let Some(model) = source.get("model")
+            && models
+                .iter()
+                .any(|known| known["slug"].as_str() == model.as_str())
+        {
+            set_field(target, "model", Some(model));
+        }
+        let model = target
+            .get("model")
+            .and_then(Item::as_str)
+            .or(inherited_model.as_deref());
+        let known = models
+            .iter()
+            .find(|known| known["slug"].as_str() == model)
+            .ok_or_else(|| fail("codex_catalog_invalid_plan"))?;
+        // Profile fields inherit the root independently. Validate the effort
+        // against the final effective model, after root fallback/removal.
+        let own_effort = source.get("model_reasoning_effort");
+        let effort = own_effort
+            .or_else(|| name.and_then(|_| before.get("model_reasoning_effort")))
+            .and_then(Item::as_str);
+        let retained = if effort.is_none()
+            || known["supported_reasoning_levels"]
+                .as_array()
+                .is_some_and(|levels| {
+                    levels
+                        .iter()
+                        .any(|level| level["effort"].as_str() == effort)
+                }) {
+            effort
+        } else {
+            known["default_reasoning_level"].as_str()
+        };
+        if name.is_some() && own_effort.is_none() && retained == inherited_effort.as_deref() {
+            set_field(target, "model_reasoning_effort", None);
+        } else {
+            if name.is_some() && retained.is_none() && inherited_effort.is_some() {
+                // TOML has no null override that can suppress an inherited
+                // root effort. The active profile takes priority over an
+                // inactive root model's optional reasoning default.
+                clear_inherited_effort = true;
+            }
+            let retained = retained.map(value);
+            set_field(target, "model_reasoning_effort", retained.as_ref());
+        }
+    }
+    if clear_inherited_effort {
+        set_field(after.as_table_mut(), "model_reasoning_effort", None);
+    }
+    render(&after, current)
 }
 
 pub(crate) fn restore(
@@ -324,12 +444,17 @@ pub(crate) fn restore(
     if !same_route(applied, current).unwrap_or(false) {
         return Err(fail("configuration_conflict"));
     }
-    let before = document(original)?;
-    let mut doc = document(current)?;
     let id = applied_slot(applied)?;
+    let before = document(original)?;
+    let applied = document(applied)?;
+    let mut doc = document(current)?;
     let active = active_profile(&doc)?.map(str::to_owned);
     for key in ROUTING {
-        set_field(doc.as_table_mut(), key, before.get(key));
+        if !matches!(key, "model" | "model_reasoning_effort")
+            || canonical(doc.get(key)) == canonical(applied.get(key))
+        {
+            set_field(doc.as_table_mut(), key, before.get(key));
+        }
     }
     if let Some(name) = active {
         let saved = profile(&before, Some(&name));
@@ -337,7 +462,12 @@ pub(crate) fn restore(
             .as_table_like_mut()
             .ok_or_else(|| fail("configuration_conflict"))?;
         for key in ROUTING {
-            set_field(section, key, saved.and_then(|s| s.get(key)));
+            if !matches!(key, "model" | "model_reasoning_effort")
+                || canonical(section.get(key))
+                    == canonical(profile(&applied, Some(&name)).and_then(|s| s.get(key)))
+            {
+                set_field(section, key, saved.and_then(|s| s.get(key)));
+            }
         }
     }
     let providers = doc["model_providers"]
@@ -551,6 +681,157 @@ mod tests {
         assert_ne!(
             routing_revision(Some(original), PROVIDER).unwrap(),
             routing_revision(Some(original), "orivelle_orbit_2").unwrap()
+        );
+    }
+
+    #[test]
+    fn model_preferences_do_not_change_integration_identity_but_still_invalidate_reviews() {
+        let original = b"model='before'\nmodel_reasoning_effort='low'\nprofile='work'\n[profiles.work]\nmodel='before'\nmodel_reasoning_effort='low'\n";
+        let applied = connect(Some(original));
+        let mut personal = document(Some(&applied)).unwrap();
+        for section in [None, Some("work")] {
+            let section = match section {
+                None => personal.as_table_mut() as &mut dyn TableLike,
+                Some(name) => personal["profiles"][name].as_table_like_mut().unwrap(),
+            };
+            section.insert("model", value("gateway/other"));
+            section.insert("model_reasoning_effort", value("medium"));
+        }
+        let personal = personal.to_string().into_bytes();
+        assert!(same_route(Some(&applied), Some(&personal)).unwrap());
+        assert_ne!(
+            routing_revision(Some(&applied), PROVIDER).unwrap(),
+            routing_revision(Some(&personal), PROVIDER).unwrap()
+        );
+        let restored = restore(Some(original), Some(&applied), Some(&personal))
+            .unwrap()
+            .unwrap();
+        let restored = document(Some(&restored)).unwrap();
+        assert_eq!(restored["model"].as_str(), Some("gateway/other"));
+        assert_eq!(restored["model_reasoning_effort"].as_str(), Some("medium"));
+        assert_eq!(
+            restored["profiles"]["work"]["model"].as_str(),
+            Some("gateway/other")
+        );
+        assert!(restored.get("model_providers").is_none());
+        for field in ["model_provider", "model_catalog_json"] {
+            let mut changed = document(Some(&personal)).unwrap();
+            changed[field] = value("external");
+            assert!(!same_route(Some(&applied), Some(changed.to_string().as_bytes())).unwrap());
+        }
+        for field in ["base_url", "wire_api"] {
+            let mut changed = document(Some(&personal)).unwrap();
+            changed["model_providers"][PROVIDER][field] = value("external");
+            assert!(!same_route(Some(&applied), Some(changed.to_string().as_bytes())).unwrap());
+        }
+        let mut changed = document(Some(&personal)).unwrap();
+        changed["model_providers"][PROVIDER]["auth"]["command"] = value("external-helper");
+        assert!(!same_route(Some(&applied), Some(changed.to_string().as_bytes())).unwrap());
+    }
+
+    #[test]
+    fn catalog_updates_preserve_permitted_preferences_and_disconnect_keeps_them() {
+        let original = b"model='before'\nmodel_reasoning_effort='low'\n";
+        let applied = connect(Some(original));
+        let mut personal = document(Some(&applied)).unwrap();
+        personal["model"] = value("gateway/other");
+        personal["model_reasoning_effort"] = value("medium");
+        let personal = personal.to_string().into_bytes();
+        let catalog = serde_json::to_vec(&serde_json::json!({"models":[
+            {"slug":"gateway/text","default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"high"}]},
+            {"slug":"gateway/other","default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"medium"},{"effort":"high"}]}
+        ]})).unwrap();
+        let refreshed =
+            preserve_preferences(Some(&personal), &connect(Some(&personal)), &catalog).unwrap();
+        let model = document(Some(&refreshed)).unwrap();
+        assert_eq!(model["model"].as_str(), Some("gateway/other"));
+        assert_eq!(model["model_reasoning_effort"].as_str(), Some("medium"));
+        // This is the authenticated restore seed retained by a catalog sync.
+        let seed = restore(Some(original), Some(&applied), Some(&personal)).unwrap();
+        let restored = restore(seed.as_deref(), Some(&refreshed), Some(&refreshed))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            document(Some(&restored)).unwrap()["model"].as_str(),
+            Some("gateway/other")
+        );
+        let removed = serde_json::to_vec(&serde_json::json!({"models":[
+            {"slug":"gateway/text","default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"high"}]}
+        ]})).unwrap();
+        let refreshed =
+            preserve_preferences(Some(&personal), &connect(Some(&personal)), &removed).unwrap();
+        assert_eq!(
+            document(Some(&refreshed)).unwrap()["model"].as_str(),
+            Some("gateway/text")
+        );
+    }
+
+    #[test]
+    fn profile_preferences_follow_effective_model_and_effort_inheritance() {
+        let source = b"profile='work'\n[profiles.work]\nmodel='before'\n";
+        let applied = connect(Some(source));
+        let mut personal = document(Some(&applied)).unwrap();
+        personal["model_reasoning_effort"] = value("low");
+        personal["profiles"]["work"]["model"] = value("gateway/other");
+        let personal = personal.to_string().into_bytes();
+        let catalog = serde_json::to_vec(&serde_json::json!({"models":[
+            {"slug":"gateway/text","default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"high"}]},
+            {"slug":"gateway/other","default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"}]}
+        ]})).unwrap();
+        let refreshed =
+            preserve_preferences(Some(&personal), &connect(Some(&personal)), &catalog).unwrap();
+        let refreshed = document(Some(&refreshed)).unwrap();
+        assert_eq!(refreshed["model_reasoning_effort"].as_str(), Some("high"));
+        assert_eq!(
+            refreshed["profiles"]["work"]["model"].as_str(),
+            Some("gateway/other")
+        );
+        assert_eq!(
+            refreshed["profiles"]["work"]["model_reasoning_effort"].as_str(),
+            Some("low")
+        );
+
+        let source = b"profile='work'\n[profiles.work]\nmodel_reasoning_effort='high'\n";
+        let mut personal = document(Some(&connect(Some(source)))).unwrap();
+        personal["model"] = value("removed-root-model");
+        personal["profiles"]["work"]["model_reasoning_effort"] = value("low");
+        let personal = personal.to_string().into_bytes();
+        let catalog = serde_json::to_vec(&serde_json::json!({"models":[
+            {"slug":"gateway/text","default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]}
+        ]})).unwrap();
+        let refreshed =
+            preserve_preferences(Some(&personal), &connect(Some(&personal)), &catalog).unwrap();
+        let refreshed = document(Some(&refreshed)).unwrap();
+        assert_eq!(refreshed["model"].as_str(), Some("gateway/text"));
+        assert!(refreshed["profiles"]["work"].get("model").is_none());
+        assert_eq!(
+            refreshed["profiles"]["work"]["model_reasoning_effort"].as_str(),
+            Some("low")
+        );
+    }
+
+    #[test]
+    fn a_non_reasoning_active_profile_cannot_inherit_a_root_effort() {
+        let source = b"profile='work'\n[profiles.work]\nmodel='before'\n";
+        let mut personal = document(Some(&connect(Some(source)))).unwrap();
+        personal["profiles"]["work"]["model"] = value("non-reasoning-model");
+        let personal = personal.to_string().into_bytes();
+        let catalog = serde_json::to_vec(&serde_json::json!({"models":[
+            {"slug":"gateway/text","default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"high"}]},
+            {"slug":"non-reasoning-model","default_reasoning_level":null,"supported_reasoning_levels":[]}
+        ]})).unwrap();
+        let refreshed =
+            preserve_preferences(Some(&personal), &connect(Some(&personal)), &catalog).unwrap();
+        let refreshed = document(Some(&refreshed)).unwrap();
+        assert_eq!(
+            refreshed["profiles"]["work"]["model"].as_str(),
+            Some("non-reasoning-model")
+        );
+        assert!(refreshed.get("model_reasoning_effort").is_none());
+        assert!(
+            refreshed["profiles"]["work"]
+                .get("model_reasoning_effort")
+                .is_none()
         );
     }
 }

@@ -243,6 +243,8 @@ const zh = {
   "keys.currency": "金额单位",
   "keys.detailTitle": "密钥详情",
   "keys.detailHint": "查看密钥状态、消费与接入信息。",
+  "keys.detailRefreshing": "正在更新密钥详情…",
+  "keys.detailRefreshFailed": "详情未能更新，当前显示上次读取的信息。",
   "keys.lastUsed": "最近使用",
   "keys.createdAt": "创建时间",
   "keys.limitMode": "额度模式",
@@ -467,7 +469,8 @@ const zh = {
   "client.managed": "组织管理配置",
   "client.configurationBlocked": "本地用户配置写入受阻",
   "client.configurationUnverified": "本地用户配置写入资格待确认",
-  "client.remotePolicyUnknown": "远端组织策略未确认，可能影响配置生效。",
+  "client.organizationAccountHint":
+    "如使用组织管理的账户，请确认该组织允许自定义接入。",
   "access.title": "管理桌面接入",
   "access.waitDetection": "正在检查桌面应用，请稍候。",
   "access.connectAccountFirst": "请先连接 Orivelle 账户。",
@@ -584,8 +587,6 @@ const zh = {
   "access.codexConfigurationCli": "已安装目标的配置 CLI 版本",
   "access.codexDefaultScope":
     "本次仅变更下列默认用户配置文件，可能同时影响使用同一目录的 CLI / IDE。远端、云端及自定义配置目录不在本次范围。",
-  "access.remotePolicyWarning":
-    "远端组织策略尚未确认，可能影响本地配置生效。确认后仅变更默认用户配置，载入与连接仍待验证。",
   "access.codexConfigurationUnavailable":
     "尚未确认已安装 Codex 的配置合同或默认用户配置路径，本次不能保存或恢复。请重新预览。",
   "access.codexConfigurationChanged":
@@ -790,12 +791,28 @@ const zh = {
   "images.waiting": "等待响应",
   "images.saving": "保存本地结果",
   "images.saveFailed": "本地保存失败",
+  "images.diskLimit":
+    "预计剩余空间不足，可能无法保存图片。请清理图片或在设置中提高存储上限。",
+  "images.retryLocalSave":
+    "已收到图片，请在退出 Orbit 前重试本地保存。重试不会重新生成图片。",
+  "images.localResultIncomplete":
+    "本地图片数据缺失或不完整，无法重试保存。请核对任务结果和费用。",
   "images.unconfirmed": "结果待确认",
   "images.failed": "请求失败",
   "images.cancelled": "本地已取消",
   "images.completed": "本地结果已保存",
   "images.partiallyCompleted": "已保存部分结果，其余以平台记录为准",
   "images.savedCount": "已保存成品",
+  "images.taskPicker": "切换图片任务",
+  "images.platformResult": "平台结果",
+  "images.chargeStatus": "费用状态",
+  "images.confirmed": "已确认",
+  "images.historical": "历史记录",
+  "images.savePending": "等待本地保存",
+  "images.notSaved": "本机没有成品",
+  "images.newGeneration": "重新生成（新请求）",
+  "images.newEdit": "重新编辑（新请求）",
+  "images.newRequestHint": "提交当前草稿会发起新请求，可能再次计费。",
   "images.cancelHint": "取消本地等待不能保证服务端停止或不结算。",
   "images.promptLimit": "提示词超过 32768 个 UTF-8 字节。",
   "images.promptCharacterLimit": "提示词超过当前模型的字符上限。",
@@ -811,7 +828,10 @@ const zh = {
   "images.removeInput": "移除参考图",
   "images.zoom": "放大预览",
   "images.deleteHint": "只删除所选本地图片与历史，不改变服务器记录和费用。",
-  "images.inputLimit": "参考图数量超过当前模型上限，请先移除部分参考图。",
+  "images.inputLimit":
+    "参考图数量超过当前模型上限，请减少所选图片或移除部分参考图。",
+  "images.releaseFailed":
+    "暂时无法清理未使用的图片副本，Orbit 将在下次启动时重试。",
   "meter.input": "输入 token",
   "meter.cachedInput": "缓存输入 token",
   "meter.cacheWrite": "缓存写入 token",
@@ -837,6 +857,11 @@ const zh = {
   "settings.language": "语言",
   "settings.files": "文件与磁盘",
   "settings.disk": "图片磁盘上限",
+  "settings.imageStorage": "本机图片占用",
+  "settings.imageInputs": "参考图与图层",
+  "settings.imageOutputs": "已保存成品",
+  "settings.imagePending": "待保存",
+  "settings.refreshStorage": "刷新磁盘占用",
   "settings.cache": "预览缓存上限",
   "settings.security": "安全存储",
   "settings.securityHint":
@@ -1170,6 +1195,9 @@ const en: Record<keyof typeof zh, string> = {
   "keys.currency": "Currency",
   "keys.detailTitle": "Key details",
   "keys.detailHint": "View status, spending and local bindings.",
+  "keys.detailRefreshing": "Updating key details…",
+  "keys.detailRefreshFailed":
+    "Details could not be updated. Showing the last information received.",
   "keys.lastUsed": "Last used",
   "keys.createdAt": "Created",
   "keys.limitMode": "Limit mode",
@@ -1418,8 +1446,8 @@ const en: Record<keyof typeof zh, string> = {
   "client.managed": "Managed configuration",
   "client.configurationBlocked": "Local user configuration writes blocked",
   "client.configurationUnverified": "Local configuration write check pending",
-  "client.remotePolicyUnknown":
-    "Remote organization policy is unconfirmed and may affect configuration activation.",
+  "client.organizationAccountHint":
+    "With an organization-managed account, confirm that your organization allows custom connections.",
   "access.title": "Manage desktop access",
   "access.waitDetection": "Checking installed desktop apps…",
   "access.connectAccountFirst": "Connect your Orivelle account first.",
@@ -1550,8 +1578,6 @@ const en: Record<keyof typeof zh, string> = {
   "access.codexConfigurationCli": "Installed configuration target CLI version",
   "access.codexDefaultScope":
     "Only the default user configuration files below will change. CLI / IDE clients using the same directory may also be affected. Remote, cloud and custom configuration directories are outside this scope.",
-  "access.remotePolicyWarning":
-    "Remote organization policy is unconfirmed and may affect whether this configuration takes effect. Confirmation changes only the default user configuration; loading and connection remain unverified.",
   "access.codexConfigurationUnavailable":
     "The installed Codex configuration contract or default user configuration path is unconfirmed. Saving or restoring is unavailable. Create a new preview.",
   "access.codexConfigurationChanged":
@@ -1788,6 +1814,12 @@ const en: Record<keyof typeof zh, string> = {
   "images.waiting": "Waiting for response",
   "images.saving": "Saving local results",
   "images.saveFailed": "Local saving failed",
+  "images.diskLimit":
+    "There may not be enough local space to save these images. Free up space or raise the limit in Settings.",
+  "images.retryLocalSave":
+    "Images received. Retry saving before you quit Orbit. This will not generate images again.",
+  "images.localResultIncomplete":
+    "Local image data is missing or incomplete. Saving cannot be retried. Check the task result and charges.",
   "images.unconfirmed": "Result unconfirmed",
   "images.failed": "Request failed",
   "images.cancelled": "Locally cancelled",
@@ -1795,6 +1827,17 @@ const en: Record<keyof typeof zh, string> = {
   "images.partiallyCompleted":
     "Partial results saved; check platform records for the remainder",
   "images.savedCount": "Saved final images",
+  "images.taskPicker": "Switch image task",
+  "images.platformResult": "Platform result",
+  "images.chargeStatus": "Billing status",
+  "images.confirmed": "Confirmed",
+  "images.historical": "Historical record",
+  "images.savePending": "Waiting for local save",
+  "images.notSaved": "No images saved locally",
+  "images.newGeneration": "Generate again (new request)",
+  "images.newEdit": "Edit again (new request)",
+  "images.newRequestHint":
+    "Submitting this draft starts a new request and may incur another charge.",
   "images.cancelHint":
     "Stopping local waiting does not guarantee execution or billing stops.",
   "images.promptLimit": "Prompt exceeds 32768 UTF-8 bytes.",
@@ -1815,7 +1858,9 @@ const en: Record<keyof typeof zh, string> = {
   "images.deleteHint":
     "Deletes selected local images and history only; server records and billing are unchanged.",
   "images.inputLimit":
-    "Reference count exceeds the selected model limit. Remove some references first.",
+    "This exceeds the model's reference limit. Select fewer images or remove some references.",
+  "images.releaseFailed":
+    "Orbit couldn't remove unused image copies. It will retry on next launch.",
   "meter.input": "Input tokens",
   "meter.cachedInput": "Cached input tokens",
   "meter.cacheWrite": "Cache-write tokens",
@@ -1842,6 +1887,11 @@ const en: Record<keyof typeof zh, string> = {
   "settings.language": "Language",
   "settings.files": "Files and disk",
   "settings.disk": "Image disk limit",
+  "settings.imageStorage": "Local image storage",
+  "settings.imageInputs": "References and layers",
+  "settings.imageOutputs": "Saved results",
+  "settings.imagePending": "Pending saves",
+  "settings.refreshStorage": "Refresh storage usage",
   "settings.cache": "Preview cache limit",
   "settings.security": "Secure storage",
   "settings.securityHint":

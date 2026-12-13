@@ -307,3 +307,112 @@ it.each(["key", "account"])(
     page.unmount();
   },
 );
+
+it("shows a platform success without inventing a local image or retaining the unconfirmed warning", async () => {
+  const store = useOrbitStore();
+  const state = bootstrap();
+  const unresolved = task("unconfirmed");
+  unresolved.error = {
+    code: "result_unconfirmed",
+    message: "",
+    retryable: false,
+  };
+  state.tasks = [unresolved];
+  store.acceptState(state);
+  const page = mount(ImagesPage, {
+    global: { stubs: { OrbitSelect: orbitSelectStub } },
+  });
+  await flushPromises();
+  expect(page.get(".task-header").text()).toContain("结果待确认");
+  const updated = structuredClone(state);
+  updated.state_revision++;
+  Object.assign(updated.tasks[0]!, {
+    result_state: "confirmed",
+    outcome: "succeeded",
+    charge_state: "charged",
+  });
+  store.acceptState(updated);
+  await flushPromises();
+  expect(page.get(".task-header").text()).toContain("本机没有成品");
+  expect(page.get(".image-task-status").text()).toContain("已保存成品 · 0/1");
+  expect(page.get(".image-task-status").text()).toContain("平台结果 · 成功");
+  expect(page.get(".image-task-status").text()).toContain("费用状态 · 已结算");
+  expect(page.text()).not.toContain("结果待确认");
+  expect(page.text()).not.toContain("取消本地等待");
+  expect(page.text()).not.toContain("重试本地保存");
+  expect(page.findAll(".result-card")).toHaveLength(0);
+  page.unmount();
+});
+
+it("opens either failed save by ID and never resubmits a paid request to recover a staged file", async () => {
+  const store = useOrbitStore();
+  const state = bootstrap();
+  const recent = task("save_failed");
+  const old = task("unconfirmed");
+  Object.assign(old, {
+    id: "bfe13537-d5a3-418c-a953-a94e463930f3",
+    local_save_available: true,
+    image_ids: ["staged"],
+    result_state: "confirmed",
+    outcome: "succeeded",
+    charge_state: "recorded",
+  });
+  state.tasks = [recent, old];
+  store.acceptState(state);
+  store.imagePreviewTaskId = recent.id;
+  await flushPromises();
+  const page = mount(ImagesPage, {
+    global: { stubs: { OrbitSelect: orbitSelectStub } },
+  });
+  const finished = structuredClone(state);
+  finished.state_revision++;
+  Object.assign(finished.tasks[1]!, {
+    state: "completed",
+    local_save_available: false,
+  });
+  finished.image_history.push({
+    id: "staged",
+    task_id: old.id,
+    account_id: old.account_id,
+    created_at: new Date().toISOString(),
+    requested_model: old.requested_model,
+    observed_model: null,
+    mime: "image/png",
+    width: 16,
+    height: 16,
+    bytes: 10,
+    preview_url: null,
+  });
+  bridge.call.mockImplementation(async (command) => {
+    if (command === "retry_local_save") return finished.tasks[1]!;
+    if (command === "bootstrap") return finished;
+    throw new Error("Unexpected network request");
+  });
+  await page.get("#image-task").setValue(old.id);
+  await flushPromises();
+  expect(store.imagePreviewTask?.id).toBe(old.id);
+  expect(page.get(".image-task-status").text()).toContain("0/1");
+  expect(page.get(".image-task-status").text()).toContain("已记录费用分项");
+  expect(page.get(".task-header").text()).toContain("等待本地保存");
+  expect(page.get(".generate-button").text()).toContain("新请求");
+  await page.get(".task-actions .primary").trigger("click");
+  await flushPromises();
+  expect(bridge.call).toHaveBeenCalledWith("retry_local_save", {
+    task_id: old.id,
+  });
+  expect(bridge.call.mock.calls.map(([command]) => command)).toEqual([
+    "list_models",
+    "retry_local_save",
+    "bootstrap",
+  ]);
+  expect(page.get(".image-task-status").text()).toContain("1/1");
+  expect(page.get(".task-header").text()).toContain("本地结果已保存");
+  expect(page.findAll(".result-card")).toHaveLength(1);
+  store.openImageTask(recent.id);
+  await flushPromises();
+  expect(store.imagePreviewTask?.id).toBe(recent.id);
+  store.acceptState(bootstrap("unrelated-actor", 3));
+  store.openImageTask(old.id);
+  expect(store.imagePreviewTask).toBeNull();
+  page.unmount();
+});

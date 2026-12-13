@@ -19,6 +19,7 @@ use url::Url;
 use wire::{Answer, RecordType};
 
 const QUERY_TIMEOUT: Duration = Duration::from_millis(2500);
+const BACKUP_DELAY: Duration = Duration::from_millis(200);
 const MAX_RESPONSE: usize = 65_535;
 const MAX_CACHE_ENTRIES: usize = 256;
 const MAX_CACHE_TTL: u32 = 300;
@@ -27,8 +28,12 @@ const MAX_CACHE_TTL: u32 = 300;
 pub(crate) struct TrustedDns(Arc<Resolver>);
 struct Resolver {
     upstreams: Vec<Upstream>,
-    cache: Mutex<HashMap<(String, RecordType), CachedAnswer>>,
+    cache: Mutex<HashMap<CacheKey, CachedAnswer>>,
+    pending: Mutex<HashMap<CacheKey, PendingLookup>>,
 }
+type CacheKey = (String, RecordType);
+type FamilyResult = Result<Vec<IpAddr>, DnsError>;
+type PendingLookup = tokio::sync::watch::Receiver<Option<FamilyResult>>;
 struct CachedAnswer {
     addresses: Vec<IpAddr>,
     expires: Instant,
@@ -180,6 +185,7 @@ impl TrustedDns {
         Self(Arc::new(Resolver {
             upstreams,
             cache: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -188,35 +194,79 @@ impl TrustedDns {
         Self::with_upstreams(Vec::new())
     }
 
-    async fn family(&self, host: &str, kind: RecordType) -> Result<Vec<IpAddr>, DnsError> {
+    async fn family(&self, host: &str, kind: RecordType) -> FamilyResult {
         let key = (host.to_owned(), kind);
-        if let Some(hit) = self
-            .0
-            .cache
-            .lock()
-            .map_err(|_| DnsError)?
-            .get(&key)
-            .filter(|hit| hit.expires > Instant::now())
-        {
-            return Ok(hit.addresses.clone());
+        let mut ready = {
+            let mut pending = self.0.pending.lock().map_err(|_| DnsError)?;
+            if let Some(hit) = self
+                .0
+                .cache
+                .lock()
+                .map_err(|_| DnsError)?
+                .get(&key)
+                .filter(|hit| hit.expires > Instant::now())
+            {
+                return Ok(hit.addresses.clone());
+            }
+            if let Some(ready) = pending.get(&key) {
+                ready.clone()
+            } else {
+                let (done, ready) = tokio::sync::watch::channel(None);
+                pending.insert(key.clone(), ready.clone());
+                let this = self.clone();
+                // A caller timing out must not cancel the shared lookup or
+                // prevent another address family from warming the cache.
+                tokio::spawn(async move {
+                    let result = this.query_family(&key.0, key.1).await;
+                    if let Ok(mut pending) = this.0.pending.lock() {
+                        pending.remove(&key);
+                    }
+                    done.send_replace(Some(result));
+                });
+                ready
+            }
+        };
+        loop {
+            if let Some(result) = ready.borrow_and_update().clone() {
+                return result;
+            }
+            ready.changed().await.map_err(|_| DnsError)?;
         }
-        for upstream in &self.0.upstreams {
-            let started = Instant::now();
-            let Ok(answer) = upstream.query(host, kind).await else {
+    }
+
+    async fn query_family(&self, host: &str, kind: RecordType) -> FamilyResult {
+        let key = (host.to_owned(), kind);
+        let mut queries = self
+            .0
+            .upstreams
+            .iter()
+            .enumerate()
+            .map(|(index, upstream)| async move {
+                if index > 0 {
+                    tokio::time::sleep(BACKUP_DELAY * index as u32).await;
+                }
+                let started = Instant::now();
+                upstream
+                    .query(host, kind)
+                    .await
+                    .map(|answer| (started, answer))
+            })
+            .collect::<futures_util::stream::FuturesUnordered<_>>();
+        while let Some(result) = queries.next().await {
+            let Ok((started, answer)) = result else {
                 continue;
             };
             let expires = started + Duration::from_secs(u64::from(answer.ttl));
             if expires > Instant::now() {
                 let mut cache = self.0.cache.lock().map_err(|_| DnsError)?;
                 cache.retain(|_, entry| entry.expires > Instant::now());
-                if cache.len() >= MAX_CACHE_ENTRIES {
-                    if let Some(oldest) = cache
+                if cache.len() >= MAX_CACHE_ENTRIES
+                    && let Some(oldest) = cache
                         .iter()
                         .min_by_key(|(_, entry)| entry.expires)
                         .map(|(key, _)| key.clone())
-                    {
-                        cache.remove(&oldest);
-                    }
+                {
+                    cache.remove(&oldest);
                 }
                 cache.insert(
                     key,
@@ -235,6 +285,8 @@ impl TrustedDns {
 
     async fn lookup(&self, host: &str) -> Result<Vec<SocketAddr>, DnsError> {
         let host = wire::hostname(host).map_err(|_| DnsError)?;
+        // Keep both families for the connector's IPv6/IPv4 fallback. A fast
+        // DNS reply alone does not prove that family's route is reachable.
         let (v4, v6) = tokio::join!(
             self.family(&host, RecordType::A),
             self.family(&host, RecordType::Aaaa)

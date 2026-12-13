@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-release-image-inputs"
+description = "Enables the release_image_inputs command without any pre-configured scope."
+commands.allow = ["release_image_inputs"]
+
+[[permission]]
+identifier = "deny-release-image-inputs"
+description = "Denies the release_image_inputs command without any pre-configured scope."
+commands.deny = ["release_image_inputs"]

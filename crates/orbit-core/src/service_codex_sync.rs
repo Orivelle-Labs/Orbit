@@ -9,57 +9,70 @@ impl Service {
         let Ok(_serial) = serial.try_lock() else {
             return Ok(());
         };
-        let Some(id) = self.store.meta("active_connection")? else {
+        let Some(record) = self.active_record()? else {
             return Ok(());
         };
-        let record = self.record(&id)?;
-        if record.session_status != "authenticated" || record.view.node_id.is_none() {
+        let id = &record.view.id;
+        if record.session_status != "authenticated"
+            || record.view.node_id.is_none()
+            || !self.paths.writes_authorized
+            || !self
+                .store
+                .list::<Journal>("journal", Some(&record.view.account_id))?
+                .iter()
+                .any(|journal| {
+                    journal.client == ClientKind::Codex
+                        && journal.purpose == JournalPurpose::Switch
+                        && journal.phase == "committed"
+                        && journal.installation.id == record.installation_id
+                        && journal.installation.origin == record.view.panel_origin
+                })
+        {
             return Ok(());
         }
         let result: Result<()> = async {
-            self.refresh_account_cache(&id, false).await?;
-            self.list_models(&id).await?;
+            self.refresh_account_cache(id, false).await?;
+            self.refresh_bound_models(id).await?;
             Ok(())
         }
         .await;
         if let Err(error) = &result {
             self.note_catalog_sync("blocked", 0, Some(error.code.clone()));
+            self.changed();
         }
         result
     }
 
     fn note_catalog_sync(&self, state: &str, count: usize, error: Option<String>) {
-        if let Ok(mut clients) = self.clients.lock() {
-            if let Some(client) = clients
+        if let Ok(mut clients) = self.clients.lock()
+            && let Some(client) = clients
                 .iter_mut()
                 .find(|client| client.client == ClientKind::Codex)
-            {
-                client.catalog_sync = Some(CatalogSyncView {
-                    state: state.into(),
-                    checked_at: chrono::Utc::now().to_rfc3339(),
-                    model_count: count,
-                    error,
-                });
-                // A verified no-op also upgrades receipts from clients predating field ownership.
-                if state == "updated"
-                    || (state == "current" && client.codex_route_revision.is_none())
-                {
-                    client.configuration_state = "saved".into();
-                    let revision =
-                        codex_file_revisions(&self.paths.codex_config, &self.paths.codex_catalog())
-                            .unwrap_or_default();
-                    client.configuration_revision = revision.files;
-                    client.codex_route_revision = revision.route;
-                    client.loaded_state = "restart_required".into();
-                    client.loaded_evidence = None;
-                    client.connection_evidence = None;
-                    client.connection_state = "not_tested".into();
-                }
-                let _ = self.store.put("client-state", "codex", "local", client);
+        {
+            client.catalog_sync = Some(CatalogSyncView {
+                state: state.into(),
+                checked_at: chrono::Utc::now().to_rfc3339(),
+                model_count: count,
+                error,
+            });
+            // A verified no-op also upgrades receipts from clients predating field ownership.
+            if state == "updated" || (state == "current" && client.codex_route_revision.is_none()) {
+                client.configuration_state = "saved".into();
+                let revision =
+                    codex_file_revisions(&self.paths.codex_config, &self.paths.codex_catalog())
+                        .unwrap_or_default();
+                client.configuration_revision = revision.files;
+                client.codex_route_revision = revision.route;
+                client.loaded_state = "restart_required".into();
+                client.loaded_evidence = None;
+                client.connection_evidence = None;
+                client.connection_state = "not_tested".into();
             }
+            let _ = self.store.put("client-state", "codex", "local", client);
         }
         let _ = self.refresh_client_activations();
-        self.changed();
+        // The native sync publishes the catalog and this receipt together. A failed
+        // background fetch publishes explicitly in synchronize_models above.
     }
 
     pub(super) fn sync_codex_models_if_bound(&self, id: &str) {
@@ -161,7 +174,13 @@ impl Service {
             self.vault.as_ref(),
             chrono::Utc::now().timestamp(),
         )?;
-        let planned = match self.plan_codex(&record, &cache, &previous.default_alias) {
+        let before = read_file(&self.paths.codex_config)?;
+        let preferences = crate::codex_config::document(before.as_deref())?;
+        let selected = preferences
+            .get("model")
+            .and_then(toml_edit::Item::as_str)
+            .unwrap_or(&previous.default_alias);
+        let planned = match self.plan_codex(&record, &cache, selected) {
             Ok(planned) => planned,
             Err(error)
                 if matches!(
@@ -181,8 +200,7 @@ impl Service {
             .configuration_target
             .as_ref()
             .ok_or_else(|| fail("codex_configuration_target_unverified"))?;
-        let context = self.freeze_codex(&record, &cache, &planned, target)?;
-        let before = read_file(&self.paths.codex_config)?;
+        let mut context = self.freeze_codex(&record, &cache, &planned, target)?;
         let config = codex_catalog_patch(
             before.as_deref(),
             &previous.edge_base_url,
@@ -192,6 +210,16 @@ impl Service {
             &self.paths.codex_catalog(),
             planned.default_reasoning_effort(),
         )?;
+        let config = crate::codex_config::preserve_preferences(
+            before.as_deref(),
+            &config,
+            planned.catalog().bytes(),
+        )?;
+        let preferences = crate::codex_config::document(Some(&config))?;
+        context.default_reasoning_effort = preferences
+            .get("model_reasoning_effort")
+            .and_then(toml_edit::Item::as_str)
+            .map(str::to_owned);
         let files = vec![
             FileChange {
                 path: self.paths.codex_catalog().display().to_string(),

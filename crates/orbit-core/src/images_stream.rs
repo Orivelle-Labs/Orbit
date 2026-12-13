@@ -33,6 +33,7 @@ pub struct ImageStream {
     total: u64,
     expected: usize,
     partials: u8,
+    preview_groups: usize,
     next: u8,
     prefix: &'static str,
     completed: Vec<Value>,
@@ -49,6 +50,7 @@ impl ImageStream {
             total: 0,
             expected: parameters.n.unwrap_or(1) as usize,
             partials: parameters.partial_images.unwrap_or(0),
+            preview_groups: 0,
             next: 0,
             prefix: if edit {
                 "image_edit"
@@ -83,24 +85,24 @@ impl ImageStream {
                 if let Some(preview) = self.dispatch()? {
                     out.push(preview);
                 }
-            } else if !line.starts_with(b":") {
-                if let Some(split) = line.iter().position(|c| *c == b':') {
-                    let key = &line[..split];
-                    let value = line[split + 1..]
-                        .strip_prefix(b" ")
-                        .unwrap_or(&line[split + 1..]);
-                    if key == b"event" {
-                        if !self.name.is_empty() {
-                            return Err(fail("invalid_image_response"));
-                        }
-                        self.name = String::from_utf8(value.to_vec())
-                            .map_err(|_| fail("invalid_image_response"))?;
-                    } else if key == b"data" {
-                        if !self.data.is_empty() {
-                            self.data.push(b'\n');
-                        }
-                        self.data.extend_from_slice(value);
+            } else if !line.starts_with(b":")
+                && let Some(split) = line.iter().position(|c| *c == b':')
+            {
+                let key = &line[..split];
+                let value = line[split + 1..]
+                    .strip_prefix(b" ")
+                    .unwrap_or(&line[split + 1..]);
+                if key == b"event" {
+                    if !self.name.is_empty() {
+                        return Err(fail("invalid_image_response"));
                     }
+                    self.name = String::from_utf8(value.to_vec())
+                        .map_err(|_| fail("invalid_image_response"))?;
+                } else if key == b"data" {
+                    if !self.data.is_empty() {
+                        self.data.push(b'\n');
+                    }
+                    self.data.extend_from_slice(value);
                 }
             }
             start = end + 1;
@@ -128,10 +130,10 @@ impl ImageStream {
         if self.done || self.completed.len() >= self.expected {
             return Err(fail("invalid_image_response"));
         }
-        if let Ok(value) = serde_json::from_slice::<Value>(&data) {
-            if name == "error" || value.get("error").is_some() {
-                return Err(crate::images::generation_failure(502, &data));
-            }
+        if let Ok(value) = serde_json::from_slice::<Value>(&data)
+            && (name == "error" || value.get("error").is_some())
+        {
+            return Err(crate::images::generation_failure(502, &data));
         }
         let event: Event =
             serde_json::from_slice(&data).map_err(|_| fail("invalid_image_response"))?;
@@ -146,7 +148,21 @@ impl ImageStream {
             let index = event
                 .partial_image_index
                 .ok_or_else(|| fail("invalid_image_response"))?;
-            if index != self.next || index >= self.partials {
+            if index >= self.partials {
+                return Err(fail("invalid_image_response"));
+            }
+            if index == 0 {
+                // Edge stages the complete result set before publishing final
+                // frames. Previews for the next image can therefore precede
+                // the previous image's terminal. Each group still starts at
+                // zero, stays ordered and consumes one declared image slot.
+                if self.preview_groups >= self.expected {
+                    return Err(fail("invalid_image_response"));
+                }
+                self.preview_groups += 1;
+                self.next = 0;
+            }
+            if index != self.next {
                 return Err(fail("invalid_image_response"));
             }
             self.next += 1;
@@ -249,6 +265,99 @@ mod tests {
         assert_eq!(value["data"].as_array().unwrap().len(), 1);
         assert!(!String::from_utf8_lossy(&result).contains("private"));
     }
+    #[test]
+    fn multiple_image_previews_accept_terminals_staged_by_the_edge() {
+        for staged in [true, false] {
+            let mut reader = ImageStream::new(
+                &ImageParameters {
+                    n: Some(2),
+                    stream: Some(true),
+                    partial_images: Some(1),
+                    ..Default::default()
+                },
+                false,
+            );
+            let partial = frame("partial_image", true);
+            let complete = frame("completed", false);
+            let frames = if staged {
+                [&partial, &partial, &complete, &complete]
+            } else {
+                [&partial, &complete, &partial, &complete]
+            };
+            let mut previews = vec![];
+            for bytes in frames {
+                for chunk in bytes.chunks(11) {
+                    previews.extend(reader.push(chunk).unwrap());
+                }
+            }
+            assert_eq!(previews.len(), 2);
+            assert!(previews.iter().all(|preview| preview.index == 0));
+            let result: Value = serde_json::from_slice(&reader.finish().unwrap()).unwrap();
+            assert_eq!(result["data"].as_array().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn preview_groups_keep_count_order_and_final_result_bounds() {
+        for count in [1, 2] {
+            let mut reader = ImageStream::new(
+                &ImageParameters {
+                    n: Some(count),
+                    stream: Some(true),
+                    partial_images: Some(1),
+                    ..Default::default()
+                },
+                false,
+            );
+            for _ in 0..count {
+                reader.push(&frame("partial_image", true)).unwrap();
+            }
+            assert!(reader.push(&frame("partial_image", true)).is_err());
+        }
+        let partial = |index| {
+            let event = json!({"type":"image_generation.partial_image","created_at":1,
+                "b64_json":"eA==","partial_image_index":index});
+            format!("event: image_generation.partial_image\ndata: {event}\n\n").into_bytes()
+        };
+        for invalid_first_index in [1, 2] {
+            let mut reader = ImageStream::new(
+                &ImageParameters {
+                    n: Some(2),
+                    partial_images: Some(2),
+                    ..Default::default()
+                },
+                false,
+            );
+            assert!(reader.push(&partial(invalid_first_index)).is_err());
+        }
+        let mut reader = ImageStream::new(
+            &ImageParameters {
+                n: Some(2),
+                partial_images: Some(2),
+                ..Default::default()
+            },
+            false,
+        );
+        reader.push(&partial(0)).unwrap();
+        reader.push(&partial(1)).unwrap();
+        assert!(reader.push(&partial(1)).is_err());
+        let mut missing = ImageStream::new(
+            &ImageParameters {
+                n: Some(2),
+                partial_images: Some(1),
+                ..Default::default()
+            },
+            false,
+        );
+        missing.push(&partial(0)).unwrap();
+        missing.push(&partial(0)).unwrap();
+        missing.push(&frame("completed", false)).unwrap();
+        assert!(
+            missing.finish().is_err(),
+            "previews do not complete a missing result"
+        );
+    }
+
     #[test]
     fn mismatched_or_duplicate_terminals_cannot_become_saved_images() {
         let mut duplicate = ImageStream::new(&ImageParameters::default(), false);

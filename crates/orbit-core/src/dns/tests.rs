@@ -335,8 +335,86 @@ async fn slow_upstream_has_a_bounded_deadline_and_uses_backup() {
     let dns = TrustedDns::with_upstreams(vec![primary.upstream(), backup.upstream()]);
     let started = Instant::now();
     assert_eq!(dns.lookup("localhost").await.unwrap().len(), 2);
-    assert!(started.elapsed() < Duration::from_secs(8));
+    assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(backup.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn concurrent_cold_lookups_share_queries_and_then_use_the_cache() {
+    let peer = Peer::start("delayed");
+    let dns = TrustedDns::with_upstreams(vec![peer.upstream()]);
+    let mut callers = Vec::new();
+    for _ in 0..24 {
+        let dns = dns.clone();
+        callers.push(tokio::spawn(async move { dns.lookup("localhost").await }));
+    }
+    for caller in callers {
+        assert_eq!(caller.await.unwrap().unwrap().len(), 2);
+    }
+    assert_eq!(peer.requests().len(), 2, "one query per address family");
+    dns.lookup("localhost").await.unwrap();
+    assert_eq!(peer.requests().len(), 2, "subsequent lookups use the cache");
+    assert!(dns.0.pending.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_stalled_address_family_uses_the_backup_without_losing_either_family() {
+    let primary = Peer::start("v6-slow");
+    let backup = Peer::start("answer");
+    let dns = TrustedDns::with_upstreams(vec![primary.upstream(), backup.upstream()]);
+    let started = Instant::now();
+    assert_eq!(dns.lookup("localhost").await.unwrap().len(), 2);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    dns.lookup("localhost").await.unwrap();
+    assert_eq!(primary.requests().len(), 2);
+    assert_eq!(backup.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn delayed_ipv4_remains_available_when_fast_ipv6_cannot_connect() {
+    let peer = Peer::start("v4-delayed");
+    let client = Client::builder()
+        .dns_resolver(TrustedDns::with_upstreams(vec![peer.upstream()]))
+        .tls_certs_only([Peer::ca()])
+        .no_proxy()
+        .retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let response = client
+        .get(format!("https://origin.orbit.test:{}/business", peer.port))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        peer.requests()
+            .iter()
+            .filter(|request| request["path"] == "/business")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_caller_does_not_cancel_the_shared_lookup_or_cache_fill() {
+    let peer = Peer::start("delayed");
+    let dns = TrustedDns::with_upstreams(vec![peer.upstream()]);
+    let worker = {
+        let dns = dns.clone();
+        tokio::spawn(async move { dns.lookup("localhost").await })
+    };
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while peer.requests().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    worker.abort();
+    assert_eq!(dns.lookup("localhost").await.unwrap().len(), 2);
+    assert_eq!(peer.requests().len(), 2);
+    assert_eq!(dns.0.cache.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

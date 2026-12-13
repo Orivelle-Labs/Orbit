@@ -47,6 +47,7 @@ export function publicFailure(error: unknown): OrbitError {
     orbit_delivery_unusable: "keys.errorDelivery",
     orbit_credential_unavailable: "keys.errorUnavailable",
     invalid_image_title: "images.invalidTitle",
+    image_input_limit_exceeded: "images.inputLimit",
   };
   const parameters = Array.isArray(value?.unsupported_parameters)
     ? [
@@ -117,23 +118,35 @@ export async function subscribeOpenSettings(
   return listen("orbit://open-settings", callback);
 }
 export async function subscribeOpenPage(
-  callback: (path: string) => void,
+  callback: (path: string, imageTaskId?: string) => void,
 ): Promise<() => void> {
   if (!isTauri()) return () => undefined;
-  return listen<string>("orbit://open-page", (event) => {
-    if (
-      [
-        "/",
-        "/settings",
-        "/usage",
-        "/images",
-        "/access",
-        "/access#client-codex",
-        "/access#client-claude",
-      ].includes(event.payload)
-    )
-      callback(event.payload);
-  });
+  return listen<string | { image_task_id: string }>(
+    "orbit://open-page",
+    (event) => {
+      if (typeof event.payload !== "string") {
+        const id = event.payload?.image_task_id;
+        if (
+          typeof id === "string" &&
+          /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)
+        )
+          callback("/images", id);
+        return;
+      }
+      if (
+        [
+          "/",
+          "/settings",
+          "/usage",
+          "/images",
+          "/access",
+          "/access#client-codex",
+          "/access#client-claude",
+        ].includes(event.payload)
+      )
+        callback(event.payload);
+    },
+  );
 }
 export async function subscribeMenubarOpened(
   callback: () => void,

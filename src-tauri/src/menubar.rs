@@ -85,6 +85,7 @@ pub(crate) enum Control {
     Hide {},
     Resize { height: f64 },
     Open { destination: Destination },
+    OpenImageTask { task_id: String },
     Menu {},
 }
 
@@ -436,6 +437,17 @@ pub(crate) fn menubar_control(
                 .ok_or_else(|| fail("operation_failed"))?
                 .emit("orbit://open-page", destination.path())
         }
+        Control::OpenImageTask { task_id } => {
+            orbit_core::identity::validate_uuid(&task_id)?;
+            hide(&app);
+            desktop::open_main(&app);
+            app.get_webview_window("main")
+                .ok_or_else(|| fail("operation_failed"))?
+                .emit(
+                    "orbit://open-page",
+                    serde_json::json!({"image_task_id": task_id}),
+                )
+        }
         Control::Menu {} => {
             let items = app.state::<desktop::TrayMenu>();
             let menu = tauri::menu::Menu::with_items(&app, &[&items.settings, &items.quit])
@@ -470,5 +482,14 @@ mod tests {
         assert!(
             serde_json::from_str::<Control>(r#"{"action":"ready","path":"/tmp/other"}"#).is_err()
         );
+        assert!(
+            serde_json::from_str::<Control>(
+                r#"{"action":"open_image_task","task_id":"22c36834-49a9-4ade-8fd5-d36dd3610b76"}"#
+            )
+            .is_ok()
+        );
+        assert!(serde_json::from_str::<Control>(
+            r#"{"action":"open_image_task","task_id":"22c36834-49a9-4ade-8fd5-d36dd3610b76","path":"/settings"}"#
+        ).is_err());
     }
 }

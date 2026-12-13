@@ -103,6 +103,7 @@ it("keeps the original monotonic expiry when the clock rewinds during a live cac
 
 it("deducts monotonic IPC duration even when wall time rewinds before a native event and reply", async () => {
   const store = useOrbitStore();
+  store.observeData("packages");
   const start = Date.now();
   let resolve!: (value: ReturnType<typeof snapshot>) => void;
   const pending = new Promise<ReturnType<typeof snapshot>>((done) => {
@@ -140,6 +141,7 @@ it("does not revive an older binding from another connection cache after revisio
 });
 it("deducts the whole IPC wait even when a native state event arrives before the invoke response", async () => {
   const store = useOrbitStore();
+  store.observeData("packages");
   let resolve!: (value: ReturnType<typeof snapshot>) => void;
   const pending = new Promise<ReturnType<typeof snapshot>>((done) => {
     resolve = done;
@@ -160,16 +162,25 @@ it("deducts the whole IPC wait even when a native state event arrives before the
   await flushPromises();
   expect(store.sessionPackages[0]!.state).toBe("unknown");
 });
-it("revalidates a valid empty snapshot so a subsequent Panel Key binding can be discovered", async () => {
+it("keeps an empty snapshot idle and discovers a later Panel binding on visible demand", async () => {
   const store = useOrbitStore();
   const value = snapshot(1, 1, Date.now());
   value.session.account!.session_packages = [];
   store.acceptState(value);
   await flushPromises();
-  await vi.advanceTimersByTimeAsync(30_000);
-  expect(
-    bridge.call.mock.calls.some(([command]) => command === "refresh_account"),
-  ).toBe(true);
+  const reads = () =>
+    bridge.call.mock.calls.filter(([command]) => command === "refresh_account");
+  store.observeData("packages");
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(reads()).toHaveLength(0);
+  bridge.call.mockImplementation(async (command) =>
+    command === "refresh_account" ? snapshot(2, 2, Date.now()) : [],
+  );
+  window.dispatchEvent(new Event("focus"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await flushPromises();
+  expect(reads()).toHaveLength(1);
+  expect(store.sessionPackages[0]!.order_id).toBe("order-2");
 });
 
 it("does not restore older quota from another connection even when its binding revision is unchanged", async () => {
@@ -302,4 +313,34 @@ it("recovers an initially redacted unavailable shared order after explicit autho
   expect(store.sessionPackages[0]!.binding_revision).toBe(2);
   expect(store.sessionPackages[0]!.order_id).toBe("order-2");
   expect(store.sessionPackages[0]!.state).toBe("active");
+});
+
+it("expires nonempty snapshots without background polling and only refreshes while needed", async () => {
+  const store = useOrbitStore();
+  const reads = () =>
+    bridge.call.mock.calls.filter(([command]) => command === "refresh_account");
+  let revision = 1;
+  bridge.call.mockImplementation(async (command) =>
+    command === "refresh_account" ? snapshot(++revision, 1, Date.now()) : [],
+  );
+  store.acceptState(snapshot(1, 1, Date.now(), 1000));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
+  expect(reads()).toHaveLength(0);
+  const stop = store.observeData("packages");
+  await flushPromises();
+  expect(reads()).toHaveLength(1);
+  expect(store.sessionPackages[0]!.state).toBe("active");
+  window.dispatchEvent(new Event("blur"));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(store.sessionPackages[0]!.state).toBe("unknown");
+  expect(reads()).toHaveLength(1);
+  window.dispatchEvent(new Event("focus"));
+  window.dispatchEvent(new Event("online"));
+  await flushPromises();
+  expect(reads()).toHaveLength(2);
+  expect(reads()[1]![1]).not.toHaveProperty("reconcile_images");
+  stop();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(reads()).toHaveLength(2);
 });

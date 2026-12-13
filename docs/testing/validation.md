@@ -16,11 +16,26 @@
 
 当前价格过期与恢复由 [fake-timer 状态测试](../../tests/unit/pricing-freshness.test.ts)和 [原生目录/缓存测试](../../crates/orbit-core/src/service/tests/pricing_freshness.rs)覆盖，包括活动边界、改价/下架、迟到和零预算响应、断线、作用域切换及显式只读缓存。这些测试使用合成价格，不代表真实付费上游。
 
+用量页的[会话缓存测试](../../tests/unit/usage-session.test.ts)与[页面测试](../../tests/unit/usage.test.ts)核对请求次数、期限、分页和账户隔离；
+[导航流程](../../tests/e2e/usage-cache.spec.ts)验证返回页面保留查询且复用数据，显式刷新继续发起读取。
+[加载动画](../../tests/e2e/usage-loading.spec.ts)在 Chromium 中核对实际旋转及减少动态效果设置，不以 class 存在代替动画运行。
+
 场次只读投影由[原生映射测试](../../crates/orbit-core/src/service_session_packages.rs)、
 [状态与组件测试](../../tests/unit/session-packages.test.ts)及[独立回归](../../tests/unit/session-package-regressions.test.ts)
 覆盖：空快照发现首次绑定、到期先失效、失败重试、跨连接旧额度、Panel/账户隔离、
 共享撤销后恢复，以及账户刷新、确认接入、Key 管理/核对的 IPC 耗时与先到状态事件。
 这些合成投影和时钟测试不代替真实桌面及付费上游执行。
+
+2026-12-13 的[本轮上线前检查](evidence/launch-check.json)绑定正式 `v1.0.18` 到候选的源码与本地证据。
+多图预览现在接受 Edge 为保护完整结果而暂存最终帧的既有流序；预览组仍受请求张数和组内索引约束，
+最终帧、响应字节上限、严格像素解码和禁止重发生成的保护保持。正式 `v1.0.18` 的消费者有同一预览缺陷，
+使用多图预览流需要升级修复后的 Orbit；这不是旧 Orbit 的成功兼容回执。修复不改变本地持久化格式。
+平台和组件的通过、失败、未跑以及合成替换边界分别记在回执中，不把 Linux 编译尝试或浏览器 IPC 当作原生 Windows 验收。
+
+2026-12-13 的运行状态、配置偏好、API Key 绑定与安装语言修复完成了 Rust 全量回归（451 通过、11 ignored），
+随后 profile 继承补修的 9 条纯配置用例通过；相关前端 69 条、Chromium 11 条通过，格式、Clippy、ESLint、类型与构建检查通过。
+Rust 使用已有的 1.98.0。安装语言使用锁定 Tauri CLI 2.12.2 schema，并在 lab 的 NSIS 3.09 完成真实预处理与编译，未执行夹具 EXE。
+锁定 Rust 1.97.1、正式 NSIS 3.11、Windows 进程 API 及真实安装/升级/卸载界面未在本轮验收。
 
 2026-11-29 场次改动的前端完整检查通过 221 项测试并完成生产构建；原生检查实际使用
 本机已有 Rust 1.98.0，仓库锁定仍为 1.97.1。本轮没有运行锁定的 1.97.1，也没有重新

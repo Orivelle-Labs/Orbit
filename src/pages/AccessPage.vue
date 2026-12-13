@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onScopeDispose,
+  onUnmounted,
+  ref,
+  watch,
+} from "vue";
 import { useRoute } from "vue-router";
 import { useApiKeysStore } from "../stores/api-keys";
 import { useOrbitStore } from "../stores/orbit";
@@ -24,6 +32,7 @@ import OrbitSelect from "../components/OrbitSelect.vue";
 import OrbitIcon from "../components/OrbitIcon.vue";
 import { useNodeLatency } from "../composables/useNodeLatency";
 const store = useOrbitStore();
+onScopeDispose(store.observeData("catalog"));
 const apiKeys = useApiKeysStore();
 const route = useRoute();
 const updatingClient = ref<ClientKind | null>(null);

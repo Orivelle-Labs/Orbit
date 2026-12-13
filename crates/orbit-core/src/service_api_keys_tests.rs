@@ -127,6 +127,390 @@ fn binding(service: &Service, record: &ConnectionRecord) -> HelperBinding {
     binding
 }
 
+fn assert_legacy_api_key_binding_projection(client: ClientKind) {
+    let fixture = super::super::tests::policy_fixture(client);
+    let preview = fixture
+        .service
+        .preview_client_config(
+            &fixture.record.view.id,
+            fixture.record.view.revision,
+            client,
+            &fixture.model,
+        )
+        .unwrap();
+    fixture
+        .service
+        .apply_client_config(&preview.id, true, false)
+        .unwrap();
+    let record = fixture.service.record(&fixture.record.view.id).unwrap();
+    assert!(
+        fixture
+            .service
+            .store
+            .list::<HelperBinding>("binding", None)
+            .unwrap()
+            .iter()
+            .any(|binding| binding.enabled && binding.client == client)
+    );
+    for retire_backups in [false, true] {
+        if retire_backups {
+            fixture
+                .service
+                .store
+                .retire_configuration_backups()
+                .unwrap();
+        }
+        fixture.vault.calls.store(0, Ordering::SeqCst);
+        let bindings = fixture.service.api_key_bindings(&record).unwrap();
+        assert_eq!(fixture.vault.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(bindings.len(), 1, "retired backups: {retire_backups}");
+        assert_eq!(bindings[0].client, client);
+        assert_eq!(bindings[0].api_key_id, record.api_key_id);
+        assert!(bindings[0].current);
+    }
+}
+
+#[test]
+fn api_key_binding_projection_keeps_legacy_codex_after_backup_retirement() {
+    assert_legacy_api_key_binding_projection(ClientKind::Codex);
+}
+
+#[test]
+fn api_key_binding_projection_keeps_legacy_claude_after_backup_retirement() {
+    assert_legacy_api_key_binding_projection(ClientKind::Claude);
+}
+
+fn configure_binding(service: &Service, binding: &HelperBinding) {
+    match binding.client {
+        ClientKind::Codex => {
+            let bytes = codex_catalog_patch(
+                None,
+                "https://edge.example.test/v1",
+                "synthetic-model",
+                &service.paths.helper,
+                &binding.id,
+                &service.paths.codex_catalog(),
+                None,
+            )
+            .unwrap();
+            std::fs::write(&service.paths.codex_config, bytes).unwrap();
+        }
+        ClientKind::Claude => {
+            let root = service.paths.claude_library.parent().unwrap();
+            let profile_id = uuid();
+            let compiled = crate::claude_config::compile(&crate::claude_config::LibraryPlan {
+                app_version: crate::claude_config::SUPPORTED_APP_VERSION,
+                source_member_sha256: crate::claude_config::SOURCE_MEMBER_SHA256,
+                user_root: root,
+                profile_id: &profile_id,
+                gateway_base_url: "https://claude.example.test/v1",
+                helper: &service.paths.helper,
+                binding_id: &binding.id,
+                model_id: "claude-sonnet-5",
+                mapping: None,
+                profile_before: None,
+                metadata_before: None,
+                main_before: None,
+                active_profile: None,
+            })
+            .unwrap();
+            for file in compiled.into_files() {
+                std::fs::create_dir_all(Path::new(&file.path).parent().unwrap()).unwrap();
+                std::fs::write(&file.path, file.after.as_ref().unwrap()).unwrap();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn api_key_binding_projection_keeps_clients_independent_when_switching_the_default_key() {
+    let (_dir, service, vault, record, _) = super::super::tests::setup();
+    let mut paths = service.paths.clone();
+    paths.claude_library = paths
+        .claude_library
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("Claude-3p/configLibrary");
+    let service = Service::new(service.store.clone(), vault, paths).unwrap();
+    let a = key('A', false);
+    let b = key('B', false);
+    profile(&service, &record, &[a.clone(), b.clone()]);
+    selection_transport(&service, vec![a.clone()]);
+    service
+        .select_api_key(&reference(&record, &a))
+        .await
+        .unwrap();
+    let first = service.record(&record.view.id).unwrap();
+    let codex = binding(&service, &first);
+    configure_binding(&service, &codex);
+    selection_transport(&service, vec![a.clone(), b.clone()]);
+    service
+        .select_api_key(&reference(&first, &b))
+        .await
+        .unwrap();
+    let second = service.record(&record.view.id).unwrap();
+    let mut claude = binding(&service, &second);
+    claude.client = ClientKind::Claude;
+    service
+        .store
+        .put("binding", &claude.id, &claude.account_id, &claude)
+        .unwrap();
+    configure_binding(&service, &claude);
+    let codex_bytes = std::fs::read(&service.paths.codex_config).unwrap();
+    let claude_bytes = std::fs::read(service.paths.claude_library.join("_meta.json")).unwrap();
+    let bindings = service.api_key_bindings(&second).unwrap();
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(bindings[0].api_key_id.as_ref(), Some(&a.id));
+    assert_eq!(bindings[1].api_key_id.as_ref(), Some(&b.id));
+    assert!(!bindings[0].current && bindings[1].current);
+    let requests = Arc::new(AtomicU64::new(0));
+    let observed = requests.clone();
+    service.http.scripted(Arc::new(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Err(fail("network_unavailable")) })
+    }));
+    service
+        .select_api_key(&reference(&second, &a))
+        .await
+        .unwrap();
+    let third = service.record(&record.view.id).unwrap();
+    let bindings = service.api_key_bindings(&third).unwrap();
+    assert_eq!(bindings[0].api_key_id.as_ref(), Some(&a.id));
+    assert_eq!(bindings[1].api_key_id.as_ref(), Some(&b.id));
+    assert!(bindings[0].current && !bindings[1].current);
+    assert_eq!(requests.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        std::fs::read(&service.paths.codex_config).unwrap(),
+        codex_bytes
+    );
+    assert_eq!(
+        std::fs::read(service.paths.claude_library.join("_meta.json")).unwrap(),
+        claude_bytes
+    );
+}
+
+#[test]
+fn api_key_binding_projection_drops_restored_sources() {
+    for client in [ClientKind::Codex, ClientKind::Claude] {
+        let fixture = super::super::tests::policy_fixture(client);
+        let preview = fixture
+            .service
+            .preview_client_config(
+                &fixture.record.view.id,
+                fixture.record.view.revision,
+                client,
+                &fixture.model,
+            )
+            .unwrap();
+        fixture
+            .service
+            .apply_client_config(&preview.id, true, false)
+            .unwrap();
+        let source = fixture
+            .service
+            .store
+            .list::<Journal>("journal", None)
+            .unwrap()
+            .into_iter()
+            .find(|journal| journal.phase == "committed" && journal.client == client)
+            .unwrap();
+        super::super::tests::mark_switch_snapshot(&fixture.service, &source.id);
+        let restore = fixture.service.preview_restore(&source.id).unwrap();
+        fixture
+            .service
+            .apply_client_config(&restore.id, true, true)
+            .unwrap();
+        let record = fixture.service.record(&fixture.record.view.id).unwrap();
+        assert!(
+            fixture
+                .service
+                .api_key_bindings(&record)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn api_key_binding_projection_rejects_disabled_foreign_and_stale_grants() {
+    let fixture = super::super::tests::policy_fixture(ClientKind::Codex);
+    let preview = fixture
+        .service
+        .preview_client_config(
+            &fixture.record.view.id,
+            fixture.record.view.revision,
+            ClientKind::Codex,
+            &fixture.model,
+        )
+        .unwrap();
+    fixture
+        .service
+        .apply_client_config(&preview.id, true, false)
+        .unwrap();
+    let record = fixture.service.record(&fixture.record.view.id).unwrap();
+    let original = fixture
+        .service
+        .store
+        .list::<HelperBinding>("binding", None)
+        .unwrap()
+        .into_iter()
+        .find(|binding| binding.enabled)
+        .unwrap();
+    for mode in [
+        "disabled",
+        "actor",
+        "origin",
+        "installation",
+        "epoch",
+        "expired",
+    ] {
+        let mut grant = original.clone();
+        match mode {
+            "disabled" => grant.enabled = false,
+            "actor" => grant.account_id = "other-account".into(),
+            "origin" => grant.origin = "https://other.example.test".into(),
+            "installation" => grant.installation_id = uuid(),
+            "epoch" => grant.authorization_epoch += 1,
+            "expired" => grant.expires_at = Some(chrono::Utc::now().timestamp() - 1),
+            _ => unreachable!(),
+        }
+        fixture
+            .service
+            .store
+            .put("binding", &grant.id, &grant.account_id, &grant)
+            .unwrap();
+        assert!(
+            fixture
+                .service
+                .api_key_bindings(&record)
+                .unwrap()
+                .is_empty(),
+            "{mode}"
+        );
+    }
+    fixture
+        .service
+        .store
+        .put("binding", &original.id, &original.account_id, &original)
+        .unwrap();
+    fixture
+        .service
+        .store
+        .set_meta(
+            &crate::identity::credential_disabled_reference(&original.secret_reference),
+            "1",
+        )
+        .unwrap();
+    assert!(
+        fixture
+            .service
+            .api_key_bindings(&record)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn api_key_binding_projection_uses_the_selected_profile_and_owned_catalog_only() {
+    let fixture = super::super::tests::policy_fixture(ClientKind::Codex);
+    let preview = fixture
+        .service
+        .preview_client_config(
+            &fixture.record.view.id,
+            fixture.record.view.revision,
+            ClientKind::Codex,
+            &fixture.model,
+        )
+        .unwrap();
+    fixture
+        .service
+        .apply_client_config(&preview.id, true, false)
+        .unwrap();
+    let record = fixture.service.record(&fixture.record.view.id).unwrap();
+    let bytes = std::fs::read(&fixture.service.paths.codex_config).unwrap();
+    for mode in ["profile", "catalog", "helper"] {
+        let mut doc = crate::codex_config::document(Some(&bytes)).unwrap();
+        match mode {
+            "profile" => {
+                doc["profile"] = toml_edit::value("external");
+                doc["profiles"]["external"]["model_provider"] = toml_edit::value("openai");
+            }
+            "catalog" => doc["model_catalog_json"] = toml_edit::value("/different/catalog.json"),
+            "helper" => {
+                let slot = crate::codex_config::applied_slot(Some(&bytes)).unwrap();
+                doc["model_providers"][&slot]["auth"]["command"] =
+                    toml_edit::value("/different/helper");
+            }
+            _ => unreachable!(),
+        }
+        std::fs::write(&fixture.service.paths.codex_config, doc.to_string()).unwrap();
+        assert!(
+            fixture
+                .service
+                .api_key_bindings(&record)
+                .unwrap()
+                .is_empty(),
+            "{mode}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn api_key_binding_projection_authenticates_only_the_selected_claude_mapping_receipt() {
+    let fixture = super::super::tests::policy_fixture(ClientKind::Claude);
+    let mapping = ClaudeModelMapping {
+        sonnet: fixture.model.clone(),
+        opus: fixture.model.clone(),
+        haiku: fixture.model.clone(),
+    };
+    let preview = fixture
+        .service
+        .preview_switch_config(
+            &fixture.record.view.id,
+            fixture.record.view.revision,
+            ClientKind::Claude,
+            Some(&mapping),
+        )
+        .unwrap();
+    fixture
+        .service
+        .apply_client_config(&preview.id, true, false)
+        .unwrap();
+    let record = fixture.service.record(&fixture.record.view.id).unwrap();
+    let mut unrelated = fixture
+        .service
+        .store
+        .list::<Journal>("journal", None)
+        .unwrap()
+        .remove(0);
+    unrelated.id = uuid();
+    unrelated.ciphertext = "invalid-unrelated-receipt".into();
+    fixture
+        .service
+        .store
+        .put("journal", &unrelated.id, &unrelated.account_id, &unrelated)
+        .unwrap();
+    fixture.vault.calls.store(0, Ordering::SeqCst);
+    let bindings = fixture.service.api_key_bindings(&record).unwrap();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].claude_mapping, Some(mapping));
+    assert_eq!(fixture.vault.calls.load(Ordering::SeqCst), 1);
+    let installation = fixture.service.installation(&record).unwrap();
+    fixture
+        .vault
+        .delete(&installation.backup_reference)
+        .unwrap();
+    let bindings = fixture.service.api_key_bindings(&record).unwrap();
+    assert_eq!(
+        bindings.len(),
+        1,
+        "an unreadable optional receipt does not hide the key list"
+    );
+    assert!(bindings[0].claude_mapping.is_none());
+}
+
 #[tokio::test]
 async fn selection_delivers_uncached_keys_without_a_metadata_probe_or_account_refresh() {
     let (_dir, service, _vault, record, _) = super::super::tests::setup();
@@ -315,7 +699,7 @@ async fn selection_keeps_bound_credentials_and_frozen_image_authority_then_fails
 async fn a_delivery_finishing_after_an_account_switch_never_stores_or_returns_the_secret() {
     let (_dir, service, _vault, record, _) = super::super::tests::setup();
     let selected = key('A', false);
-    profile(&service, &record, &[selected.clone()]);
+    profile(&service, &record, std::slice::from_ref(&selected));
     let store = service.store.clone();
     let sent = selected.clone();
     service.http.scripted(Arc::new(move |request| {
@@ -418,7 +802,7 @@ async fn ambiguous_mutations_are_recovered_with_the_same_body_and_block_new_muta
 fn clipboard_final_write_rechecks_scope_and_per_reference_fences_survive_vault_deletion_failure() {
     let (_dir, service, vault, record, _) = super::super::tests::setup();
     let key = key('A', false);
-    profile(&service, &record, &[key.clone()]);
+    profile(&service, &record, std::slice::from_ref(&key));
     let request = reference(&record, &key);
     let secret = RevealedApiKey {
         api_key_id: key.id,
@@ -481,7 +865,7 @@ fn clipboard_final_write_rechecks_scope_and_per_reference_fences_survive_vault_d
 async fn remembered_default_requires_the_same_actor_installation_and_a_new_explicit_use_scope() {
     let (_dir, service, _vault, mut record, _) = super::super::tests::setup();
     let key = key('A', false);
-    profile(&service, &record, &[key.clone()]);
+    profile(&service, &record, std::slice::from_ref(&key));
     selection_transport(&service, vec![key.clone()]);
     service
         .select_api_key(&reference(&record, &key))
@@ -526,7 +910,7 @@ async fn remembered_default_requires_the_same_actor_installation_and_a_new_expli
             .credential_reference
             .is_none()
     );
-    profile(&service, &record, &[key.clone()]);
+    profile(&service, &record, std::slice::from_ref(&key));
     service
         .restore_local_key_selection(&record.view.id)
         .await

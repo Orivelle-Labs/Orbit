@@ -11,7 +11,7 @@ use crate::{
         bound_helper_token, canonical_origin, sha256, uuid, validate_uuid,
     },
     images::{self, InputRecord, TaskSnapshot},
-    network::{CredentialDelivery, Http, ProofSession, TokenResponse},
+    network::{CredentialDelivery, Http, ProofSession, ResponseLimits, TokenResponse},
     service_session_packages::{advance_package_frontier, map_session_packages},
     store::Store,
     system::{ClaudeConfigurationTarget, CodexConfigurationTarget, SystemPaths, detect_clients},
@@ -175,6 +175,15 @@ fn configuration_target_view(
 }
 type Observer = Arc<dyn Fn(BootstrapView) + Send + Sync>;
 type AuthorizationObserver = Arc<dyn Fn(AuthorizationEvent) + Send + Sync>;
+struct LoginCallback {
+    installation: Installation,
+    request_id: String,
+    nonce: String,
+    state: String,
+    verifier: Zeroizing<String>,
+    redirect_uri: String,
+    epoch: u64,
+}
 struct PendingAuthorization {
     view: LoginStart,
     epoch: u64,
@@ -183,6 +192,12 @@ struct PendingAuthorization {
 }
 pub struct MutationLease {
     count: Arc<AtomicU64>,
+}
+#[derive(Default)]
+pub struct ImageMaterials {
+    pub input_ids: Vec<String>,
+    pub mask_id: Option<String>,
+    pub markup_id: Option<String>,
 }
 struct ImageExportScope {
     connection_id: String,
@@ -290,6 +305,12 @@ impl Drop for MaintenanceLease<'_> {
         }
     }
 }
+#[derive(Default)]
+struct ReconciliationCursor {
+    connection: String,
+    after: String,
+    idle_at: Option<u64>,
+}
 pub struct Service {
     pub store: Arc<Store>,
     pub vault: Arc<dyn Vault>,
@@ -311,6 +332,8 @@ pub struct Service {
     pending_authorization: Mutex<Option<PendingAuthorization>>,
     cancelled: Mutex<HashSet<String>>,
     image_workers: Arc<Semaphore>,
+    image_generation: AtomicU64,
+    reconciliation_cursor: tokio::sync::Mutex<ReconciliationCursor>,
     image_memory_workers: Arc<Semaphore>,
     session_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     network_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -319,7 +342,7 @@ pub struct Service {
 }
 impl Service {
     pub(crate) fn validate_upgrade_store(store: &Store) -> Result<()> {
-        let _ = store.snapshot()?;
+        let _ = store.control_snapshot()?;
         let _ = store.settings()?;
         let _ = store.list::<LoginStart>("authorization-pending", None)?;
         let _ = store.list::<AuthorizationEvent>("authorization-terminal", None)?;
@@ -328,10 +351,10 @@ impl Service {
         let _ = store.list::<Installation>("installation", None)?;
         let _ = store.list::<HelperBinding>("binding", None)?;
         let _ = store.list::<ClientView>("client-state", None)?;
-        let _ = store.list::<TaskSnapshot>("task-snapshot", None)?;
-        let _ = store.list::<TaskView>("task", None)?;
-        let _ = store.list::<HistoryImage>("image", None)?;
-        let _ = store.list::<InputRecord>("input", None)?;
+        store.validate_records::<TaskSnapshot>("task-snapshot")?;
+        store.validate_records::<TaskView>("task")?;
+        store.validate_records::<HistoryImage>("image")?;
+        store.validate_records::<InputRecord>("input")?;
         let _ = store.list::<Journal>("journal", None)?;
         Self::validate_api_key_store(store)?;
         Self::validate_client_activation_store(store)?;
@@ -347,6 +370,25 @@ impl Service {
                 client.configuration_revision = old.configuration_revision;
                 client.codex_route_revision = old.codex_route_revision;
                 client.claude_route_revision = old.claude_route_revision;
+                // Upgrade a pre-preference route receipt only from the same
+                // strict route or exact saved bytes. Unknown edits stay conflicts.
+                if client.client == ClientKind::Codex
+                    && client.configuration_state == "saved"
+                    && let Ok(revision) =
+                        codex_file_revisions(&paths.codex_config, &paths.codex_catalog())
+                    && (client.codex_route_revision.is_some()
+                        && client.codex_route_revision == revision.legacy_route
+                        || client.codex_route_revision.is_none()
+                            && client.configuration_revision == revision.files)
+                {
+                    if let (Some(previous), Some(current)) = (
+                        client.codex_route_revision.as_deref(),
+                        revision.route.as_deref(),
+                    ) {
+                        Self::upgrade_codex_activation_route(&store, previous, current)?;
+                    }
+                    client.codex_route_revision = revision.route;
+                }
                 client.catalog_sync = old.catalog_sync;
                 client.loaded_state = if client.configuration_state == "saved" {
                     "restart_required"
@@ -413,6 +455,8 @@ impl Service {
             pending_authorization: Mutex::new(None),
             cancelled: Mutex::new(HashSet::new()),
             image_workers: Arc::new(Semaphore::new(2)),
+            image_generation: AtomicU64::new(0),
+            reconciliation_cursor: Default::default(),
             image_memory_workers: Arc::new(Semaphore::new(2)),
             session_locks: Mutex::new(HashMap::new()),
             network_locks: Mutex::new(HashMap::new()),
@@ -427,6 +471,7 @@ impl Service {
         }
         service.upgrade_claude_display_revision()?;
         service.coordinate_configuration_recovery()?;
+        service.store.recover_image_inputs()?;
         let _ = service.refresh_client_activations();
         Ok(service)
     }
@@ -633,7 +678,9 @@ impl Service {
     fn changed(&self) {
         self.state_revision.fetch_add(1, Ordering::SeqCst);
         let observer = self.observer.lock().ok().and_then(|o| o.clone());
-        if let (Some(observer), Ok(snapshot)) = (observer, self.bootstrap()) {
+        if let Some(observer) = observer
+            && let Ok(snapshot) = self.bootstrap()
+        {
             observer(snapshot);
         }
     }
@@ -724,6 +771,12 @@ impl Service {
     fn persist_task(&self, snap: &TaskSnapshot) -> Result<()> {
         self.ensure_mutations_available()?;
         self.store.put_task(snap)?;
+        // A filesystem error must not reverse a committed cancellation or
+        // cause another upstream attempt. Startup retries any orphaned files.
+        if let Err(error) = self.store.collect_task_inputs(snap) {
+            eprintln!("Orbit image input cleanup: {}", error.code);
+        }
+        self.image_generation.fetch_add(1, Ordering::Release);
         self.changed();
         Ok(())
     }
@@ -784,7 +837,7 @@ impl Service {
     }
     pub fn bootstrap(&self) -> Result<BootstrapView> {
         // All actor data and its revision are read from the same SQLite transaction.
-        let snapshot = self.store.snapshot()?;
+        let (snapshot, actor_tasks, actor_history) = self.store.bootstrap_snapshot()?;
         let records = snapshot.list::<ConnectionRecord>("connection", None)?;
         let active = snapshot
             .meta
@@ -831,19 +884,10 @@ impl Service {
                 .into();
             }
             if matches!(session.status.as_str(), "authenticated" | "refreshing") {
-                for snap in
-                    snapshot.list::<TaskSnapshot>("task-snapshot", Some(&record.view.account_id))?
-                {
-                    if snap.panel_origin == record.view.panel_origin {
-                        if let Some(task) = snapshot.get("task", &snap.task.id)? {
-                            tasks.push(task);
-                        }
-                    }
-                }
+                tasks = actor_tasks;
                 let task_ids: HashSet<String> =
                     tasks.iter().map(|t: &TaskView| t.id.clone()).collect();
-                history = snapshot
-                    .list::<HistoryImage>("image", Some(&record.view.account_id))?
+                history = actor_history
                     .into_iter()
                     .filter(|i| task_ids.contains(&i.task_id))
                     .map(|mut i| {
@@ -1118,11 +1162,19 @@ impl Service {
         let pending_id = view.request_id.clone();
         tokio::spawn(async move {
             let _operation = operation;
+            let callback = LoginCallback {
+                installation,
+                request_id: start.authorization_request_id,
+                nonce: start.proof_nonce,
+                state,
+                verifier,
+                redirect_uri,
+                epoch,
+            };
             let result = tokio::select! {
-                _=cancel.notified()=>Err(fail("authorization_cancelled")),
-                result=tokio::time::timeout(Duration::from_secs(seconds),service.finish_login(listener,installation,
-                    start.authorization_request_id,start.proof_nonce,state,verifier,redirect_uri,epoch)) =>
-                    result.unwrap_or_else(|_|Err(fail("authorization_expired"))),
+                _ = cancel.notified() => Err(fail("authorization_cancelled")),
+                result = tokio::time::timeout(Duration::from_secs(seconds), service.finish_login(listener, callback)) =>
+                    result.unwrap_or_else(|_| Err(fail("authorization_expired"))),
             };
             let _ = service.finish_authorization(&pending_id, result);
         });
@@ -1131,13 +1183,7 @@ impl Service {
     async fn finish_login(
         self: &Arc<Self>,
         listener: TcpListener,
-        installation: Installation,
-        request_id: String,
-        nonce: String,
-        state: String,
-        verifier: Zeroizing<String>,
-        redirect_uri: String,
-        epoch: u64,
+        callback: LoginCallback,
     ) -> Result<()> {
         let (mut socket, peer) = listener
             .accept()
@@ -1146,18 +1192,7 @@ impl Service {
         if !peer.ip().is_loopback() {
             return Err(fail("invalid_callback"));
         }
-        let result = self
-            .finish_login_callback(
-                &mut socket,
-                installation,
-                request_id,
-                nonce,
-                state,
-                verifier,
-                redirect_uri,
-                epoch,
-            )
-            .await;
+        let result = self.finish_login_callback(&mut socket, callback).await;
         let response = crate::authorization_callback::response(&result);
         // A browser that stops reading must not delay the desktop's terminal event.
         let _ = tokio::time::timeout(
@@ -1171,14 +1206,17 @@ impl Service {
     async fn finish_login_callback(
         self: &Arc<Self>,
         socket: &mut TcpStream,
-        installation: Installation,
-        request_id: String,
-        nonce: String,
-        state: String,
-        verifier: Zeroizing<String>,
-        redirect_uri: String,
-        epoch: u64,
+        callback: LoginCallback,
     ) -> Result<()> {
+        let LoginCallback {
+            installation,
+            request_id,
+            nonce,
+            state,
+            verifier,
+            redirect_uri,
+            epoch,
+        } = callback;
         let mut request = vec![0u8; 8193];
         let count = tokio::time::timeout(Duration::from_secs(5), async {
             let mut count = 0;
@@ -1299,11 +1337,12 @@ impl Service {
                     true,
                 )
                 .await;
-            if let Ok(delivery) = delivery {
-                if self.login_epoch.load(Ordering::SeqCst) == epoch {
-                    self.accept_credential(&mut record, &installation, delivery)?;
-                }
-            } /* Lost single-use delivery is never replayed. Account login remains available. */
+            // Lost single-use delivery is never replayed. Account login remains available.
+            if let Ok(delivery) = delivery
+                && self.login_epoch.load(Ordering::SeqCst) == epoch
+            {
+                self.accept_credential(&mut record, &installation, delivery)?;
+            }
         }
         self.refresh_account_cache(&record.view.id, false).await?;
         {
@@ -1406,15 +1445,15 @@ impl Service {
         if let Some(old) = existing
             .as_ref()
             .and_then(|r| r.credential_reference.as_ref())
+            && !record.cleanup_references.contains(old)
         {
-            if !record.cleanup_references.contains(old) {
-                record.cleanup_references.push(old.clone());
-            }
+            record.cleanup_references.push(old.clone());
         }
-        if let Some(old) = existing.as_ref().map(|r| &r.session_reference) {
-            if old != &record.session_reference && !record.cleanup_references.contains(old) {
-                record.cleanup_references.push(old.clone());
-            }
+        if let Some(old) = existing.as_ref().map(|r| &r.session_reference)
+            && old != &record.session_reference
+            && !record.cleanup_references.contains(old)
+        {
+            record.cleanup_references.push(old.clone());
         }
         record.authorization_epoch = self.advance_authorization_epoch(&record)?;
         record.session_status = "authorizing".into();
@@ -1438,12 +1477,11 @@ impl Service {
             .lock()
             .map_err(|_| fail("state_unavailable"))?
             .as_mut()
+            && pending.epoch == epoch
         {
-            if pending.epoch == epoch {
-                pending.committed_connection = Some(record.view.id.clone());
-                self.store.set_meta("active_connection", &record.view.id)?;
-                self.invalidate_evidence()?;
-            }
+            pending.committed_connection = Some(record.view.id.clone());
+            self.store.set_meta("active_connection", &record.view.id)?;
+            self.invalidate_evidence()?;
         }
         Ok(record)
     }
@@ -1501,12 +1539,11 @@ impl Service {
             Zeroizing::new(serde_json::to_vec(&secret).map_err(|_| fail("serialization_failed"))?);
         self.vault.put(&reference, &bytes)?;
         record.cleanup_references.retain(|r| r != &reference);
-        if let Some(old) = record.credential_reference.take() {
-            if old != reference {
-                if !record.cleanup_references.contains(&old) {
-                    record.cleanup_references.push(old);
-                }
-            }
+        if let Some(old) = record.credential_reference.take()
+            && old != reference
+            && !record.cleanup_references.contains(&old)
+        {
+            record.cleanup_references.push(old);
         }
         record.credential_reference = Some(reference);
         record.view.credential_revision = Some(delivery.key_revision);
@@ -1781,10 +1818,10 @@ impl Service {
         // The durable authorization epoch and non-ready record precede all fallible
         // secret deletion, so a denied delete can never reopen a helper grant.
         record.authorization_epoch = self.advance_authorization_epoch(record)?;
-        if let Some(reference) = record.credential_reference.take() {
-            if !record.cleanup_references.contains(&reference) {
-                record.cleanup_references.push(reference);
-            }
+        if let Some(reference) = record.credential_reference.take()
+            && !record.cleanup_references.contains(&reference)
+        {
+            record.cleanup_references.push(reference);
         }
         record.view.credential_revision = None;
         record.credential_expires_at = None;
@@ -1920,31 +1957,91 @@ impl Service {
             return Err(fail("connection_conflict"));
         }
         self.refresh_account_cache(id, false).await?;
-        if self.image_workers.available_permits() == 2 {
-            for mut snapshot in self
-                .store
-                .list::<TaskSnapshot>("task-snapshot", Some(&record.view.account_id))?
+        self.bootstrap()
+    }
+
+    /// Read-only Panel lookups are independent of account and price refreshes.
+    /// A slow or permanently unconfirmed request must not starve older tasks.
+    pub async fn reconcile_pending_images(&self) -> Result<()> {
+        const BATCH: usize = 8;
+        let Ok(mut cursor) = self.reconciliation_cursor.try_lock() else {
+            return Ok(());
+        };
+        if self.image_workers.available_permits() != 2 {
+            return Ok(());
+        }
+        self.ensure_mutations_available()?;
+        let Some(record) = self.active_record()? else {
+            return Ok(());
+        };
+        if record.session_status != "authenticated" {
+            return Ok(());
+        }
+        let id = &record.view.id;
+        if cursor.connection != *id {
+            *cursor = ReconciliationCursor {
+                connection: id.clone(),
+                ..Default::default()
+            };
+        }
+        // Once a full scan finds no work, do not reparse history on every tick.
+        // persist_task invalidates this checkpoint, including while a scan runs.
+        let generation = self.image_generation.load(Ordering::Acquire);
+        if cursor.idle_at == Some(generation) {
+            return Ok(());
+        }
+        let batch = self.store.unsettled_task_ids(
+            &record.view.account_id,
+            id,
+            &record.view.panel_origin,
+            &record.installation_id,
+            &cursor.after,
+            BATCH,
+        )?;
+        if batch.is_empty() && cursor.after.is_empty() {
+            cursor.idle_at = Some(generation);
+        }
+        let full_batch = batch.len() == BATCH;
+        for task_id in batch {
+            // A prior lookup may have yielded while the session or local files changed.
+            if self.image_workers.available_permits() != 2
+                || !self.active_record()?.is_some_and(|current| {
+                    current.view.id == *id
+                        && current.view.revision == record.view.revision
+                        && current.authorization_epoch == record.authorization_epoch
+                        && current.session_status == "authenticated"
+                })
             {
-                if snapshot.task.connection_id == id
-                    && snapshot.panel_origin == record.view.panel_origin
-                    && snapshot.installation_id == record.installation_id
-                    && snapshot.task.request_id.is_some()
-                    && !["queued", "sending", "waiting", "saving"]
-                        .contains(&snapshot.task.state.as_str())
-                    && (snapshot.task.result_state == "unconfirmed"
-                        || [
-                            "unavailable",
-                            "pending",
-                            "reconciliation_pending",
-                            "incomplete",
-                        ]
-                        .contains(&snapshot.task.charge_state.as_str()))
-                {
-                    let _ = self.reconcile_task(&mut snapshot).await;
-                }
+                return Ok(());
+            }
+            cursor.after.clone_from(&task_id);
+            let Some(mut snapshot) = self.store.get::<TaskSnapshot>("task-snapshot", &task_id)?
+            else {
+                continue;
+            };
+            if snapshot.task.account_id == record.view.account_id
+                && snapshot.task.connection_id == *id
+                && snapshot.panel_origin == record.view.panel_origin
+                && snapshot.installation_id == record.installation_id
+                && snapshot.task.request_id.is_some()
+                && !["queued", "sending", "waiting", "saving"]
+                    .contains(&snapshot.task.state.as_str())
+                && (snapshot.task.result_state == "unconfirmed"
+                    || [
+                        "unavailable",
+                        "pending",
+                        "reconciliation_pending",
+                        "incomplete",
+                    ]
+                    .contains(&snapshot.task.charge_state.as_str()))
+            {
+                let _ = self.reconcile_task(&mut snapshot).await;
             }
         }
-        self.bootstrap()
+        if !full_batch {
+            cursor.after.clear();
+        }
+        Ok(())
     }
     #[cfg(test)]
     pub fn select_connection(&self, id: &str) -> Result<BootstrapView> {
@@ -2017,15 +2114,7 @@ impl Service {
             false
         };
         let partial_owned = if !input_owned && !history_owned {
-            self.store
-                .list::<TaskSnapshot>("task-snapshot", Some(&scope.account_id))?
-                .iter()
-                .any(|s| {
-                    s.panel_origin == scope.origin
-                        && s.task.connection_id == scope.connection_id
-                        && s.task.connection_revision == scope.connection_revision
-                        && s.task.partial_preview.as_ref().is_some_and(|p| p.id == id)
-                })
+            self.store.owns_partial_preview(&scope, id)?
         } else {
             false
         };
@@ -2063,10 +2152,7 @@ impl Service {
         {
             return Ok(true);
         }
-        Ok(self.store.list::<TaskView>("task", None)?.iter().any(|t| {
-            t.local_save_available
-                || ["queued", "sending", "waiting", "saving"].contains(&t.state.as_str())
-        }))
+        Ok(!self.store.pending_task_ids(true)?.is_empty())
     }
     pub fn select_node(
         &self,
@@ -2117,6 +2203,14 @@ impl Service {
         Ok(self.account_cache(&record)?.models)
     }
     pub async fn list_models(&self, id: &str) -> Result<Vec<ModelView>> {
+        self.fetch_models(id, false).await
+    }
+    /// Explicit manual refresh and the native timer may synchronize a confirmed
+    /// switch. Price reads and read-only preview lookups never enter this path.
+    pub async fn refresh_bound_models(&self, id: &str) -> Result<Vec<ModelView>> {
+        self.fetch_models(id, true).await
+    }
+    async fn fetch_models(&self, id: &str, synchronize_codex: bool) -> Result<Vec<ModelView>> {
         let _operation = self.begin_mutation()?;
         let requested_at = chrono::Utc::now();
         let lock = self.network_lock(&format!("models/{id}"))?;
@@ -2162,6 +2256,8 @@ impl Service {
             let current = self.record(id)?;
             if current.view.revision != record.view.revision
                 || current.session_status != "authenticated"
+                || current.installation_id != record.installation_id
+                || current.authorization_epoch != record.authorization_epoch
             {
                 return Err(fail("connection_conflict"));
             }
@@ -2174,7 +2270,9 @@ impl Service {
             self.store
                 .put("account-cache", id, &record.view.account_id, &cache)?;
         }
-        self.sync_codex_models_if_bound(id);
+        if synchronize_codex {
+            self.sync_codex_models_if_bound(id);
+        }
         self.changed();
         Ok(models)
     }
@@ -2203,10 +2301,10 @@ impl Service {
                 .cleanup_references
                 .push(record.session_reference.clone());
         }
-        if let Some(reference) = record.credential_reference.take() {
-            if !record.cleanup_references.contains(&reference) {
-                record.cleanup_references.push(reference);
-            }
+        if let Some(reference) = record.credential_reference.take()
+            && !record.cleanup_references.contains(&reference)
+        {
+            record.cleanup_references.push(reference);
         }
         record.view.credential_revision = None;
         record.credential_state = "unavailable".into();
@@ -3943,23 +4041,70 @@ impl Service {
             );
         Ok(preview)
     }
+    pub fn image_drop_connection(&self) -> Result<Option<ConnectionView>> {
+        Ok(self
+            .active_record()?
+            .filter(|r| r.session_status == "authenticated")
+            .map(|r| r.view))
+    }
+
     pub fn import_inputs(&self, id: &str, paths: &[PathBuf]) -> Result<Vec<ImageInput>> {
+        self.import_selected_inputs(id, self.record(id)?.view.revision, 16, paths)
+    }
+
+    pub fn import_selected_inputs(
+        &self,
+        id: &str,
+        revision: u64,
+        remaining: usize,
+        paths: &[PathBuf],
+    ) -> Result<Vec<ImageInput>> {
+        if !(1..=16).contains(&remaining) || paths.len() > remaining {
+            return Err(fail("image_input_limit_exceeded"));
+        }
         let _operation = self.begin_mutation()?;
         let _gate = self
             .account_gate
             .lock()
             .map_err(|_| fail("state_unavailable"))?;
         let _permit = self.image_memory_permit()?;
-        let record = self.record(id)?;
-        let record = self.image_preparation_connection(id, record.view.revision)?;
-        if paths.is_empty() || paths.len() > 16 {
-            return Err(fail("image_limit_exceeded"));
-        }
-        paths
-            .iter()
-            .map(|p| images::import_input(&self.store, p, &record.view))
-            .collect()
+        let record = self.image_preparation_connection(id, revision)?;
+        images::import_inputs(&self.store, paths, &record.view)
     }
+
+    pub fn release_image_inputs(
+        &self,
+        account: &str,
+        connection: &str,
+        input_ids: &[String],
+    ) -> Result<()> {
+        if input_ids.is_empty() || input_ids.len() > 18 {
+            return Err(fail("image_input_limit_exceeded"));
+        }
+        let _operation = self.begin_mutation()?;
+        let _gate = self
+            .account_gate
+            .lock()
+            .map_err(|_| fail("state_unavailable"))?;
+        self.store.release_drafts(account, connection, input_ids)
+    }
+
+    /// Called on final process exit, never when the main window is hidden.
+    /// If the updater or another writer owns the gate, startup handles cleanup.
+    pub fn release_image_drafts_on_exit(&self) {
+        if let Ok(_gate) = self.account_gate.try_lock()
+            && self.ensure_mutations_available().is_ok()
+            && let Err(error) = self.store.release_all_drafts()
+        {
+            eprintln!("Orbit image draft cleanup: {}", error.code);
+        }
+    }
+
+    pub fn image_storage_usage(&self) -> Result<images::ImageStorageUsage> {
+        let _files = self.store.image_files_lock()?;
+        images::storage_usage(&self.store)
+    }
+
     pub fn use_history_as_input(
         &self,
         image_id: &str,
@@ -4069,7 +4214,15 @@ impl Service {
         input_ids: Vec<String>,
     ) -> Result<TaskView> {
         self.create_image_task_with_materials(
-            id, revision, model_id, prompt, parameters, input_ids, None, None,
+            id,
+            revision,
+            model_id,
+            prompt,
+            parameters,
+            ImageMaterials {
+                input_ids,
+                ..Default::default()
+            },
         )
     }
     pub fn create_image_task_with_materials(
@@ -4079,10 +4232,13 @@ impl Service {
         model_id: &str,
         prompt: String,
         parameters: ImageParameters,
-        input_ids: Vec<String>,
-        mask_id: Option<String>,
-        markup_id: Option<String>,
+        materials: ImageMaterials,
     ) -> Result<TaskView> {
+        let ImageMaterials {
+            input_ids,
+            mask_id,
+            markup_id,
+        } = materials;
         let _operation = self.begin_mutation()?;
         let _gate = self
             .account_gate
@@ -4122,20 +4278,7 @@ impl Service {
         if !model.capabilities.iter().any(|c| c == capability) {
             return Err(fail("unsupported_image_model"));
         }
-        let active_tasks = self
-            .store
-            .list::<TaskView>("task", None)?
-            .into_iter()
-            .filter(|t| ["queued", "sending", "waiting", "saving"].contains(&t.state.as_str()))
-            .count();
-        let retained = self
-            .received_memory
-            .lock()
-            .map_err(|_| fail("state_unavailable"))?
-            .len();
-        if active_tasks + retained >= 2 {
-            return Err(fail("image_busy"));
-        }
+        self.ensure_image_output_space(&parameters, None)?;
         let mut inputs = vec![];
         let mut unique = HashSet::new();
         for input_id in input_ids {
@@ -4265,6 +4408,7 @@ impl Service {
                     "binding_disabled",
                     "connection_conflict",
                     "image_limit_exceeded",
+                    "image_disk_limit",
                     "image_access_denied",
                     "image_rate_limited",
                     "invalid_image_request",
@@ -4410,6 +4554,9 @@ impl Service {
                 .acquire_owned()
                 .await
                 .map_err(|_| fail("image_busy"))?;
+            // A cancellation may release the last reference while this worker
+            // is waiting for the memory permit. Never unlink mid-read.
+            let _files = self.store.image_files_lock()?;
             images::request_bytes(&self.store, snapshot)?
         };
         let mut url = self.http.validate_url(&snapshot.edge_base_url)?;
@@ -4425,6 +4572,10 @@ impl Service {
         url.set_path(&format!("{base}/{target}"));
         self.claim_image_send(snapshot)?;
         let observation = Arc::new(Mutex::new(None));
+        let limits = ResponseLimits {
+            bytes: images::MAX_RESPONSE_BYTES,
+            timeout: Duration::from_secs(images::REQUEST_TIMEOUT_SECONDS),
+        };
         let stream = snapshot.task.parameters.stream == Some(true);
         let mut reader = crate::images_stream::ImageStream::new(
             &snapshot.task.parameters,
@@ -4436,7 +4587,7 @@ impl Service {
                     url.as_str(),
                     body,
                     vec![
-                        ("Authorization".into(), format!("Bearer {}", &*token)),
+                        ("Authorization".into(), format!("Bearer {}", token.as_str())),
                         ("Content-Type".into(), "application/json".into()),
                         ("Accept".into(), "text/event-stream".into()),
                         (
@@ -4444,8 +4595,7 @@ impl Service {
                             images::API_CONTRACT.into(),
                         ),
                     ],
-                    images::MAX_RESPONSE_BYTES,
-                    Duration::from_secs(images::REQUEST_TIMEOUT_SECONDS),
+                    limits,
                     observation.clone(),
                     |chunk| {
                         if let Some((_, id)) = observation
@@ -4469,7 +4619,7 @@ impl Service {
                     url.as_str(),
                     body,
                     vec![
-                        ("Authorization".into(), format!("Bearer {}", &*token)),
+                        ("Authorization".into(), format!("Bearer {}", token.as_str())),
                         ("Content-Type".into(), "application/json".into()),
                         ("Accept".into(), "application/json".into()),
                         (
@@ -4481,8 +4631,7 @@ impl Service {
                             },
                         ),
                     ],
-                    images::MAX_RESPONSE_BYTES,
-                    Duration::from_secs(images::REQUEST_TIMEOUT_SECONDS),
+                    limits,
                     Some(observation.clone()),
                 )
                 .await
@@ -4589,6 +4738,48 @@ impl Service {
         snapshot.task.local_save_available = false;
         Ok(())
     }
+    /// Called under account_gate at admission and again before sending. Count
+    /// this request once, plus outputs competing for the same local quota.
+    fn ensure_image_output_space(
+        &self,
+        parameters: &ImageParameters,
+        queued_id: Option<&str>,
+    ) -> Result<()> {
+        let tasks = self.store.pending_task_ids(false)?;
+        let retained = self
+            .received_memory
+            .lock()
+            .map_err(|_| fail("state_unavailable"))?;
+        let mut active = retained.len();
+        let mut required = images::estimated_output_bytes(parameters);
+        for id in tasks {
+            let task = self
+                .store
+                .get::<TaskView>("task", &id)?
+                .ok_or_else(|| fail("task_unavailable"))?;
+            if queued_id == Some(task.id.as_str())
+                || retained.contains_key(&task.id)
+                || !["queued", "sending", "waiting", "saving"].contains(&task.state.as_str())
+            {
+                continue;
+            }
+            active += 1;
+            // Once staging has assigned IDs, disk_usage already includes the files.
+            if task.image_ids.is_empty() {
+                required =
+                    required.saturating_add(images::estimated_output_bytes(&task.parameters));
+            }
+        }
+        if queued_id.is_none() && active >= 2 {
+            return Err(fail("image_busy"));
+        }
+        // Keep the same memory -> files lock order as retry_local_save.
+        let _files = self.store.image_files_lock()?;
+        for received in retained.values() {
+            required = required.saturating_add(images::unstaged_bytes(&self.store, received));
+        }
+        images::ensure_disk_budget(&self.store, required)
+    }
     fn claim_image_send(&self, snapshot: &mut TaskSnapshot) -> Result<()> {
         let _gate = self
             .account_gate
@@ -4639,6 +4830,8 @@ impl Service {
         {
             return Err(fail("connection_conflict"));
         }
+        // Another result or import can consume the last bytes while this task is queued.
+        self.ensure_image_output_space(&snapshot.task.parameters, Some(&snapshot.task.id))?;
         snapshot.task.state = "sending".into();
         self.persist_task(snapshot)
     }
@@ -4761,7 +4954,15 @@ impl Service {
                 received.remove(id);
             }
         }
-        let images = images::finish_local_save(&self.store, &snapshot)?;
+        let images = match images::finish_local_save(&self.store, &snapshot) {
+            Err(error) if error.code == "local_result_incomplete" => {
+                snapshot.task.local_save_available = false;
+                snapshot.task.error = Some(error.clone());
+                self.persist_task(&snapshot)?;
+                return Err(error);
+            }
+            result => result?,
+        };
         snapshot.task.image_ids = images.into_iter().map(|i| i.id).collect();
         snapshot.task.state = if snapshot.task.image_ids.len() < snapshot.maximum_results as usize
             || snapshot
@@ -4934,7 +5135,6 @@ impl Service {
         if self.image_workers.available_permits() != 2 {
             return Err(fail("image_busy"));
         }
-        let _files = self.store.image_files_lock()?;
         if !confirmed || ids.is_empty() || ids.len() > 100 {
             return Err(fail("confirmation_required"));
         }
@@ -4952,6 +5152,7 @@ impl Service {
             return Err(fail("image_busy"));
         }
         for (image, mut snapshot) in selected {
+            let files = self.store.image_files_lock()?;
             if let Some(name) = self.store.get::<String>("image-file", &image.id)? {
                 let path = images::owned_image_path(&self.store, &name)?;
                 if path.exists() {
@@ -4974,16 +5175,15 @@ impl Service {
             if let Some(mut manifest) = self
                 .store
                 .get::<images::SaveManifest>("local-save-manifest", &snapshot.task.id)?
+                && manifest.phase == "completed"
             {
-                if manifest.phase == "completed" {
-                    manifest.images.retain(|i| i.id != image.id);
-                    self.store.put(
-                        "local-save-manifest",
-                        &snapshot.task.id,
-                        &snapshot.task.account_id,
-                        &manifest,
-                    )?;
-                }
+                manifest.images.retain(|i| i.id != image.id);
+                self.store.put(
+                    "local-save-manifest",
+                    &snapshot.task.id,
+                    &snapshot.task.account_id,
+                    &manifest,
+                )?;
             }
             let task = self
                 .store
@@ -4991,6 +5191,7 @@ impl Service {
                 .ok_or_else(|| fail("task_unavailable"))?;
             snapshot.task = task;
             snapshot.task.image_ids.retain(|id| id != &image.id);
+            drop(files);
             self.persist_task(&snapshot)?; /* Retain safe task metadata; deletion never changes server usage or charges. */
         }
         self.changed();
@@ -5594,10 +5795,13 @@ fn apply_server_fact(task: &mut TaskView, fact: &Value) -> Result<()> {
 mod tests {
     use super::*;
     mod authorization_callback;
+    mod background_reads;
     #[cfg(not(windows))]
     mod exclusive_native;
+    mod image_inputs;
     mod image_live_demo;
     mod image_pricing;
+    mod image_recovery;
     mod image_workbench;
     #[cfg(target_os = "macos")]
     mod macos_config_roundtrip;
@@ -7500,6 +7704,10 @@ mod tests {
     #[tokio::test]
     async fn codex_model_poll_refreshes_the_scoped_catalog_and_preserves_saved_bytes_offline() {
         let f = policy_fixture(ClientKind::Codex);
+        f.service.http.scripted(Arc::new(|_| {
+            panic!("without a committed Codex switch a background tick stays local")
+        }));
+        f.service.synchronize_models().await.unwrap();
         let preview = f
             .service
             .preview_client_config_legacy(
@@ -7539,8 +7747,32 @@ mod tests {
                 })
             })
         }));
+        let original = std::fs::read(f.service.paths.codex_catalog()).unwrap();
+        f.service.list_models(&f.record.view.id).await.unwrap();
+        assert_eq!(calls.swap(0, Ordering::SeqCst), 1);
+        assert_eq!(
+            std::fs::read(f.service.paths.codex_catalog()).unwrap(),
+            original,
+            "ordinary model reads must not trigger a Codex rewrite"
+        );
+        let revisions = Arc::new(Mutex::new(Vec::new()));
+        let observed = revisions.clone();
+        f.service
+            .observe(Arc::new(move |state| {
+                observed.lock().unwrap().push(state.state_revision);
+            }))
+            .unwrap();
         f.service.synchronize_models().await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+        {
+            let changes = revisions.lock().unwrap();
+            assert_eq!(
+                changes.len(),
+                2,
+                "one account update and one catalog update"
+            );
+            assert!(changes[0] < changes[1]);
+        }
         let client = f
             .service
             .bootstrap()
@@ -7556,6 +7788,11 @@ mod tests {
             Box::pin(async { Err(fail("network_unavailable")) })
         }));
         assert!(f.service.synchronize_models().await.is_err());
+        assert_eq!(
+            revisions.lock().unwrap().len(),
+            3,
+            "a blocked sync still notifies"
+        );
         assert_eq!(
             std::fs::read(f.service.paths.codex_catalog()).unwrap(),
             catalog
@@ -8858,7 +9095,9 @@ mod tests {
                 .unwrap();
             let expected = if change == "deleted" {
                 assert_eq!(
-                    service.delete_history(&[image.id.clone()], true).unwrap(),
+                    service
+                        .delete_history(std::slice::from_ref(&image.id), true)
+                        .unwrap(),
                     1
                 );
                 "local_image_missing"
@@ -10262,7 +10501,7 @@ mod tests {
         );
     }
     #[tokio::test]
-    async fn manual_refresh_uses_only_account_and_captured_fact_gets_and_keeps_as_of_cache() {
+    async fn account_read_and_independent_image_lookups_keep_as_of_cache() {
         let (_dir, service, _vault, record, _install) = setup();
         let snapshot = task_snapshot(&record);
         service.persist_task(&snapshot).unwrap();
@@ -10290,10 +10529,18 @@ mod tests {
             .unwrap();
         assert_eq!(first.tasks[0].charge_state, "unavailable");
         assert!(first.session.account.as_ref().unwrap().updated_at.is_some());
-        let second = service
-            .refresh_account(&record.view.id, record.view.revision)
-            .await
-            .unwrap();
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "account reads never reconcile"
+        );
+        service.reconcile_pending_images().await.unwrap();
+        assert_eq!(
+            service.bootstrap().unwrap().tasks[0].charge_state,
+            "unavailable"
+        );
+        service.reconcile_pending_images().await.unwrap();
+        let second = service.bootstrap().unwrap();
         assert_eq!(second.tasks[0].charge_state, "charged");
         assert_eq!(
             second.tasks[0].charges[0].request_id.as_deref(),
@@ -10553,6 +10800,7 @@ mod tests {
             .refresh_account(&record.view.id, record.view.revision)
             .await
             .unwrap();
+        service.reconcile_pending_images().await.unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 0);
         drop(permit);
         service.reconcile_task(&mut snapshot).await.unwrap();
@@ -11279,7 +11527,9 @@ mod tests {
             );
             assert!(service.send_image_once(&mut snapshot).await.is_err());
             assert_eq!(calls.load(Ordering::SeqCst), 1);
-            service.delete_history(&[id.clone()], true).unwrap();
+            service
+                .delete_history(std::slice::from_ref(id), true)
+                .unwrap();
             assert!(service.read_preview_media_asset(&path).is_err());
             for extension in ["png", "gif"] {
                 assert!(
@@ -11368,9 +11618,11 @@ mod tests {
                     &model_id,
                     "Synthetic advanced edit".into(),
                     parameters.clone(),
-                    vec![imported[0].id.clone()],
-                    (!markup).then(|| material.to_owned()),
-                    markup.then(|| material.to_owned()),
+                    ImageMaterials {
+                        input_ids: vec![imported[0].id.clone()],
+                        mask_id: (!markup).then(|| material.to_owned()),
+                        markup_id: markup.then(|| material.to_owned()),
+                    },
                 )
             };
             assert_eq!(

@@ -56,7 +56,13 @@ function latest(): UpdateView {
 }
 function show() {
   view = mount(SettingsPage, {
-    global: { stubs: { OrbitSelect: orbitSelectStub, OrbitDialog: true } },
+    global: {
+      stubs: {
+        OrbitSelect: orbitSelectStub,
+        OrbitDialog: true,
+        ImageStorageUsage: true,
+      },
+    },
   });
   return view;
 }

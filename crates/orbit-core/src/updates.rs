@@ -2,7 +2,7 @@ use crate::{
     dto::{UpdateProgress, UpdateView},
     error::{Result, fail},
     identity::{sha256, uuid},
-    network::Http,
+    network::{Http, ResponseLimits},
     store::{Store, private_directory, private_file},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -195,8 +195,10 @@ impl UpdateChannel {
         url: &Url,
         version: Option<&str>,
         accept: &str,
-        limit: u64,
-        timeout: Duration,
+        ResponseLimits {
+            bytes: limit,
+            timeout,
+        }: ResponseLimits,
         progress: Option<&(dyn Fn(u64, Option<u64>) + Send + Sync)>,
     ) -> Result<crate::network::RemoteResponse> {
         if let Some(repository) = &self.github_repository {
@@ -286,8 +288,10 @@ pub async fn check(http: &Http, store: &Store) -> Result<UpdateView> {
             &channel.manifest,
             None,
             "application/json",
-            64 * 1024,
-            Duration::from_secs(15),
+            ResponseLimits {
+                bytes: 64 * 1024,
+                timeout: Duration::from_secs(15),
+            },
             None,
         )
         .await?;
@@ -433,8 +437,10 @@ pub async fn download(
             &url,
             Some(version),
             "application/octet-stream",
-            MAX_UPDATE_BYTES,
-            Duration::from_secs(15 * 60),
+            ResponseLimits {
+                bytes: MAX_UPDATE_BYTES,
+                timeout: Duration::from_secs(15 * 60),
+            },
             Some(&downloaded),
         )
         .await?;
@@ -707,7 +713,7 @@ pub fn validate_macos_bundle(bundle: &Path, version: &str) -> Result<()> {
         let cert = PathBuf::from(cert);
         let actual = crate::images::bounded_read(&cert, 64 * 1024).map(|b| sha256(&b));
         let _ = fs::remove_file(&cert);
-        if !result.success() || actual?.to_ascii_lowercase() != fingerprint.to_ascii_lowercase() {
+        if !result.success() || !actual?.eq_ignore_ascii_case(fingerprint) {
             return Err(fail("update_certificate_mismatch"));
         }
     }

@@ -247,6 +247,7 @@ export function imageCountLabel(count: number): string {
 export function imageFailureMessage(
   code: string,
   parameters: string[] = [],
+  localSaveAvailable = false,
 ): string {
   if (code === "image_parameters_unavailable") {
     const labels = imageAdjustedLabels(parameters);
@@ -295,6 +296,11 @@ export function imageFailureMessage(
     unsafe_image_content: "images.unsafeContent",
     unsupported_image_input: "images.rasterReferenceOnly",
     image_limit_exceeded: "images.errorLimit",
+    image_disk_limit: "images.diskLimit",
+    local_save_failed: localSaveAvailable
+      ? "images.retryLocalSave"
+      : "images.saveFailed",
+    local_result_incomplete: "images.localResultIncomplete",
     invalid_image: "images.errorResponse",
     image_access_denied: "images.errorAccess",
     image_request_timeout: "images.errorTimeout",

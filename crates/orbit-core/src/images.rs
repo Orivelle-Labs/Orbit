@@ -53,6 +53,15 @@ pub struct TaskSnapshot {
     #[serde(default)]
     pub api_contract: Option<String>,
 }
+impl TaskSnapshot {
+    pub(crate) fn materials(&self) -> impl Iterator<Item = &InputRecord> {
+        self.inputs
+            .iter()
+            .chain(self.mask.iter())
+            .chain(self.markup.iter())
+    }
+}
+
 #[derive(Clone)]
 pub struct ValidatedImage {
     pub mime: &'static str,
@@ -195,11 +204,17 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .create_new(true)
         .open(path)
         .map_err(|_| fail("local_save_failed"))?;
-    private_file(path)?;
-    file.write_all(bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| fail("local_save_failed"))?;
-    Ok(())
+    let result = private_file(path).and_then(|()| {
+        file.write_all(bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|_| fail("local_save_failed"))
+    });
+    if result.is_err() {
+        drop(file);
+        // create_new succeeded, so this partial file belongs to this write.
+        fs::remove_file(path).map_err(|_| fail("local_delete_failed"))?;
+    }
+    result
 }
 pub fn owned_image_path(store: &Store, name: &str) -> Result<PathBuf> {
     if name.contains('/') || name.contains('\\') || name.contains("..") || name.len() > 80 {
@@ -254,15 +269,47 @@ pub fn disk_usage(root: &Path) -> Result<u64> {
     }
     Ok(total)
 }
+#[derive(Serialize)]
+pub struct ImageStorageUsage {
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub pending_bytes: u64,
+}
+
+pub(crate) fn storage_usage(store: &Store) -> Result<ImageStorageUsage> {
+    Ok(ImageStorageUsage {
+        input_bytes: disk_usage(&store.root.join("inputs"))?,
+        output_bytes: disk_usage(&store.root.join("images"))?,
+        pending_bytes: disk_usage(&store.root.join("pending-save"))?,
+    })
+}
+
 pub fn ensure_disk_budget(store: &Store, new_bytes: u64) -> Result<()> {
     let settings = store.settings()?;
-    let used = disk_usage(&store.root.join("images"))?
-        .saturating_add(disk_usage(&store.root.join("inputs"))?)
-        .saturating_add(disk_usage(&store.root.join("pending-save"))?);
+    let usage = storage_usage(store)?;
+    let used = usage
+        .output_bytes
+        .saturating_add(usage.input_bytes)
+        .saturating_add(usage.pending_bytes);
     if used.saturating_add(new_bytes) > settings.image_disk_limit_bytes {
         return Err(fail("image_disk_limit"));
     }
     Ok(())
+}
+/// Estimate compressed output at one byte per pixel, using the workbench's
+/// initial custom size for auto. The real encoded size is checked at staging.
+pub(crate) fn estimated_output_bytes(parameters: &ImageParameters) -> u64 {
+    let pixels = parameters
+        .size
+        .as_deref()
+        .and_then(|size| size.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .map(|(w, h)| u64::from(w) * u64::from(h))
+        .unwrap_or(1536 * 864);
+    let count = u64::from(parameters.n.unwrap_or(1).max(1));
+    // Each image is bounded separately and all results share one base64 response.
+    (pixels.min(MAX_IMAGE_BYTES) * count).min(MAX_RESPONSE_BYTES / 4 * 3)
 }
 pub fn save_preview(store: &Store, id: &str, bytes: &[u8]) -> Result<Option<String>> {
     let _files = store.image_files_lock()?;
@@ -319,13 +366,68 @@ fn save_preview_media(
     }
 }
 pub fn import_input(store: &Store, path: &Path, connection: &ConnectionView) -> Result<ImageInput> {
+    import_inputs(store, &[path], connection)?
+        .pop()
+        .ok_or_else(|| fail("invalid_input"))
+}
+pub(crate) fn import_inputs(
+    store: &Store,
+    paths: &[impl AsRef<Path>],
+    connection: &ConnectionView,
+) -> Result<Vec<ImageInput>> {
+    if paths.is_empty() || paths.len() > 16 {
+        return Err(fail("image_limit_exceeded"));
+    }
+    let mut created = Vec::with_capacity(paths.len() * 2);
+    // Process one image at a time. Publish the records only once the whole
+    // batch is ready, so a failed import cannot leave invisible input IDs.
+    let result = paths
+        .iter()
+        .map(|path| prepare_input(store, path.as_ref(), connection, &mut created))
+        .collect::<Result<Vec<_>>>()
+        .and_then(|records| {
+            store.insert_inputs(&records)?;
+            Ok(records.into_iter().map(|record| record.view).collect())
+        });
+    if result.is_err() {
+        let _files = store.image_files_lock()?;
+        let mut failed = false;
+        for path in created {
+            if let Err(error) = fs::remove_file(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                failed = true;
+            }
+        }
+        if failed {
+            return Err(fail("local_delete_failed"));
+        }
+    }
+    result
+}
+fn prepare_input(
+    store: &Store,
+    path: &Path,
+    connection: &ConnectionView,
+    created: &mut Vec<PathBuf>,
+) -> Result<InputRecord> {
     let bytes = bounded_read(path, MAX_IMAGE_BYTES)?;
     let info = validate_input_image(&bytes)?;
     let _files = store.image_files_lock()?;
     ensure_disk_budget(store, bytes.len() as u64)?;
     let id = uuid();
     let file_name = format!("{id}.{}", info.extension);
-    write_new(&store.root.join("inputs").join(&file_name), &bytes)?;
+    let destination = store.root.join("inputs").join(&file_name);
+    let preview = store.root.join("previews").join(format!("{id}.png"));
+    if preview
+        .try_exists()
+        .map_err(|_| fail("local_storage_unavailable"))?
+    {
+        return Err(fail("local_save_failed"));
+    }
+    write_new(&destination, &bytes)?;
+    created.push(destination);
+    created.push(preview);
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -343,20 +445,14 @@ pub fn import_input(store: &Store, path: &Path, connection: &ConnectionView) -> 
         height: info.height,
         preview_url: save_preview_inner(store, &id, &info.preview)?,
     };
-    store.put(
-        "input",
-        &id,
-        &connection.account_id,
-        &InputRecord {
-            view: view.clone(),
-            account_id: connection.account_id.clone(),
-            connection_id: connection.id.clone(),
-            connection_revision: connection.revision,
-            hash: sha256(&bytes),
-            file_name,
-        },
-    )?;
-    Ok(view)
+    Ok(InputRecord {
+        view,
+        account_id: connection.account_id.clone(),
+        connection_id: connection.id.clone(),
+        connection_revision: connection.revision,
+        hash: sha256(&bytes),
+        file_name,
+    })
 }
 #[derive(Serialize)]
 struct ImageReference {
@@ -581,12 +677,7 @@ pub fn request_bytes(store: &Store, snapshot: &TaskSnapshot) -> Result<Vec<u8>> 
     let mut estimated = serde_json::to_vec(&skeleton)
         .map_err(|_| fail("serialization_failed"))?
         .len();
-    for input in snapshot
-        .inputs
-        .iter()
-        .chain(snapshot.mask.iter())
-        .chain(snapshot.markup.iter())
-    {
+    for input in snapshot.materials() {
         if input.file_name.contains('/')
             || input.file_name.contains('\\')
             || input.file_name.contains("..")
@@ -622,12 +713,7 @@ pub fn request_bytes(store: &Store, snapshot: &TaskSnapshot) -> Result<Vec<u8>> 
         return Err(fail("image_limit_exceeded"));
     }
     let mut references = Vec::new();
-    for input in snapshot
-        .inputs
-        .iter()
-        .chain(snapshot.mask.iter())
-        .chain(snapshot.markup.iter())
-    {
+    for input in snapshot.materials() {
         if input.account_id != snapshot.task.account_id
             || input.connection_id != snapshot.task.connection_id
             || input.connection_revision != snapshot.task.connection_revision
@@ -815,7 +901,7 @@ fn parse_result(bytes: &[u8], maximum_results: u8, api: bool) -> Result<ImageRes
     }
     let mut images = Vec::new();
     for data in response.data {
-        if data.b64_json.len() as u64 > ((MAX_IMAGE_BYTES + 2) / 3) * 4
+        if data.b64_json.len() as u64 > MAX_IMAGE_BYTES.div_ceil(3) * 4
             || data.b64_json.bytes().any(|b| b.is_ascii_whitespace())
         {
             return Err(fail("image_limit_exceeded"));
@@ -963,9 +1049,16 @@ pub struct SaveManifest {
     pub images: Vec<PendingImage>,
 }
 pub fn local_material_available(store: &Store, snapshot: &TaskSnapshot) -> Result<bool> {
-    let Some(manifest) = store.get::<SaveManifest>("local-save-manifest", &snapshot.task.id)?
-    else {
-        return Ok(false);
+    Ok(verified_save_manifest(store, snapshot)?.is_some())
+}
+/// Startup and a local retry must agree on the entire observed set, including
+/// files already moved to their final destination before an interruption.
+fn verified_save_manifest(store: &Store, snapshot: &TaskSnapshot) -> Result<Option<SaveManifest>> {
+    let manifest = match store.get::<SaveManifest>("local-save-manifest", &snapshot.task.id) {
+        Ok(Some(manifest)) => manifest,
+        Ok(None) => return Ok(None),
+        Err(error) if error.code == "local_metadata_invalid" => return Ok(None),
+        Err(error) => return Err(error),
     };
     if manifest.task_id != snapshot.task.id
         || manifest.account_id != snapshot.task.account_id
@@ -973,24 +1066,44 @@ pub fn local_material_available(store: &Store, snapshot: &TaskSnapshot) -> Resul
         || manifest.images.is_empty()
         || manifest.images.len() > snapshot.maximum_results as usize
     {
-        return Ok(false);
+        return Ok(None);
     }
-    for image in manifest.images {
-        crate::identity::validate_uuid(&image.id)?;
+    for image in &manifest.images {
+        if image.task_id != manifest.task_id
+            || image.account_id != manifest.account_id
+            || crate::identity::validate_uuid(&image.id).is_err()
+        {
+            return Ok(None);
+        }
         let source = store.root.join("pending-save").join(&image.file_name);
-        let target = owned_image_path(store, &image.file_name)?;
+        let Ok(target) = owned_image_path(store, &image.file_name) else {
+            return Ok(None);
+        };
         let bytes = match bounded_read(
             if source.exists() { &source } else { &target },
             MAX_IMAGE_BYTES,
         ) {
             Ok(b) => b,
-            Err(_) => return Ok(false),
+            Err(_) => return Ok(None),
         };
         if sha256(&bytes) != image.hash || bytes.len() as u64 != image.bytes {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    Ok(true)
+    Ok(Some(manifest))
+}
+/// Call with image_files locked. A previous attempt may already have staged
+/// part of this set, in which case disk_usage accounts for those files.
+pub(crate) fn unstaged_bytes(store: &Store, images: &[ReceivedImage]) -> u64 {
+    images
+        .iter()
+        .filter(|image| {
+            let name = format!("{}.{}", image.id, image.info.extension);
+            !store.root.join("pending-save").join(&name).exists()
+                && !store.root.join("images").join(&name).exists()
+        })
+        .map(|image| image.bytes.len() as u64)
+        .sum()
 }
 /// This is local result material only. There is no endpoint or mechanism to fetch it again.
 pub fn stage_received(
@@ -1019,14 +1132,6 @@ pub fn stage_received(
     if out.is_empty() || out.len() > snapshot.maximum_results as usize {
         return Err(fail("invalid_image_response"));
     }
-    let total = out
-        .iter()
-        .filter(|i| {
-            !store.root.join("pending-save").join(&i.file_name).exists()
-                && !store.root.join("images").join(&i.file_name).exists()
-        })
-        .map(|i| i.bytes)
-        .sum();
     // Persist the complete observed result set before writing its first binary file.
     store.put(
         "local-save-manifest",
@@ -1040,7 +1145,7 @@ pub fn stage_received(
             images: out.clone(),
         },
     )?;
-    ensure_disk_budget(store, total)?;
+    ensure_disk_budget(store, unstaged_bytes(store, images))?;
     out.clear();
     for image in images {
         validate_uuid_image(&image.id)?;
@@ -1075,31 +1180,8 @@ fn validate_uuid_image(id: &str) -> Result<()> {
 }
 pub fn finish_local_save(store: &Store, snapshot: &TaskSnapshot) -> Result<Vec<HistoryImage>> {
     let _files = store.image_files_lock()?;
-    let mut manifest = store
-        .get::<SaveManifest>("local-save-manifest", &snapshot.task.id)?
-        .ok_or_else(|| fail("local_result_incomplete"))?;
-    if manifest.task_id != snapshot.task.id
-        || manifest.account_id != snapshot.task.account_id
-        || manifest.panel_origin != snapshot.panel_origin
-        || manifest.images.is_empty()
-        || manifest.images.len() > snapshot.maximum_results as usize
-    {
-        return Err(fail("local_result_incomplete"));
-    }
-    // Missing any observed material stays incomplete, even if another image was saved.
-    for item in &manifest.images {
-        crate::identity::validate_uuid(&item.id)?;
-        let source = store.root.join("pending-save").join(&item.file_name);
-        let target = owned_image_path(store, &item.file_name)?;
-        let bytes = bounded_read(
-            if source.exists() { &source } else { &target },
-            MAX_IMAGE_BYTES,
-        )
-        .map_err(|_| fail("local_result_incomplete"))?;
-        if bytes.len() as u64 != item.bytes || sha256(&bytes) != item.hash {
-            return Err(fail("local_result_incomplete"));
-        }
-    }
+    let mut manifest =
+        verified_save_manifest(store, snapshot)?.ok_or_else(|| fail("local_result_incomplete"))?;
     let pending = manifest.images.clone();
     let mut out = Vec::new();
     for item in pending {

@@ -52,7 +52,8 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn EnumWindows(callback: unsafe extern "system" fn(Handle, isize) -> i32, data: isize) -> i32;
     fn GetWindowThreadProcessId(window: Handle, pid: *mut u32) -> u32;
-    fn GetClassNameW(window: Handle, name: *mut u16, length: i32) -> i32;
+    fn IsWindowVisible(window: Handle) -> i32;
+    fn GetWindowLongW(window: Handle, index: i32) -> i32;
 }
 struct Owned(Handle);
 impl Drop for Owned {
@@ -71,14 +72,15 @@ fn unix_micros(time: FileTime) -> Option<i64> {
     let ticks = ((time.high as u64) << 32) | time.low as u64;
     i64::try_from(ticks.checked_sub(116_444_736_000_000_000)? / 10).ok()
 }
+fn desktop_window(visible: bool, style: u32) -> bool {
+    // Electron's native class name is not a stable application identity.
+    // Keep hidden/minimized ordinary app windows, but not message-only helpers.
+    visible || style & (0x00c0_0000 | 0x0004_0000) != 0
+}
 unsafe extern "system" fn window(window: Handle, data: isize) -> i32 {
-    let mut class = [0u16; 64];
-    let length = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
-    if length > 0
-        && String::from_utf16(&class[..length as usize])
-            .ok()
-            .as_deref()
-            == Some("Chrome_WidgetWin_1")
+    if desktop_window(unsafe { IsWindowVisible(window) } != 0, unsafe {
+        GetWindowLongW(window, -16)
+    } as u32)
     {
         let mut pid = 0;
         unsafe {
@@ -114,6 +116,7 @@ pub(super) fn collect(client: &ClientView) -> Option<Vec<Process>> {
     entry.size = size_of::<Entry>() as u32;
     let mut next = unsafe { Process32FirstW(snapshot.0, &mut entry) };
     let mut result = Vec::new();
+    let mut main_seen = false;
     let mut count = 0;
     while next != 0 {
         count += 1;
@@ -150,6 +153,7 @@ pub(super) fn collect(client: &ClientView) -> Option<Vec<Process>> {
                     } else {
                         let path = String::from_utf16(&path[..length as usize]).ok()?;
                         let is_main = same_path(&path, &main);
+                        main_seen |= is_main;
                         if is_main
                             || (client.client == ClientKind::Codex && same_path(&path, &backend))
                         {
@@ -186,7 +190,13 @@ pub(super) fn collect(client: &ClientView) -> Option<Vec<Process>> {
     if unsafe { GetLastError() } != 18 {
         return None;
     }
-    Some(result)
+    // A qualified desktop executable without an observable app window is
+    // uncertain (including shell-hosted MSIX windows), not proof it is stopped.
+    if main_seen && !result.iter().any(|process| process.desktop) {
+        None
+    } else {
+        Some(result)
+    }
 }
 
 #[cfg(test)]
@@ -209,5 +219,14 @@ mod tests {
             }),
             Some(1_234_567)
         );
+    }
+
+    #[test]
+    fn windows_desktop_windows_do_not_depend_on_a_chromium_class_name() {
+        assert!(desktop_window(true, 0));
+        assert!(desktop_window(false, 0x00c0_0000));
+        assert!(desktop_window(false, 0x0004_0000));
+        assert!(!desktop_window(false, 0x8000_0000));
+        assert!(!desktop_window(false, 0));
     }
 }

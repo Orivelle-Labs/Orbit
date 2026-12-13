@@ -6,7 +6,7 @@ use orbit_core::{
     clipboard::{ClipboardImage, ImageClipboardSink},
     dto::*,
     error::{Result, fail},
-    service::Service,
+    service::{ImageMaterials, Service},
     updates,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use tauri_plugin_opener::OpenerExt;
 
 pub struct Native {
     pub service: Arc<Service>,
+    pub image_drops: crate::image_drop::ImageDrops,
     pub downloads: orbit_core::update_download::Downloads,
     pub _instance: orbit_core::runtime_lock::RuntimeLock,
 }
@@ -101,12 +102,16 @@ pub struct ListModels {
     connection_id: String,
     #[serde(default)]
     cached: bool,
+    #[serde(default)]
+    sync_catalog: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshAccount {
     connection_id: String,
     expected_revision: u64,
+    #[serde(default)]
+    reconcile_images: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -177,8 +182,18 @@ pub enum ImageMaterialRole {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ReleaseImageInputs {
+    account_id: String,
+    connection_id: String,
+    input_ids: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ImageSelection {
     connection_id: String,
+    expected_revision: u64,
+    remaining: usize,
+    drop_id: Option<String>,
     #[serde(default)]
     purpose: Option<ImageMaterialRole>,
 }
@@ -272,21 +287,6 @@ pub struct Copied {
 pub struct Deleted {
     deleted: u32,
 }
-#[derive(Clone, Serialize)]
-pub struct InputsEvent {
-    pub account_id: String,
-    pub connection_id: String,
-    pub connection_revision: u64,
-    pub inputs: Vec<ImageInput>,
-}
-#[derive(Clone, Serialize)]
-pub struct ScopedErrorEvent {
-    pub error: PublicError,
-    pub account_id: Option<String>,
-    pub connection_id: Option<String>,
-    pub connection_revision: Option<u64>,
-}
-
 #[cfg(not(windows))]
 #[tauri::command]
 pub async fn bootstrap(native: State<'_, Native>, request: Empty) -> Result<BootstrapView> {
@@ -321,10 +321,19 @@ pub async fn refresh_account(
     native: State<'_, Native>,
     request: RefreshAccount,
 ) -> Result<BootstrapView> {
-    native
+    let state = native
         .service
         .refresh_account(&request.connection_id, request.expected_revision)
-        .await
+        .await?;
+    if request.reconcile_images
+        && state.active_connection_id.as_deref() == Some(&request.connection_id)
+    {
+        let service = native.service.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = service.reconcile_pending_images().await;
+        });
+    }
+    Ok(state)
 }
 #[tauri::command]
 pub async fn start_login(
@@ -364,6 +373,11 @@ pub fn select_node(native: State<'_, Native>, request: Node) -> Result<Bootstrap
 pub async fn list_models(native: State<'_, Native>, request: ListModels) -> Result<Vec<ModelView>> {
     if request.cached {
         native.service.cached_models(&request.connection_id)
+    } else if request.sync_catalog {
+        native
+            .service
+            .refresh_bound_models(&request.connection_id)
+            .await
     } else {
         native.service.list_models(&request.connection_id).await
     }
@@ -475,38 +489,73 @@ pub async fn select_image_inputs(
 ) -> Result<Vec<ImageInput>> {
     let service = native.service.clone();
     let frozen = service.connection_view(&request.connection_id)?;
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        if request.purpose.is_some() {
-            app.dialog()
-                .file()
-                .add_filter("PNG", &["png"])
-                .blocking_pick_file()
-                .map(|file| vec![file])
-        } else {
-            app.dialog()
-                .file()
-                .add_filter("PNG / JPEG / WebP", &["png", "jpg", "jpeg", "webp"])
-                .blocking_pick_files()
-        }
-    })
-    .await
-    .map_err(|_| fail("file_dialog_unavailable"))?;
-    let Some(files) = picked else {
-        return Ok(vec![]);
-    };
-    let paths = files
-        .into_iter()
-        .map(|file| file.into_path().map_err(|_| fail("invalid_path")))
-        .collect::<Result<Vec<_>>>()?;
-    let current = service.connection_view(&request.connection_id)?;
-    if current.revision != frozen.revision || current.account_id != frozen.account_id {
+    if frozen.revision != request.expected_revision {
         return Err(fail("connection_conflict"));
     }
+    if !(1..=16).contains(&request.remaining)
+        || (request.purpose.is_some() && (request.remaining != 1 || request.drop_id.is_some()))
+    {
+        return Err(fail("image_input_limit_exceeded"));
+    }
+    let paths = if let Some(drop_id) = request.drop_id {
+        native.image_drops.take(&drop_id, &frozen)?
+    } else {
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            if request.purpose.is_some() {
+                app.dialog()
+                    .file()
+                    .add_filter("PNG", &["png"])
+                    .blocking_pick_file()
+                    .map(|file| vec![file])
+            } else {
+                app.dialog()
+                    .file()
+                    .add_filter("PNG / JPEG / WebP", &["png", "jpg", "jpeg", "webp"])
+                    .blocking_pick_files()
+            }
+        })
+        .await
+        .map_err(|_| fail("file_dialog_unavailable"))?;
+        let Some(files) = picked else {
+            return Ok(vec![]);
+        };
+        files
+            .into_iter()
+            .map(|file| file.into_path().map_err(|_| fail("invalid_path")))
+            .collect::<Result<Vec<_>>>()?
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        service.import_inputs(&request.connection_id, &paths)
+        service.import_selected_inputs(&frozen.id, frozen.revision, request.remaining, &paths)
     })
     .await
     .map_err(|_| fail("image_worker_failed"))?
+}
+#[tauri::command]
+pub async fn release_image_inputs(
+    native: State<'_, Native>,
+    request: ReleaseImageInputs,
+) -> Result<()> {
+    let service = native.service.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.release_image_inputs(
+            &request.account_id,
+            &request.connection_id,
+            &request.input_ids,
+        )
+    })
+    .await
+    .map_err(|_| fail("image_worker_failed"))?
+}
+#[tauri::command]
+pub async fn image_storage_usage(
+    native: State<'_, Native>,
+    request: Empty,
+) -> Result<orbit_core::images::ImageStorageUsage> {
+    let _ = request;
+    let service = native.service.clone();
+    tauri::async_runtime::spawn_blocking(move || service.image_storage_usage())
+        .await
+        .map_err(|_| fail("image_worker_failed"))?
 }
 #[tauri::command]
 pub async fn use_history_as_input(
@@ -562,9 +611,11 @@ pub async fn create_image_task(native: State<'_, Native>, request: CreateTask) -
             &request.model_id,
             request.prompt,
             request.parameters,
-            request.input_ids,
-            request.mask_input_id,
-            request.markup_input_id,
+            ImageMaterials {
+                input_ids: request.input_ids,
+                mask_id: request.mask_input_id,
+                markup_id: request.markup_input_id,
+            },
         )
     })
     .await
