@@ -936,36 +936,193 @@ impl Service {
         let mut bindings = vec![];
         let engine = self.config_engine();
         let cache = self.account_cache(record)?;
-        for journal in self
-            .store
-            .list::<Journal>("journal", Some(&record.view.account_id))?
-        {
-            if journal.purpose != JournalPurpose::Switch
-                || journal.phase != "committed"
-                || journal.installation.id != record.installation_id
-                || journal.installation.origin != record.view.panel_origin
+        let now = chrono::Utc::now().timestamp();
+        for client in [ClientKind::Codex, ClientKind::Claude] {
+            let Ok(binding_id) = self.configured_key_binding(client) else {
+                continue;
+            };
+            let Some(binding) = self.store.get::<HelperBinding>("binding", &binding_id)? else {
+                continue;
+            };
+            if !binding.enabled
+                || binding.client != client
+                || binding.account_id != record.view.account_id
+                || binding.origin != record.view.panel_origin
+                || binding.installation_id != record.installation_id
+                || binding.authorization_epoch != record.authorization_epoch
+                || binding.expires_at.is_some_and(|at| at <= now)
+                || self
+                    .store
+                    .meta(&authorization_epoch_reference(
+                        &binding.origin,
+                        &binding.installation_id,
+                        &binding.account_id,
+                    ))?
+                    .and_then(|epoch| epoch.parse::<u64>().ok())
+                    != Some(binding.authorization_epoch)
+                || self
+                    .store
+                    .meta(&crate::identity::credential_disabled_reference(
+                        &binding.secret_reference,
+                    ))?
+                    .as_deref()
+                    == Some("1")
             {
                 continue;
             }
-            let (id, revision, claude_mapping) = engine.key_binding(&journal)?;
-            let name = cache
-                .keys
-                .iter()
-                .find(|key| key.api_key_id == id)
+            // Historical backup journals are retired on startup. The selected
+            // helper and retained credential identify the live binding without
+            // depending on those backups or on Orbit's current default key.
+            let credential = self
+                .store
+                .get::<KeyCredential>("api-key-credential", &binding.secret_reference)?;
+            let mut id = if let Some(credential) = credential {
+                if !credential.enabled
+                    || credential.origin != binding.origin
+                    || credential.account_id != binding.account_id
+                    || credential.installation_id != binding.installation_id
+                    || credential.authorization_epoch != binding.authorization_epoch
+                    || credential.secret_reference != binding.secret_reference
+                    || credential.key_revision != binding.credential_revision
+                    || credential.expires_at.is_some_and(|at| at <= now)
+                {
+                    continue;
+                }
+                Some(credential.api_key_id)
+            } else if record.credential_reference.as_ref() == Some(&binding.secret_reference)
+                && record.view.credential_revision.as_ref() == Some(&binding.credential_revision)
+            {
+                record.api_key_id.clone()
+            } else {
+                None
+            };
+            let mut claude_mapping = None;
+            if client == ClientKind::Claude
+                && let Some(mapping_record) = self
+                    .store
+                    .get::<crate::claude_mapping::MappingRecord>("claude-mapping", &binding.id)?
+                && mapping_record.context.binding_id == binding.id
+                && let Some(journal) = self
+                    .store
+                    .get::<Journal>("journal", &mapping_record.journal_id)?
+                && let Ok((saved_id, _, mapping)) = engine.key_binding(&journal, &binding)
+            {
+                // Only the selected mapping's authenticated receipt is needed;
+                // ordinary key reads never enumerate or decrypt old backups.
+                if id.is_none() {
+                    id = saved_id;
+                }
+                claude_mapping = mapping;
+            }
+            let name = id
+                .as_ref()
+                .and_then(|id| {
+                    cache
+                        .keys
+                        .iter()
+                        .find(|key| key.api_key_id.as_ref() == Some(id))
+                })
                 .map(|key| key.name.clone())
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "API Key".into());
             bindings.push(KeyBindingView {
-                client: journal.client,
-                current: id == record.api_key_id
-                    && Some(&revision) == record.view.credential_revision.as_ref(),
+                client,
+                current: id.is_some()
+                    && id == record.api_key_id
+                    && Some(&binding.credential_revision)
+                        == record.view.credential_revision.as_ref(),
                 api_key_id: id,
                 name,
-                key_revision: revision,
+                key_revision: binding.credential_revision,
                 claude_mapping,
             });
         }
         Ok(bindings)
+    }
+
+    /// Read the helper selected by the client's current configuration. This is
+    /// display evidence only; it neither enables a grant nor reads its secret.
+    fn configured_key_binding(&self, client: ClientKind) -> Result<String> {
+        let id = match client {
+            ClientKind::Codex => {
+                let bytes = read_file(&self.paths.codex_config)?;
+                let doc = crate::codex_config::document(bytes.as_deref())?;
+                let profile = doc
+                    .get("profile")
+                    .map(|selector| {
+                        selector
+                            .as_str()
+                            .and_then(|name| doc.get("profiles")?.get(name)?.as_table_like())
+                            .ok_or_else(|| fail("configuration_conflict"))
+                    })
+                    .transpose()?;
+                let field = |name: &str| {
+                    profile
+                        .and_then(|profile| profile.get(name))
+                        .or_else(|| doc.get(name))
+                };
+                let provider = field("model_provider")
+                    .and_then(toml_edit::Item::as_str)
+                    .and_then(|id| doc.get("model_providers")?.get(id))
+                    .ok_or_else(|| fail("configuration_conflict"))?;
+                let auth = provider
+                    .get("auth")
+                    .ok_or_else(|| fail("configuration_conflict"))?;
+                let args = auth
+                    .get("args")
+                    .and_then(toml_edit::Item::as_array)
+                    .ok_or_else(|| fail("configuration_conflict"))?;
+                if auth.get("command").and_then(toml_edit::Item::as_str)
+                    != self.paths.helper.to_str()
+                    || args.len() != 2
+                    || args.get(0).and_then(toml_edit::Value::as_str) != Some("codex")
+                    || field("model_catalog_json").and_then(toml_edit::Item::as_str)
+                        != self.paths.codex_catalog().to_str()
+                {
+                    return Err(fail("configuration_conflict"));
+                }
+                args.get(1)
+                    .and_then(toml_edit::Value::as_str)
+                    .ok_or_else(|| fail("binding_disabled"))?
+                    .to_owned()
+            }
+            ClientKind::Claude => {
+                let main = read_file(
+                    &self
+                        .paths
+                        .claude_library
+                        .parent()
+                        .ok_or_else(|| fail("invalid_path"))?
+                        .join("claude_desktop_config.json"),
+                )?
+                .ok_or_else(|| fail("configuration_conflict"))?;
+                let main: Value =
+                    serde_json::from_slice(&main).map_err(|_| fail("configuration_conflict"))?;
+                let (_, selected) = self.claude_source()?;
+                let (_, bytes) = selected.ok_or_else(|| fail("configuration_conflict"))?;
+                let profile: Value =
+                    serde_json::from_slice(&bytes).map_err(|_| fail("configuration_conflict"))?;
+                let args = profile["inferenceCredentialHelperArgs"]
+                    .as_array()
+                    .ok_or_else(|| fail("configuration_conflict"))?;
+                if main["deploymentMode"].as_str() != Some("3p")
+                    || profile["inferenceProvider"].as_str() != Some("gateway")
+                    || profile["inferenceCredentialKind"].as_str() != Some("helper-script")
+                    || profile["inferenceGatewayAuthScheme"].as_str() != Some("bearer")
+                    || profile["inferenceCredentialHelper"].as_str() != self.paths.helper.to_str()
+                    || args.len() != 2
+                    || !matches!(args[0].as_str(), Some("claude" | "claude-map"))
+                {
+                    return Err(fail("configuration_conflict"));
+                }
+                args[1]
+                    .as_str()
+                    .ok_or_else(|| fail("binding_disabled"))?
+                    .to_owned()
+            }
+        };
+        validate_uuid(&id)?;
+        Ok(id)
     }
 }
 

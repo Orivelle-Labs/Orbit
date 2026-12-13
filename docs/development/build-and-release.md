@@ -100,6 +100,10 @@ Windows updater 的独立入口会在同仓库祖先运行中寻找已归档测�
 - Windows 原生集成沿 [prepare-installers.ps1](../../tests/windows/prepare-installers.ps1)与 [with-panel-fixture.ps1](../../tests/windows/with-panel-fixture.ps1)检查正式基线摘要、安装/升级及真实系统行为。基线优先使用 GitHub asset 的 SHA-256 digest；缺少此元数据的旧发布仍可读取历史 `SHA256SUMS`。Panel/图片服务为受控 HTTPS fixture，不能据此证明真实上游或第三方客户端配置。
 - macOS [verify-dmg-layout.mjs](../../scripts/verify-dmg-layout.mjs)只在 GitHub-hosted Mac 运行：实际校验并只读挂载 DMG，核对 app、Applications 链接、背景精确字节、Finder 布局及截图。证据写 `runtime/logs/dmg/`；这不包含用户机器实际拖拽安装或在线更新重启。
 
+Windows NSIS 提供简体中文、繁体中文和英文。[语言 hook](../../src-tauri/windows/installer-language.nsh)依照锁定 Tauri 模板的 MUI2 调用顺序，
+让交互安装可重新选择旧版保存的英文；`/P`、`/UPDATE` 或 silent 运行沿用已保存的语言，卸载继续使用原 MUI 语言恢复逻辑。
+[编译夹具](../../tests/windows/installer-language.nsi)核对安装与卸载两处宏展开，仅用于预处理和编译；实际 Windows 安装、升级及卸载界面仍需对应候选验收。
+
 每次记录候选来源、产物摘要、实际执行组件、失败及未运行项目；[历史验证](../testing/validation.md)中的旧截图或统计不能代替本次结果。
 
 ## 正式发布与 updater 合同

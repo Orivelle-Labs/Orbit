@@ -32,6 +32,17 @@ export const useApiKeysStore = defineStore("api-keys", () => {
   let generation = 0;
   let requested = false;
   let listScope = "";
+  let listBindings = "";
+  const bindingScope = computed(() =>
+    JSON.stringify(
+      orbit.state.clients.map((client) => [
+        client.client,
+        client.configuration_state,
+        client.codex_route_revision,
+        client.claude_route_revision,
+      ]),
+    ),
+  );
   const identity = computed(() => {
     const connection = orbit.activeConnection;
     return connection
@@ -53,10 +64,12 @@ export const useApiKeysStore = defineStore("api-keys", () => {
     requested = true;
     const queryScope = scope();
     const captured = orbit.scope;
+    const capturedBindings = bindingScope.value;
     const request = ++generation;
     error.value = null;
     if (!queryScope || !orbit.native) {
       listScope = "";
+      listBindings = "";
       // Token rotation keeps the same actor. Retain its metadata while reads
       // pause, but never preserve an expired or logged-out account's page.
       if (
@@ -70,6 +83,7 @@ export const useApiKeysStore = defineStore("api-keys", () => {
     }
     loading.value = true;
     listScope = captured;
+    listBindings = capturedBindings;
     try {
       const result = await call("list_api_keys", {
         ...queryScope,
@@ -77,7 +91,11 @@ export const useApiKeysStore = defineStore("api-keys", () => {
         status: status.value,
         page: number.value,
       });
-      if (request === generation && captured === orbit.scope) {
+      if (
+        request === generation &&
+        captured === orbit.scope &&
+        capturedBindings === bindingScope.value
+      ) {
         page.value = result;
         if (result.page > result.last_page && result.last_page > 0) {
           number.value = result.last_page;
@@ -85,7 +103,11 @@ export const useApiKeysStore = defineStore("api-keys", () => {
         }
       }
     } catch (reason) {
-      if (request === generation && captured === orbit.scope)
+      if (
+        request === generation &&
+        captured === orbit.scope &&
+        capturedBindings === bindingScope.value
+      )
         error.value = publicFailure(reason);
     } finally {
       if (request === generation) loading.value = false;
@@ -220,6 +242,7 @@ export const useApiKeysStore = defineStore("api-keys", () => {
     () => {
       ++generation;
       listScope = "";
+      listBindings = "";
       page.value = null;
       error.value = null;
       search.value = "";
@@ -230,8 +253,13 @@ export const useApiKeysStore = defineStore("api-keys", () => {
     },
     { flush: "sync" },
   );
-  watch([() => orbit.scope, busy], () => {
-    if (requested && !busy.value && listScope !== orbit.scope) void load();
+  watch([() => orbit.scope, bindingScope, busy], () => {
+    if (
+      requested &&
+      !busy.value &&
+      (listScope !== orbit.scope || listBindings !== bindingScope.value)
+    )
+      void load();
   });
   watch(
     () => orbit.state.session.status,

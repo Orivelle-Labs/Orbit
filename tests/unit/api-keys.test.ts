@@ -449,6 +449,65 @@ describe("API Key spending amounts", () => {
   );
 });
 describe("API Key account and secret boundaries", () => {
+  it("shows the client's existing binding when it differs from Orbit's default and is outside the current key page", async () => {
+    const page = apiKeyPage();
+    page.selected = page.items[1]!;
+    page.items = [page.selected];
+    page.bindings = [{ ...page.bindings[0]!, current: false }];
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys" ? page : [],
+    );
+    await show();
+    const rows = wrapper!.findAll(".key-binding");
+    expect(rows[0]!.get(".key-bound-name").text()).toBe("日常开发");
+    expect(rows[0]!.get(".key-binding-ok").text()).toBe("已绑定");
+    expect(rows[0]!.find("button").text()).toBe("更新接入");
+    expect(rows[1]!.get(".key-bound-name").text()).toBe("未绑定");
+    expect(rows[1]!.find(".key-binding-ok").exists()).toBe(false);
+    expect(rows[1]!.find("button").text()).toBe("前往接入");
+  });
+  it("does not describe a known helper binding as unbound when its key metadata is unavailable", async () => {
+    const page = apiKeyPage();
+    page.items = [];
+    page.total = 0;
+    page.selected = null;
+    page.selected_ready = false;
+    page.bindings = [
+      { ...page.bindings[0]!, api_key_id: null, name: "", current: false },
+    ];
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys" ? page : [],
+    );
+    await show();
+    const row = wrapper!.get(".key-binding");
+    expect(row.get(".key-bound-name").text()).toBe("API Key");
+    expect(row.get(".key-binding-ok").text()).toBe("已绑定");
+    expect(row.find("button").text()).toBe("更新接入");
+  });
+  it("refreshes bindings after a client configuration changes without changing the active account scope", async () => {
+    const orbit = useOrbitStore();
+    const api = useApiKeysStore();
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys" ? apiKeyPage({ bindings: [] }) : [],
+    );
+    await api.load();
+    bridge.call
+      .mockClear()
+      .mockImplementation((command) =>
+        command === "list_api_keys" ? apiKeyPage() : [],
+      );
+    const scope = orbit.scope;
+    const state = bootstrap("synthetic-account-a", 2);
+    state.clients[0]!.configuration_state = "saved";
+    state.clients[0]!.codex_route_revision = "new-helper-route";
+    orbit.acceptState(state);
+    await flushPromises();
+    expect(orbit.scope).toBe(scope);
+    expect(api.page?.bindings).toHaveLength(2);
+    expect(
+      bridge.call.mock.calls.filter(([command]) => command === "list_api_keys"),
+    ).toHaveLength(1);
+  });
   it("commits a selection from its returned state without waiting for a slow metadata list or another bootstrap", async () => {
     const api = useApiKeysStore();
     await api.load();

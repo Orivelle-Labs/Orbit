@@ -469,7 +469,8 @@ const zh = {
   "client.managed": "组织管理配置",
   "client.configurationBlocked": "本地用户配置写入受阻",
   "client.configurationUnverified": "本地用户配置写入资格待确认",
-  "client.remotePolicyUnknown": "远端组织策略未确认，可能影响配置生效。",
+  "client.organizationAccountHint":
+    "如使用组织管理的账户，请确认该组织允许自定义接入。",
   "access.title": "管理桌面接入",
   "access.waitDetection": "正在检查桌面应用，请稍候。",
   "access.connectAccountFirst": "请先连接 Orivelle 账户。",
@@ -586,8 +587,6 @@ const zh = {
   "access.codexConfigurationCli": "已安装目标的配置 CLI 版本",
   "access.codexDefaultScope":
     "本次仅变更下列默认用户配置文件，可能同时影响使用同一目录的 CLI / IDE。远端、云端及自定义配置目录不在本次范围。",
-  "access.remotePolicyWarning":
-    "远端组织策略尚未确认，可能影响本地配置生效。确认后仅变更默认用户配置，载入与连接仍待验证。",
   "access.codexConfigurationUnavailable":
     "尚未确认已安装 Codex 的配置合同或默认用户配置路径，本次不能保存或恢复。请重新预览。",
   "access.codexConfigurationChanged":
@@ -1447,8 +1446,8 @@ const en: Record<keyof typeof zh, string> = {
   "client.managed": "Managed configuration",
   "client.configurationBlocked": "Local user configuration writes blocked",
   "client.configurationUnverified": "Local configuration write check pending",
-  "client.remotePolicyUnknown":
-    "Remote organization policy is unconfirmed and may affect configuration activation.",
+  "client.organizationAccountHint":
+    "With an organization-managed account, confirm that your organization allows custom connections.",
   "access.title": "Manage desktop access",
   "access.waitDetection": "Checking installed desktop apps…",
   "access.connectAccountFirst": "Connect your Orivelle account first.",
@@ -1579,8 +1578,6 @@ const en: Record<keyof typeof zh, string> = {
   "access.codexConfigurationCli": "Installed configuration target CLI version",
   "access.codexDefaultScope":
     "Only the default user configuration files below will change. CLI / IDE clients using the same directory may also be affected. Remote, cloud and custom configuration directories are outside this scope.",
-  "access.remotePolicyWarning":
-    "Remote organization policy is unconfirmed and may affect whether this configuration takes effect. Confirmation changes only the default user configuration; loading and connection remain unverified.",
   "access.codexConfigurationUnavailable":
     "The installed Codex configuration contract or default user configuration path is unconfirmed. Saving or restoring is unavailable. Create a new preview.",
   "access.codexConfigurationChanged":

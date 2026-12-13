@@ -25,6 +25,7 @@ import type {
   ApiKeyStatus,
   ServiceTier,
   ApiKeyChanges,
+  KeyBindingView,
 } from "../shared/api-keys";
 import "../api-keys.css";
 
@@ -111,11 +112,9 @@ const current = computed(() =>
 const defaultId = computed(() => api.page?.selected?.id ?? "");
 const bound = computed(() => ({
   codex:
-    api.page?.bindings.find((binding) => binding.client === "codex")
-      ?.api_key_id ?? "",
+    api.page?.bindings.find((binding) => binding.client === "codex") ?? null,
   claude:
-    api.page?.bindings.find((binding) => binding.client === "claude")
-      ?.api_key_id ?? "",
+    api.page?.bindings.find((binding) => binding.client === "claude") ?? null,
 }));
 const statusLabels = computed<Record<ApiKeyStatus, string>>(() => ({
   active: t("keys.active"),
@@ -204,10 +203,12 @@ function money(value: string) {
 }
 const tierLabel = (tier: Tier) =>
   tierOptions.value.find((option) => option.value === tier)?.label;
-const keyName = (id: string) =>
-  keys.value.find((key) => key.id === id)?.name ??
-  api.page?.bindings.find((binding) => binding.api_key_id === id)?.name ??
-  t("keys.unbound");
+const keyName = (binding: KeyBindingView | null) =>
+  binding
+    ? keys.value.find((key) => key.id === binding.api_key_id)?.name ||
+      binding.name ||
+      "API Key"
+    : t("keys.unbound");
 const tone = (status: ApiKeyStatus) =>
   status === "active"
     ? "success"
@@ -520,7 +521,10 @@ onUnmounted(() => {
     </p>
 
     <section
-      v-if="api.page && (current || api.page.total > 0)"
+      v-if="
+        api.page &&
+        (current || api.page.total > 0 || api.page.bindings.length > 0)
+      "
       class="key-current"
       :aria-label="t('keys.currentAria')"
     >
@@ -560,16 +564,10 @@ onUnmounted(() => {
         >
           <span class="key-client-name">{{ clientLabels[client] }}</span
           ><span class="key-bound-name">{{ keyName(bound[client]) }}</span
-          ><span
-            v-if="
-              api.page?.bindings.some(
-                (binding) => binding.client === client && binding.current,
-              )
-            "
-            class="key-binding-ok"
+          ><span v-if="bound[client]" class="key-binding-ok"
             ><OrbitIcon name="check" :size="13" />{{ t("keys.bound") }}</span
           ><button
-            v-else
+            v-if="!bound[client]?.current"
             class="text-button key-update"
             :disabled="readOnly || !api.page?.selected_ready"
             @click="requestUpdate(client)"
@@ -961,17 +959,17 @@ onUnmounted(() => {
         <p v-if="detail.id === defaultId">
           <OrbitIcon name="check" :size="14" />{{ t("keys.defaultKey") }}
         </p>
-        <p v-if="detail.id === bound.codex">
+        <p v-if="detail.id === bound.codex?.api_key_id">
           <OrbitIcon name="window" :size="14" />Codex
         </p>
-        <p v-if="detail.id === bound.claude">
+        <p v-if="detail.id === bound.claude?.api_key_id">
           <OrbitIcon name="window" :size="14" />Claude Desktop
         </p>
         <p
           v-if="
             detail.id !== defaultId &&
-            detail.id !== bound.codex &&
-            detail.id !== bound.claude
+            detail.id !== bound.codex?.api_key_id &&
+            detail.id !== bound.claude?.api_key_id
           "
           class="muted"
         >

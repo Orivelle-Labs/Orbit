@@ -95,6 +95,22 @@ fn scope_valid(
 }
 
 impl Service {
+    pub(super) fn upgrade_codex_activation_route(
+        store: &Store,
+        previous: &str,
+        current: &str,
+    ) -> Result<()> {
+        if let Some(mut activation) = store.get::<Activation>("client-activation", "codex")?
+            && activation.route_revision == previous
+        {
+            // The caller proved that the exact legacy route is unchanged.
+            // Updating its fingerprint must not move the actual save boundary.
+            activation.route_revision = current.into();
+            store.put("client-activation", "codex", "local", &activation)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_client_activation_store(store: &Store) -> Result<()> {
         let _ = store.list::<Activation>("client-activation", None)?;
         Ok(())
@@ -529,6 +545,16 @@ mod tests {
                         .saved_at_micros,
                     saved.saved_at_micros
                 );
+                // The desktop persists its selected model/effort to the shared
+                // config. Those preferences do not replace its helper or route.
+                let bytes = read_file(&service.paths.codex_config).unwrap().unwrap();
+                let mut document = crate::codex_config::document(Some(&bytes)).unwrap();
+                document["model"] = toml_edit::value("another-personal-model");
+                document["model_reasoning_effort"] = toml_edit::value("high");
+                std::fs::write(&service.paths.codex_config, document.to_string()).unwrap();
+                service.reconcile_client_activations().unwrap();
+                assert_eq!(state(&service).configuration_state, "saved");
+                assert_eq!(state(&service).activation_state, Some(State::Connected));
             }
             // Explicit revocation removes the connected badge even before the
             // next process poll.
@@ -575,5 +601,282 @@ mod tests {
             assert_eq!(state(&service).configuration_state, "not_configured");
             assert_eq!(state(&service).activation_state, None);
         }
+    }
+
+    #[test]
+    fn legacy_codex_route_receipts_upgrade_only_when_the_saved_route_still_matches() {
+        for (edited_before_upgrade, retained_switch) in
+            [(false, false), (true, false), (true, true)]
+        {
+            let f = crate::service::tests::policy_fixture(ClientKind::Codex);
+            let preview = f
+                .service
+                .preview_client_config(
+                    &f.record.view.id,
+                    f.record.view.revision,
+                    ClientKind::Codex,
+                    &f.model,
+                )
+                .unwrap();
+            let applied = f
+                .service
+                .apply_client_config(&preview.id, true, false)
+                .unwrap();
+            if retained_switch {
+                crate::service::tests::mark_switch_snapshot(
+                    &f.service,
+                    applied.snapshot_id.as_deref().unwrap(),
+                );
+            }
+            let revision = codex_file_revisions(
+                &f.service.paths.codex_config,
+                &f.service.paths.codex_catalog(),
+            )
+            .unwrap();
+            let mut client: ClientView = f
+                .service
+                .store
+                .get("client-state", "codex")
+                .unwrap()
+                .unwrap();
+            client.codex_route_revision = revision.legacy_route;
+            f.service
+                .store
+                .put("client-state", "codex", "local", &client)
+                .unwrap();
+            let personalize = || {
+                let bytes = read_file(&f.service.paths.codex_config).unwrap().unwrap();
+                let mut document = crate::codex_config::document(Some(&bytes)).unwrap();
+                document["model"] = toml_edit::value("personal-model");
+                std::fs::write(&f.service.paths.codex_config, document.to_string()).unwrap();
+            };
+            if edited_before_upgrade {
+                personalize();
+            }
+            let calls = f.vault.calls.load(Ordering::SeqCst);
+            let rebuilt = Service::new(
+                f.service.store.clone(),
+                f.vault.clone(),
+                f.service.paths.clone(),
+            )
+            .unwrap();
+            assert_eq!(
+                f.vault.calls.load(Ordering::SeqCst),
+                calls,
+                "receipt upgrade does not read Vault"
+            );
+            if !edited_before_upgrade {
+                personalize();
+            }
+            let observed = rebuilt
+                .bootstrap()
+                .unwrap()
+                .clients
+                .into_iter()
+                .find(|client| client.client == ClientKind::Codex)
+                .unwrap();
+            assert_eq!(
+                observed.configuration_state,
+                if edited_before_upgrade {
+                    "conflict"
+                } else {
+                    "saved"
+                }
+            );
+            if edited_before_upgrade {
+                if retained_switch {
+                    assert_eq!(
+                        rebuilt
+                            .preview_switch_config(
+                                &f.record.view.id,
+                                f.record.view.revision,
+                                ClientKind::Codex,
+                                None
+                            )
+                            .unwrap_err()
+                            .code,
+                        "original_configuration_required"
+                    );
+                    let restore = rebuilt
+                        .preview_restore(applied.snapshot_id.as_deref().unwrap())
+                        .unwrap();
+                    assert!(restore.can_apply);
+                    rebuilt
+                        .apply_client_config(&restore.id, true, true)
+                        .unwrap();
+                }
+                let review = rebuilt
+                    .preview_switch_config(
+                        &f.record.view.id,
+                        f.record.view.revision,
+                        ClientKind::Codex,
+                        None,
+                    )
+                    .unwrap();
+                assert!(review.can_apply);
+                rebuilt
+                    .apply_client_config(&review.id, true, false)
+                    .unwrap();
+                let client = rebuilt
+                    .bootstrap()
+                    .unwrap()
+                    .clients
+                    .into_iter()
+                    .find(|client| client.client == ClientKind::Codex)
+                    .unwrap();
+                assert_eq!(client.configuration_state, "saved");
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_receipt_upgrade_preserves_a_confirmed_launch_after_unrelated_file_edits() {
+        let f = crate::service::tests::policy_fixture(ClientKind::Codex);
+        let observed = Arc::new(Mutex::new(Some(vec![])));
+        let source = observed.clone();
+        let mut paths = f.service.paths.clone();
+        paths.fixture_client_processes = Some(Arc::new(move |_| source.lock().unwrap().clone()));
+        let service =
+            Service::new(f.service.store.clone(), f.vault.clone(), paths.clone()).unwrap();
+        let preview = service
+            .preview_client_config(
+                &f.record.view.id,
+                f.record.view.revision,
+                ClientKind::Codex,
+                &f.model,
+            )
+            .unwrap();
+        service
+            .apply_client_config(&preview.id, true, false)
+            .unwrap();
+        let saved: Activation = service
+            .store
+            .get("client-activation", "codex")
+            .unwrap()
+            .unwrap();
+        let launch = saved.saved_at_micros + 1;
+        *observed.lock().unwrap() = Some(vec![Process {
+            pid: 11,
+            started_at_micros: launch,
+            desktop: true,
+        }]);
+        service.reconcile_client_activations().unwrap();
+        let bytes = read_file(&paths.codex_config).unwrap().unwrap();
+        std::fs::write(
+            &paths.codex_config,
+            [bytes, b"\n# Personal display preference\n".to_vec()].concat(),
+        )
+        .unwrap();
+        let revision = codex_file_revisions(&paths.codex_config, &paths.codex_catalog()).unwrap();
+        let legacy = revision.legacy_route.unwrap();
+        let mut client: ClientView = service.store.get("client-state", "codex").unwrap().unwrap();
+        client.codex_route_revision = Some(legacy.clone());
+        service
+            .store
+            .put("client-state", "codex", "local", &client)
+            .unwrap();
+        let mut activation: Activation = service
+            .store
+            .get("client-activation", "codex")
+            .unwrap()
+            .unwrap();
+        activation.route_revision = legacy;
+        service
+            .store
+            .put("client-activation", "codex", "local", &activation)
+            .unwrap();
+        let rebuilt = Service::new(service.store.clone(), f.vault.clone(), paths).unwrap();
+        let activation: Activation = rebuilt
+            .store
+            .get("client-activation", "codex")
+            .unwrap()
+            .unwrap();
+        assert_eq!(activation.saved_at_micros, saved.saved_at_micros);
+        assert_eq!(activation.state, State::Connected);
+        let client = rebuilt
+            .bootstrap()
+            .unwrap()
+            .clients
+            .into_iter()
+            .find(|client| client.client == ClientKind::Codex)
+            .unwrap();
+        assert_eq!(client.configuration_state, "saved");
+        assert_eq!(client.activation_state, Some(State::Connected));
+    }
+
+    #[test]
+    fn codex_personal_model_and_effort_survive_catalog_publication_and_disconnect() {
+        let f = crate::service::tests::policy_fixture(ClientKind::Codex);
+        let mut cache = f.service.account_cache(&f.record).unwrap();
+        let mut personal = cache.models[0].clone();
+        personal.id = "personal-model".into();
+        cache.models.push(personal);
+        f.service
+            .store
+            .put(
+                "account-cache",
+                &f.record.view.id,
+                &f.record.view.account_id,
+                &cache,
+            )
+            .unwrap();
+        let preview = f
+            .service
+            .preview_client_config(
+                &f.record.view.id,
+                f.record.view.revision,
+                ClientKind::Codex,
+                &f.model,
+            )
+            .unwrap();
+        let result = f
+            .service
+            .apply_client_config(&preview.id, true, false)
+            .unwrap();
+        crate::service::tests::mark_switch_snapshot(&f.service, &result.snapshot_id.unwrap());
+        let bytes = read_file(&f.service.paths.codex_config).unwrap().unwrap();
+        let mut document = crate::codex_config::document(Some(&bytes)).unwrap();
+        document["model"] = toml_edit::value("personal-model");
+        document["model_reasoning_effort"] = toml_edit::value("high");
+        std::fs::write(&f.service.paths.codex_config, document.to_string()).unwrap();
+        let mut added = cache.models[0].clone();
+        added.id = "newly-published-model".into();
+        cache.models.push(added);
+        cache.catalog_revision = "new-personal-catalog".into();
+        f.service
+            .store
+            .put(
+                "account-cache",
+                &f.record.view.id,
+                &f.record.view.account_id,
+                &cache,
+            )
+            .unwrap();
+        assert_eq!(
+            f.service.sync_codex_models(&f.record.view.id).unwrap(),
+            Some((true, 3))
+        );
+        let check = || {
+            let bytes = read_file(&f.service.paths.codex_config).unwrap().unwrap();
+            let document = crate::codex_config::document(Some(&bytes)).unwrap();
+            assert_eq!(document["model"].as_str(), Some("personal-model"));
+            assert_eq!(document["model_reasoning_effort"].as_str(), Some("high"));
+        };
+        check();
+        let journal = f
+            .service
+            .store
+            .list::<Journal>("journal", None)
+            .unwrap()
+            .into_iter()
+            .find(|journal| {
+                journal.purpose == JournalPurpose::Switch && journal.phase == "committed"
+            })
+            .unwrap();
+        let restore = f.service.preview_restore(&journal.id).unwrap();
+        f.service
+            .apply_client_config(&restore.id, true, true)
+            .unwrap();
+        check();
     }
 }

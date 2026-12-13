@@ -174,7 +174,13 @@ impl Service {
             self.vault.as_ref(),
             chrono::Utc::now().timestamp(),
         )?;
-        let planned = match self.plan_codex(&record, &cache, &previous.default_alias) {
+        let before = read_file(&self.paths.codex_config)?;
+        let preferences = crate::codex_config::document(before.as_deref())?;
+        let selected = preferences
+            .get("model")
+            .and_then(toml_edit::Item::as_str)
+            .unwrap_or(&previous.default_alias);
+        let planned = match self.plan_codex(&record, &cache, selected) {
             Ok(planned) => planned,
             Err(error)
                 if matches!(
@@ -194,8 +200,7 @@ impl Service {
             .configuration_target
             .as_ref()
             .ok_or_else(|| fail("codex_configuration_target_unverified"))?;
-        let context = self.freeze_codex(&record, &cache, &planned, target)?;
-        let before = read_file(&self.paths.codex_config)?;
+        let mut context = self.freeze_codex(&record, &cache, &planned, target)?;
         let config = codex_catalog_patch(
             before.as_deref(),
             &previous.edge_base_url,
@@ -205,6 +210,16 @@ impl Service {
             &self.paths.codex_catalog(),
             planned.default_reasoning_effort(),
         )?;
+        let config = crate::codex_config::preserve_preferences(
+            before.as_deref(),
+            &config,
+            planned.catalog().bytes(),
+        )?;
+        let preferences = crate::codex_config::document(Some(&config))?;
+        context.default_reasoning_effort = preferences
+            .get("model_reasoning_effort")
+            .and_then(toml_edit::Item::as_str)
+            .map(str::to_owned);
         let files = vec![
             FileChange {
                 path: self.paths.codex_catalog().display().to_string(),

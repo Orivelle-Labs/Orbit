@@ -37,6 +37,7 @@ fn published_revisions(context: &ClaudeContext) -> Result<ConfigurationFileRevis
             id,
             &profile.after_sha256,
         )),
+        legacy_route: None,
     })
 }
 
@@ -610,6 +611,7 @@ impl Service {
         Ok(ConfigurationFileRevisions {
             files: Some(files),
             route,
+            legacy_route: None,
         })
     }
 

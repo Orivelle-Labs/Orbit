@@ -384,8 +384,21 @@ impl ConfigEngine<'_> {
     pub(crate) fn key_binding(
         &self,
         journal: &Journal,
+        binding: &HelperBinding,
     ) -> Result<(Option<String>, String, Option<ClaudeModelMapping>)> {
         let operation = self.decrypt(journal)?;
+        if journal.phase != "committed"
+            || journal.purpose == JournalPurpose::Retired
+            || operation.restore
+            || operation.enable_binding.as_deref() != Some(binding.id.as_str())
+            || !binding.enabled
+            || binding.client != journal.client
+            || binding.account_id != journal.account_id
+            || binding.origin != journal.installation.origin
+            || binding.installation_id != journal.installation.id
+        {
+            return Err(fail("binding_disabled"));
+        }
         match journal.client {
             ClientKind::Codex => {
                 let context = operation
@@ -395,6 +408,10 @@ impl ConfigEngine<'_> {
                 if context.account_id != journal.account_id
                     || context.panel_origin != journal.installation.origin
                     || context.installation_id != journal.installation.id
+                    || context.credential_reference != binding.secret_reference
+                    || context.credential_revision != binding.credential_revision
+                    || context.authorization_epoch != binding.authorization_epoch
+                    || context.provider_id != binding.provider_id
                 {
                     return Err(fail("account_scope_mismatch"));
                 }
@@ -408,6 +425,11 @@ impl ConfigEngine<'_> {
                 if context.account_id != journal.account_id
                     || context.panel_origin != journal.installation.origin
                     || context.installation_id != journal.installation.id
+                    || context.binding_id != binding.id
+                    || context.credential_reference != binding.secret_reference
+                    || context.credential_revision != binding.credential_revision
+                    || context.authorization_epoch != binding.authorization_epoch
+                    || context.provider_id != binding.provider_id
                 {
                     return Err(fail("account_scope_mismatch"));
                 }
@@ -2369,6 +2391,7 @@ pub fn codex_catalog_patch(
 pub(crate) struct ConfigurationFileRevisions {
     pub files: Option<String>,
     pub route: Option<String>,
+    pub legacy_route: Option<String>,
 }
 pub fn codex_configuration_revision(config: &Path, catalog: &Path) -> Result<Option<String>> {
     Ok(codex_file_revisions(config, catalog)?.files)
@@ -2394,7 +2417,7 @@ pub(crate) fn codex_file_revisions(
     let full =
         sha256(&serde_json::to_vec(&(1u32, &framed)).map_err(|_| fail("serialization_failed"))?);
     let bytes = files[0].1.as_deref();
-    let route = crate::codex_config::applied_slot(bytes)
+    let legacy_route = crate::codex_config::applied_slot(bytes)
         .and_then(|slot| crate::codex_config::routing_revision(bytes, &slot))
         .ok()
         .map(|route| {
@@ -2402,9 +2425,18 @@ pub(crate) fn codex_file_revisions(
         })
         .transpose()
         .map_err(|_| fail("serialization_failed"))?;
+    let route = crate::codex_config::applied_slot(bytes)
+        .and_then(|slot| crate::codex_config::integration_revision(bytes, &slot))
+        .ok()
+        .map(|route| {
+            serde_json::to_vec(&(2u32, &framed[0].0, route, &framed[1])).map(|bytes| sha256(&bytes))
+        })
+        .transpose()
+        .map_err(|_| fail("serialization_failed"))?;
     Ok(ConfigurationFileRevisions {
         files: Some(full),
         route,
+        legacy_route,
     })
 }
 pub fn claude_import_diagnostic(
