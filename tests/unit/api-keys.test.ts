@@ -56,7 +56,7 @@ async function show(stubs: Record<string, Component | boolean> = {}) {
         OrbitDialog: {
           props: ["open", "title"],
           template:
-            '<section v-if="open" role="dialog"><h2>{{title}}</h2><slot /></section>',
+            '<section v-if="open" role="dialog"><h2>{{title}}</h2><slot /><button @click="$emit(\'update:open\', false)">关闭</button></section>',
         },
       },
     },
@@ -66,6 +66,327 @@ async function show(stubs: Record<string, Component | boolean> = {}) {
 function button(label: string) {
   return wrapper!.findAll("button").find((button) => button.text() === label)!;
 }
+function sessionState(
+  status: ReturnType<typeof bootstrap>["session"]["status"],
+  revision: number,
+) {
+  const state = bootstrap("synthetic-account-a", revision);
+  state.session.status = status;
+  return state;
+}
+describe("API Key session refresh", () => {
+  it("keeps the same account metadata during a temporary refresh and reloads after authentication resumes", async () => {
+    const orbit = useOrbitStore();
+    const api = useApiKeysStore();
+    await api.load();
+    const previous = api.page;
+    const scope = orbit.scope;
+    bridge.call.mockClear();
+    orbit.acceptState(sessionState("refreshing", 2));
+    await flushPromises();
+    await api.load();
+    expect(api.page).toEqual(previous);
+    expect(orbit.scope).toBe(scope);
+    expect(bridge.call).not.toHaveBeenCalledWith(
+      "list_api_keys",
+      expect.anything(),
+    );
+    const updated = apiKeyPage({ currency: "EUR" });
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys" ? updated : [],
+    );
+    orbit.acceptState(sessionState("authenticated", 3));
+    await flushPromises();
+    expect(api.page?.currency).toBe("EUR");
+    expect(orbit.scope).toBe(scope);
+    expect(
+      bridge.call.mock.calls.filter(([command]) => command === "list_api_keys"),
+    ).toHaveLength(1);
+  });
+  it("loads after entering the page during a temporary session refresh", async () => {
+    const orbit = useOrbitStore();
+    orbit.acceptState(sessionState("refreshing", 2));
+    const api = useApiKeysStore();
+    bridge.call.mockClear();
+    await api.load();
+    expect(api.page).toBeNull();
+    expect(bridge.call).not.toHaveBeenCalled();
+    orbit.acceptState(sessionState("authenticated", 3));
+    await flushPromises();
+    expect(api.page?.items).toHaveLength(3);
+  });
+  it("drops a pending metadata read once the session starts refreshing", async () => {
+    const orbit = useOrbitStore();
+    const api = useApiKeysStore();
+    await api.load();
+    let reject!: (reason: unknown) => void;
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys"
+        ? new Promise((_resolve, fail) => {
+            reject = fail;
+          })
+        : [],
+    );
+    const reading = api.load();
+    orbit.acceptState(sessionState("refreshing", 2));
+    await flushPromises();
+    reject({ code: "account_scope_mismatch" });
+    await reading;
+    expect(api.page?.items).toHaveLength(3);
+    expect(api.error).toBeNull();
+  });
+  it("does not reuse the previous actor's page during another account's refresh", async () => {
+    const orbit = useOrbitStore();
+    const api = useApiKeysStore();
+    await api.load();
+    orbit.acceptState(sessionState("refreshing", 2));
+    const other = bootstrap("other-actor", 3);
+    other.session.status = "refreshing";
+    orbit.acceptState(other);
+    await flushPromises();
+    expect(api.page).toBeNull();
+    bridge.call.mockClear();
+    orbit.acceptState(bootstrap("other-actor", 4));
+    await flushPromises();
+    expect(bridge.call).toHaveBeenCalledWith(
+      "list_api_keys",
+      expect.objectContaining({ connection_id: "connection-other-actor" }),
+    );
+  });
+  it("does not apply a pre-refresh response over metadata from a newer connection revision", async () => {
+    const orbit = useOrbitStore();
+    const api = useApiKeysStore();
+    await api.load();
+    const releases: ((value: ReturnType<typeof apiKeyPage>) => void)[] = [];
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys"
+        ? new Promise((resolve) => {
+            releases.push(resolve);
+          })
+        : [],
+    );
+    const first = api.load();
+    orbit.acceptState(sessionState("refreshing", 2));
+    const authenticated = sessionState("authenticated", 3);
+    authenticated.connections[0]!.revision++;
+    orbit.acceptState(authenticated);
+    await flushPromises();
+    expect(releases).toHaveLength(2);
+    releases[1]!(apiKeyPage({ currency: "EUR" }));
+    await flushPromises();
+    releases[0]!(apiKeyPage({ currency: "USD" }));
+    await first;
+    expect(api.page?.currency).toBe("EUR");
+    expect(bridge.call).toHaveBeenCalledWith(
+      "list_api_keys",
+      expect.objectContaining({ expected_revision: 2 }),
+    );
+  });
+  it.each(["expired", "logged_out"] as const)(
+    "clears metadata for %s instead of preserving it as a temporary refresh",
+    async (status) => {
+      const orbit = useOrbitStore();
+      const api = useApiKeysStore();
+      await api.load();
+      orbit.acceptState(sessionState(status, 2));
+      await flushPromises();
+      expect(api.page).toBeNull();
+      expect(api.error).toBeNull();
+    },
+  );
+  it("disables key actions while the visible details belong to a refreshing session", async () => {
+    await show();
+    await button("详情").trigger("click");
+    await flushPromises();
+    useOrbitStore().acceptState(sessionState("refreshing", 2));
+    await flushPromises();
+    expect(wrapper!.get('[role="dialog"]').text()).toContain("日常开发");
+    for (const label of ["创建密钥", "切换密钥", "编辑", "查看与复制"])
+      expect(button(label).attributes("disabled")).toBeDefined();
+  });
+  it("requires a successful detail retry after opening cached details during session refresh", async () => {
+    await show();
+    const orbit = useOrbitStore();
+    bridge.call.mockClear();
+    orbit.acceptState(sessionState("refreshing", 2));
+    await flushPromises();
+    await button("详情").trigger("click");
+    await flushPromises();
+    const dialog = wrapper!.get('[role="dialog"]');
+    expect(dialog.text()).toContain("日常开发");
+    expect(bridge.call).not.toHaveBeenCalledWith(
+      "get_api_key",
+      expect.anything(),
+    );
+    orbit.acceptState(sessionState("authenticated", 3));
+    await flushPromises();
+    for (const label of ["编辑", "查看与复制"])
+      expect(button(label).attributes("disabled")).toBeDefined();
+    expect(dialog.get('[role="alert"]').text()).toContain(
+      "详情未能更新，当前显示上次读取的信息。",
+    );
+    await button("重试").trigger("click");
+    await flushPromises();
+    expect(dialog.find('[role="alert"]').exists()).toBe(false);
+    for (const label of ["编辑", "查看与复制"])
+      expect(button(label).attributes("disabled")).toBeUndefined();
+    expect(bridge.call).toHaveBeenCalledWith(
+      "get_api_key",
+      expect.objectContaining({ api_key_id: "A".repeat(26) }),
+    );
+  });
+  it("hides revealed text and blocks reveal or copy until the session is authenticated again", async () => {
+    await show();
+    await button("详情").trigger("click");
+    await flushPromises();
+    await button("查看与复制").trigger("click");
+    let release!: (value: {
+      api_key_id: string;
+      plain_text_token: string;
+    }) => void;
+    bridge.call.mockImplementation((command) =>
+      command === "reveal_api_key"
+        ? new Promise((resolve) => {
+            release = resolve;
+          })
+        : command === "list_api_keys"
+          ? apiKeyPage()
+          : [],
+    );
+    await button("显示密钥").trigger("click");
+    const orbit = useOrbitStore();
+    orbit.acceptState(sessionState("refreshing", 2));
+    release({
+      api_key_id: "A".repeat(26),
+      plain_text_token: "orv_sk_LATE_REFRESH_SECRET",
+    });
+    await flushPromises();
+    expect(wrapper!.text()).not.toContain("orv_sk_LATE_REFRESH_SECRET");
+    for (const label of ["显示密钥", "复制密钥"])
+      expect(button(label).attributes("disabled")).toBeDefined();
+    bridge.call.mockClear();
+    await button("显示密钥").trigger("click");
+    await button("复制密钥").trigger("click");
+    expect(bridge.call).not.toHaveBeenCalled();
+    orbit.acceptState(sessionState("authenticated", 3));
+    await flushPromises();
+    for (const label of ["显示密钥", "复制密钥"])
+      expect(button(label).attributes("disabled")).toBeUndefined();
+  });
+});
+describe("API Key details refresh", () => {
+  it("opens the metadata already received before a slow refresh and updates it in place", async () => {
+    let release!: (value: ReturnType<typeof apiKey>) => void;
+    bridge.call.mockImplementation((command) => {
+      if (command === "list_api_keys") return apiKeyPage();
+      if (command === "get_api_key")
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      return [];
+    });
+    await show();
+    await button("详情").trigger("click");
+    const dialog = wrapper!.get('[role="dialog"]');
+    expect(dialog.text()).toContain(apiKeyPage().items[0]!.name);
+    expect(dialog.text()).toContain("正在更新密钥详情…");
+    expect(button("查看与复制").attributes("disabled")).toBeDefined();
+    release(apiKey("A", { name: "已更新名称" }));
+    await flushPromises();
+    expect(dialog.get("h2").text()).toBe("已更新名称");
+    expect(dialog.text()).not.toContain("正在更新密钥详情…");
+    expect(button("查看与复制").attributes("disabled")).toBeUndefined();
+  });
+  it("keeps metadata visible with an inline retry when the refresh fails", async () => {
+    bridge.call.mockImplementation((command) => {
+      if (command === "list_api_keys") return apiKeyPage();
+      if (command === "get_api_key")
+        return Promise.reject({ code: "secure_dns_unavailable" });
+      return [];
+    });
+    await show();
+    await button("详情").trigger("click");
+    await flushPromises();
+    const dialog = wrapper!.get('[role="dialog"]');
+    expect(dialog.text()).toContain(apiKeyPage().items[0]!.name);
+    expect(dialog.get('[role="alert"]').text()).toContain(
+      "详情未能更新，当前显示上次读取的信息。",
+    );
+    expect(dialog.get('[role="alert"]').text()).toContain("安全域名解析失败");
+    expect(useOrbitStore().notice).toBeNull();
+    expect(button("编辑").attributes("disabled")).toBeDefined();
+    bridge.call.mockImplementation((command) =>
+      command === "get_api_key" ? apiKey("A", { name: "重试成功" }) : [],
+    );
+    await button("重试").trigger("click");
+    await flushPromises();
+    expect(dialog.get("h2").text()).toBe("重试成功");
+    expect(dialog.find('[role="alert"]').exists()).toBe(false);
+    expect(button("编辑").attributes("disabled")).toBeUndefined();
+  });
+  it("does not reopen a closed dialog when its refresh completes", async () => {
+    let release!: (value: ReturnType<typeof apiKey>) => void;
+    bridge.call.mockImplementation((command) => {
+      if (command === "list_api_keys") return apiKeyPage();
+      if (command === "get_api_key")
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      return [];
+    });
+    await show();
+    await button("详情").trigger("click");
+    await button("关闭").trigger("click");
+    release(apiKey("A"));
+    await flushPromises();
+    expect(wrapper!.find('[role="dialog"]').exists()).toBe(false);
+  });
+  it("ignores a late refresh for a different inspected key", async () => {
+    const releases = new Map<
+      string,
+      (value: ReturnType<typeof apiKey>) => void
+    >();
+    bridge.call.mockImplementation((command, request) => {
+      if (command === "list_api_keys") return apiKeyPage();
+      if (command === "get_api_key")
+        return new Promise((resolve) => {
+          releases.set(request.api_key_id, resolve);
+        });
+      return [];
+    });
+    await show();
+    const details = wrapper!
+      .findAll("button")
+      .filter((button) => button.text() === "详情");
+    await details[0]!.trigger("click");
+    await details[1]!.trigger("click");
+    releases.get("B".repeat(26))!(apiKey("B", { name: "第二把密钥" }));
+    await flushPromises();
+    releases.get("A".repeat(26))!(apiKey("A", { name: "迟到的第一把密钥" }));
+    await flushPromises();
+    expect(wrapper!.get('[role="dialog"] h2').text()).toBe("第二把密钥");
+  });
+  it("closes cached details and drops a late failure after the connection scope changes", async () => {
+    let reject!: (reason: unknown) => void;
+    bridge.call.mockImplementation((command) => {
+      if (command === "list_api_keys") return apiKeyPage();
+      if (command === "get_api_key")
+        return new Promise((_resolve, fail) => {
+          reject = fail;
+        });
+      return [];
+    });
+    await show();
+    await button("详情").trigger("click");
+    const next = bootstrap("synthetic-account-a", 2);
+    next.connections[0]!.revision++;
+    useOrbitStore().acceptState(next);
+    reject({ code: "account_scope_mismatch" });
+    await flushPromises();
+    expect(wrapper!.find('[role="dialog"]').exists()).toBe(false);
+    expect(useOrbitStore().notice).toBeNull();
+  });
+});
 describe("API Key spending amounts", () => {
   it.each([
     ["USD", "0.00000001", "0.00010000", "$0.00000001", "$0.0001", "$0.00"],
@@ -128,6 +449,65 @@ describe("API Key spending amounts", () => {
   );
 });
 describe("API Key account and secret boundaries", () => {
+  it("shows the client's existing binding when it differs from Orbit's default and is outside the current key page", async () => {
+    const page = apiKeyPage();
+    page.selected = page.items[1]!;
+    page.items = [page.selected];
+    page.bindings = [{ ...page.bindings[0]!, current: false }];
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys" ? page : [],
+    );
+    await show();
+    const rows = wrapper!.findAll(".key-binding");
+    expect(rows[0]!.get(".key-bound-name").text()).toBe("日常开发");
+    expect(rows[0]!.get(".key-binding-ok").text()).toBe("已绑定");
+    expect(rows[0]!.find("button").text()).toBe("更新接入");
+    expect(rows[1]!.get(".key-bound-name").text()).toBe("未绑定");
+    expect(rows[1]!.find(".key-binding-ok").exists()).toBe(false);
+    expect(rows[1]!.find("button").text()).toBe("前往接入");
+  });
+  it("does not describe a known helper binding as unbound when its key metadata is unavailable", async () => {
+    const page = apiKeyPage();
+    page.items = [];
+    page.total = 0;
+    page.selected = null;
+    page.selected_ready = false;
+    page.bindings = [
+      { ...page.bindings[0]!, api_key_id: null, name: "", current: false },
+    ];
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys" ? page : [],
+    );
+    await show();
+    const row = wrapper!.get(".key-binding");
+    expect(row.get(".key-bound-name").text()).toBe("API Key");
+    expect(row.get(".key-binding-ok").text()).toBe("已绑定");
+    expect(row.find("button").text()).toBe("更新接入");
+  });
+  it("refreshes bindings after a client configuration changes without changing the active account scope", async () => {
+    const orbit = useOrbitStore();
+    const api = useApiKeysStore();
+    bridge.call.mockImplementation((command) =>
+      command === "list_api_keys" ? apiKeyPage({ bindings: [] }) : [],
+    );
+    await api.load();
+    bridge.call
+      .mockClear()
+      .mockImplementation((command) =>
+        command === "list_api_keys" ? apiKeyPage() : [],
+      );
+    const scope = orbit.scope;
+    const state = bootstrap("synthetic-account-a", 2);
+    state.clients[0]!.configuration_state = "saved";
+    state.clients[0]!.codex_route_revision = "new-helper-route";
+    orbit.acceptState(state);
+    await flushPromises();
+    expect(orbit.scope).toBe(scope);
+    expect(api.page?.bindings).toHaveLength(2);
+    expect(
+      bridge.call.mock.calls.filter(([command]) => command === "list_api_keys"),
+    ).toHaveLength(1);
+  });
   it("commits a selection from its returned state without waiting for a slow metadata list or another bootstrap", async () => {
     const api = useApiKeysStore();
     await api.load();

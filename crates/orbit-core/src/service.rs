@@ -370,6 +370,25 @@ impl Service {
                 client.configuration_revision = old.configuration_revision;
                 client.codex_route_revision = old.codex_route_revision;
                 client.claude_route_revision = old.claude_route_revision;
+                // Upgrade a pre-preference route receipt only from the same
+                // strict route or exact saved bytes. Unknown edits stay conflicts.
+                if client.client == ClientKind::Codex
+                    && client.configuration_state == "saved"
+                    && let Ok(revision) =
+                        codex_file_revisions(&paths.codex_config, &paths.codex_catalog())
+                    && (client.codex_route_revision.is_some()
+                        && client.codex_route_revision == revision.legacy_route
+                        || client.codex_route_revision.is_none()
+                            && client.configuration_revision == revision.files)
+                {
+                    if let (Some(previous), Some(current)) = (
+                        client.codex_route_revision.as_deref(),
+                        revision.route.as_deref(),
+                    ) {
+                        Self::upgrade_codex_activation_route(&store, previous, current)?;
+                    }
+                    client.codex_route_revision = revision.route;
+                }
                 client.catalog_sync = old.catalog_sync;
                 client.loaded_state = if client.configuration_state == "saved" {
                     "restart_required"

@@ -423,7 +423,7 @@ describe("Codex catalog confirmation", () => {
       global: { stubs: { RouterLink: { template: "<a><slot /></a>" } } },
     });
     expect(wrapper.text()).not.toContain("可预览本地用户配置");
-    expect(wrapper.text()).toContain("远端组织策略未确认");
+    expect(wrapper.text()).toContain("如使用组织管理的账户");
     expect(wrapper.text()).toContain("配置已保存");
     expect(wrapper.text()).toContain("待重启");
     expect(wrapper.text()).not.toContain("连接未验证");

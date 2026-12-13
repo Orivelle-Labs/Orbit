@@ -136,13 +136,18 @@ const server = https.createServer(
         response.writeHead(200);
         response.write(Buffer.alloc(32768));
         response.end(Buffer.alloc(32768));
-      } else if (mode === "slow") {
+      } else if (
+        mode === "slow" ||
+        mode === "delayed" ||
+        (mode === "v4-delayed" && kind === 1) ||
+        (mode === "v6-slow" && kind === 28)
+      ) {
         setTimeout(
           () =>
             response.end(
               Buffer.concat([header, query.subarray(12), ...answer]),
             ),
-          4000,
+          mode === "delayed" || mode === "v4-delayed" ? 150 : 4000,
         );
       } else {
         response.end(Buffer.concat([header, query.subarray(12), ...answer]));
