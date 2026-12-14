@@ -60,6 +60,10 @@ test("key creation keeps a fixed date format, validates dates and distinguishes 
   const prefix = review.locator(".preview-context dd small");
   await expect(name).toHaveText("default");
   await expect(prefix).toHaveText(/^orv_sk_.+…$/);
+  // Measure both lines at rest, after the dialog's entrance transform.
+  await review.evaluate(async (el) => {
+    await Promise.allSettled(el.getAnimations().map((a) => a.finished));
+  });
   const nameBox = await name.boundingBox();
   const prefixBox = await prefix.boundingBox();
   expect(prefixBox!.y).toBeGreaterThanOrEqual(nameBox!.y + nameBox!.height + 4);

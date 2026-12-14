@@ -560,12 +560,6 @@
   gap: 8px;
   font-size: 11px;
 }
-.key-create-check input {
-  accent-color: var(--accent);
-  margin: 0;
-  width: 13px;
-  height: 13px;
-}
 .key-form .dialog-actions {
   margin-top: 3px;
 }

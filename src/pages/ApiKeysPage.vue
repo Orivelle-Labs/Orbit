@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vRefresh } from "../shared/motion";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
@@ -625,7 +626,11 @@ onUnmounted(() => {
           {{ t("keys.mine")
           }}<span class="key-count">{{ api.page?.total ?? 0 }}</span>
         </h2>
-        <button class="text-button key-refresh" @click="api.load">
+        <button
+          v-refresh="api.loading"
+          class="text-button key-refresh"
+          @click="api.load"
+        >
           <OrbitIcon name="refresh" :size="14" />{{ t("keys.refresh") }}
         </button>
       </div>
@@ -1159,9 +1164,11 @@ onUnmounted(() => {
         </p>
       </div>
       <label v-if="!editingId" class="key-create-check"
-        ><input v-model="form.use" type="checkbox" /><span>{{
-          t("keys.selectAfterCreate")
-        }}</span></label
+        ><input
+          v-model="form.use"
+          class="orbit-switch"
+          type="checkbox"
+        /><span>{{ t("keys.selectAfterCreate") }}</span></label
       >
       <div class="dialog-actions">
         <button

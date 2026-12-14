@@ -262,6 +262,7 @@ async function downloadUpdate() {
       </div>
       <label v-if="store.inAppUpdates" class="checkbox-row"
         ><input
+          class="orbit-switch"
           type="checkbox"
           :checked="store.state.settings.check_updates_on_start"
           :disabled="settingsDisabled"

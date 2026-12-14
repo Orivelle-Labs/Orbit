@@ -2,7 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, toRefs, watch } from "vue";
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from "reka-ui";
 import { useOrbitStore } from "../stores/orbit";
-import { subscribeImageInputs } from "../shared/bridge";
+import { subscribeImageInputs, subscribeImageDrag } from "../shared/bridge";
+import { useImageZoom } from "../composables/useImageZoom";
+import StreamPreview from "../components/StreamPreview.vue";
 import type {
   HistoryImage,
   ImageInput,
@@ -62,7 +64,9 @@ watch(
   },
   { immediate: true },
 );
-const enlarged = ref<HistoryImage | null>(null);
+const { enlarged, openZoom, closeZoom } = useImageZoom();
+const dragging = ref(false);
+let stopDrag: (() => void) | undefined;
 const detailImageId = ref<string | null>(null);
 const detailImage = computed(
   () => store.history.find((image) => image.id === detailImageId.value) ?? null,
@@ -502,10 +506,22 @@ watch(
   { flush: "sync" },
 );
 onMounted(async () => {
+  void subscribeImageDrag((over) => {
+    dragging.value =
+      over &&
+      tab.value === "create" &&
+      canPrepare.value &&
+      remainingInputs.value > 0 &&
+      !document.querySelector('[role="dialog"]');
+  }).then((stop) => {
+    if (alive) stopDrag = stop;
+    else stop();
+  });
   timer = window.setInterval(() => {
     now.value = Date.now();
   }, 1000);
   const stop = await subscribeImageInputs((event) => {
+    dragging.value = false;
     const connection = store.activeConnection;
     if (
       alive &&
@@ -529,6 +545,7 @@ onUnmounted(() => {
   alive = false;
   if (timer) window.clearInterval(timer);
   unsubscribe?.();
+  stopDrag?.();
 });
 async function chooseInputs(
   selection: { drop?: ImageInputsEvent; purpose?: "mask" | "markup" } = {},
@@ -860,12 +877,13 @@ function copyLabel(image: HistoryImage) {
             v-if="!inputs.length"
             type="button"
             class="image-drop-area"
+            :class="{ dragging }"
             :disabled="!canPrepare || remainingInputs <= 0"
             @click="chooseInputs()"
           >
             <OrbitIcon name="upload" /><span>{{ t("images.drop") }}</span>
           </button>
-          <ul v-else class="input-images">
+          <ul v-else class="input-images" :class="{ dragging }">
             <li v-for="input in inputs" :key="input.id">
               <img
                 v-if="safePreviewUrl(input.preview_url)"
@@ -1084,7 +1102,7 @@ function copyLabel(image: HistoryImage) {
                   id="image-background"
                   type="checkbox"
                   role="switch"
-                  class="image-background-switch"
+                  class="orbit-switch image-background-switch"
                   :checked="parameters.background === 'transparent'"
                   :disabled="active || !canToggleBackground"
                   aria-describedby="image-background-hint"
@@ -1321,7 +1339,12 @@ function copyLabel(image: HistoryImage) {
                 :style="{ aspectRatio: `${image.width} / ${image.height}` }"
                 :disabled="!safePreviewUrl(image.preview_url)"
                 :aria-label="t('images.zoom')"
-                @click="enlarged = image"
+                @click="
+                  openZoom(
+                    image,
+                    ($event.currentTarget as HTMLElement).querySelector('img'),
+                  )
+                "
               >
                 <img
                   v-if="safePreviewUrl(image.preview_url)"
@@ -1329,6 +1352,11 @@ function copyLabel(image: HistoryImage) {
                   :alt="activeTask.prompt"
                   :width="image.width"
                   :height="image.height"
+                  @load="
+                    ($event.currentTarget as HTMLImageElement).classList.add(
+                      'result-loaded',
+                    )
+                  "
                 /><OrbitIcon v-else name="images" />
               </button>
               <div class="image-card-meta">
@@ -1367,23 +1395,17 @@ function copyLabel(image: HistoryImage) {
               </div>
             </article>
           </div>
-          <figure
+          <StreamPreview
             v-else-if="
               active &&
               activeTask.partial_preview &&
               safePreviewUrl(activeTask.partial_preview.preview_url)
             "
-            class="partial-image-preview"
-          >
-            <img
-              :src="safePreviewUrl(activeTask.partial_preview.preview_url)!"
-              :alt="t('images.partialPreview')"
-            />
-            <figcaption class="field-hint">
-              {{ t("images.partialPreview") }}
-            </figcaption>
-          </figure>
-          <div v-else class="task-waiting">
+            :key="activeTask.id"
+            :src="safePreviewUrl(activeTask.partial_preview.preview_url)!"
+            :index="activeTask.partial_preview.index"
+          />
+          <div v-else class="task-waiting" :class="{ generating: active }">
             <OrbitIcon
               :name="active ? 'loader' : 'images'"
               :class="{ spinning: active }"
@@ -1545,7 +1567,7 @@ function copyLabel(image: HistoryImage) {
     :can-rename="canManageHistory && !store.busy.has('image-rename')"
     @close="detailImageId = null"
     @rename="rename"
-    @zoom="enlarged = $event"
+    @zoom="openZoom"
   >
     <template v-if="detailImage" #actions>
       <button
@@ -1579,15 +1601,17 @@ function copyLabel(image: HistoryImage) {
   <OrbitDialog
     :open="enlarged !== null"
     :title="t('images.zoom')"
+    content-class="image-zoom-dialog"
     wide
     @update:open="
       (value) => {
-        if (!value) enlarged = null;
+        if (!value) closeZoom();
       }
     "
     ><template v-if="enlarged"
       ><img
         v-if="safePreviewUrl(enlarged.preview_url)"
+        ref="zoomImage"
         class="zoom-image"
         :src="safePreviewUrl(enlarged.preview_url)!"
         :alt="imageDescription(enlarged)"

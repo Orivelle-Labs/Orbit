@@ -1,15 +1,53 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useOrbitStore } from "./stores/orbit";
 import { t } from "./shared/i18n";
 import { useAppearance } from "./composables/useAppearance";
 import OrbitIcon from "./components/OrbitIcon.vue";
 import OrbitDialog from "./components/OrbitDialog.vue";
 import WindowControls from "./components/WindowControls.vue";
+import OrbitLaunch from "./components/OrbitLaunch.vue";
+import { animateMotion, reducedMotion, vRefresh } from "./shared/motion";
 import { subscribeOpenSettings, subscribeOpenPage } from "./shared/bridge";
 const store = useOrbitStore();
 const router = useRouter();
+const route = useRoute();
+const launching = ref(
+  store.native && !reducedMotion() && ["", "#/"].includes(window.location.hash),
+);
+const menu = ref<HTMLElement>();
+const content = ref<HTMLElement>();
+let observer: ResizeObserver | undefined;
+let pageMotion: Animation | undefined;
+function alignSelection() {
+  const current = menu.value?.querySelector<HTMLElement>(".nav-active");
+  if (!current || !menu.value) return;
+  const { style } = menu.value;
+  style.setProperty("--nav-x", current.offsetLeft + "px");
+  style.setProperty("--nav-y", current.offsetTop + "px");
+  style.setProperty("--nav-width", current.offsetWidth + "px");
+  style.setProperty("--nav-height", current.offsetHeight + "px");
+}
+watch(
+  () => route.name,
+  (_, from) => {
+    alignSelection();
+    pageMotion?.cancel();
+    if (!from || launching.value) return;
+    // Keep the outlet mounted. Hash anchors, scroll restoration and live dialogs
+    // must not be delayed by an outgoing page or duplicate route tree.
+    pageMotion = animateMotion(
+      content.value,
+      [
+        { opacity: 0.12, transform: "translateY(6px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 202, easing: "cubic-bezier(.2,.75,.25,1)" },
+    );
+  },
+  { flush: "post" },
+);
 useAppearance(computed(() => store.state.settings));
 const windowChrome = computed(() => {
   if (!store.native) return "";
@@ -48,9 +86,18 @@ async function login() {
   await store.login();
 }
 onMounted(() => {
+  alignSelection();
+  if (menu.value && typeof ResizeObserver !== "undefined") {
+    observer = new ResizeObserver(alignSelection);
+    observer.observe(menu.value);
+    menu.value
+      .querySelectorAll(".nav-link")
+      .forEach((link) => observer!.observe(link));
+  }
   window.addEventListener("keydown", keyboard);
   if (store.native) {
     void subscribeOpenPage((path, taskId) => {
+      launching.value = false;
       if (taskId) store.openImageTask(taskId);
       void router.push(path);
     })
@@ -59,7 +106,10 @@ onMounted(() => {
         else unlistenPage = stop;
       })
       .catch(() => store.notify(t("app.windowControlFailed"), "error"));
-    void subscribeOpenSettings(() => void router.push("/settings"))
+    void subscribeOpenSettings(() => {
+      launching.value = false;
+      void router.push("/settings");
+    })
       .then((stop) => {
         if (disposed) stop();
         else unlistenSettings = stop;
@@ -69,6 +119,8 @@ onMounted(() => {
   void store.initialize();
 });
 onUnmounted(() => {
+  observer?.disconnect();
+  pageMotion?.cancel();
   disposed = true;
   unlistenSettings?.();
   unlistenPage?.();
@@ -87,6 +139,7 @@ onUnmounted(() => {
     }}</span>
     <div class="topbar-drag" data-tauri-drag-region></div>
     <button
+      v-refresh="store.busy.has('refresh')"
       type="button"
       class="button ghost topbar-refresh"
       :title="t('app.refreshHint')"
@@ -98,13 +151,13 @@ onUnmounted(() => {
     </button>
     <WindowControls v-if="windowChrome === 'windows'" />
   </header>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ launching }">
     <aside class="sidebar">
       <RouterLink to="/" class="brand" aria-label="Orivelle Orbit">
         <span class="brand-mark" aria-hidden="true" />
-        <span>Orivelle <strong>Orbit</strong></span>
+        <span class="brand-name">Orivelle <strong>Orbit</strong></span>
       </RouterLink>
-      <nav :aria-label="t('nav.label')">
+      <nav ref="menu" :aria-label="t('nav.label')">
         <RouterLink
           v-for="item in navigation"
           :key="item.path"
@@ -120,7 +173,12 @@ onUnmounted(() => {
         <span
           class="connection-dot"
           :class="{ connected: store.state.session.status === 'authenticated' }"
-        /><span class="truncate">{{
+        /><span
+          v-if="store.detecting && !store.initialized"
+          class="account-placeholder"
+          aria-hidden="true"
+        />
+        <span v-else class="truncate">{{
           store.account?.label ?? t("home.loggedOut")
         }}</span
         ><button
@@ -133,7 +191,7 @@ onUnmounted(() => {
         </button>
       </div>
     </aside>
-    <div class="main-shell">
+    <div ref="content" class="main-shell">
       <div
         v-if="store.state.source === 'synthetic'"
         class="context-banner"
@@ -151,25 +209,27 @@ onUnmounted(() => {
         <RouterView />
       </main>
     </div>
-    <div
-      v-if="store.notice"
-      class="toast"
-      :class="`toast-${store.notice.tone}`"
-      :role="
-        store.notice.tone === 'error' || store.notice.tone === 'warning'
-          ? 'alert'
-          : 'status'
-      "
-    >
-      <span>{{ store.notice.text }}</span
-      ><button
-        class="icon-button"
-        :aria-label="t('action.close')"
-        @click="store.clearNotice"
+    <Transition name="toast">
+      <div
+        v-if="store.notice"
+        class="toast"
+        :class="`toast-${store.notice.tone}`"
+        :role="
+          store.notice.tone === 'error' || store.notice.tone === 'warning'
+            ? 'alert'
+            : 'status'
+        "
       >
-        <OrbitIcon name="close" />
-      </button>
-    </div>
+        <span>{{ store.notice.text }}</span
+        ><button
+          class="icon-button"
+          :aria-label="t('action.close')"
+          @click="store.clearNotice"
+        >
+          <OrbitIcon name="close" />
+        </button>
+      </div>
+    </Transition>
     <OrbitDialog
       v-model:open="store.loginOpen"
       :title="t('login.title')"
@@ -203,4 +263,5 @@ onUnmounted(() => {
       </form>
     </OrbitDialog>
   </div>
+  <OrbitLaunch v-if="launching" @done="launching = false" />
 </template>

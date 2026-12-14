@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vRefresh } from "../shared/motion";
 import {
   computed,
   nextTick,
@@ -463,6 +464,7 @@ onMounted(async () => {
           t("access.node")
         }}</label>
         <button
+          v-refresh="latency.refreshing.value"
           type="button"
           class="button ghost node-latency-refresh"
           :disabled="!latency.active.value || latency.refreshing.value"

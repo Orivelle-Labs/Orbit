@@ -716,6 +716,7 @@ export type MenubarDestination =
   "home" | "settings" | "usage" | "images" | "access" | "codex" | "claude";
 export type MenubarRequest =
   | { action: "ready" | "hide" | "menu" }
+  | { action: "motion"; enabled: boolean }
   | { action: "resize"; height: number }
   | { action: "open_image_task"; task_id: string }
   | { action: "open"; destination: MenubarDestination };
