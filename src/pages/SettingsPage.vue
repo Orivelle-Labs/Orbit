@@ -250,7 +250,6 @@ async function downloadUpdate() {
         />
       </div>
       <p class="field-hint">{{ t("settings.backgroundHint") }}</p>
-      <p class="field-hint">{{ t("settings.quitHint") }}</p>
     </section>
     <section class="settings-section">
       <div class="settings-section-title">
@@ -274,9 +273,6 @@ async function downloadUpdate() {
           "
         />{{ t("settings.autoCheck") }}</label
       >
-      <p v-if="store.inAppUpdates" class="field-hint">
-        {{ t("settings.autoCheckHint") }}
-      </p>
       <p
         class="update-status"
         :class="store.updateInstallError ? 'error-text' : 'muted'"
