@@ -459,6 +459,38 @@ describe("automatic update downloads", () => {
 
 describe("update installation failures", () => {
   it.each([
+    [
+      "zh-CN",
+      "仍有操作尚未结束，请等待任务或登录完成后重试；若持续出现，请从托盘完全退出 Orbit 后重新打开",
+    ],
+    [
+      "en",
+      "An operation is still running. Wait for tasks or sign-in to finish and try again. If this continues, quit Orbit from the system tray and reopen it.",
+    ],
+  ] as const)(
+    "keeps an actionable busy message and the verified update in %s",
+    async (language, message) => {
+      const store = useOrbitStore();
+      const initial = state();
+      initial.settings.locale = language;
+      store.acceptState(initial);
+      store.update = { ...available(), status: "verified" };
+      bridge.call.mockRejectedValueOnce(
+        new OrbitError("update_busy", "private native detail"),
+      );
+
+      await store.installUpdate();
+
+      expect(show().get(".update-status").text()).toBe(message);
+      expect(store.update?.status).toBe("verified");
+      expect(store.busy.has("update")).toBe(false);
+      expect(store.updateOperation).toBeNull();
+      expect(bridge.call).toHaveBeenCalledTimes(1);
+      expect(view!.text()).not.toContain("private native detail");
+    },
+  );
+
+  it.each([
     ["zh-CN", "客户端配置尚未完成，请先在接入页面处理配置冲突，再安装更新"],
     [
       "en",
