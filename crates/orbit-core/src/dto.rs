@@ -31,6 +31,8 @@ pub struct Charge {
 pub struct BudgetView {
     pub available: Money,
     pub limit: Option<Money>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_spent: Option<String>,
     pub mode: String,
     pub period: Option<String>,
 }

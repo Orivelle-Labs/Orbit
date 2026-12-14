@@ -27,7 +27,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -511,10 +511,11 @@ impl Service {
         })
     }
     pub fn begin_maintenance(&self) -> Result<MaintenanceLease<'_>> {
-        let _gate = self
-            .account_gate
-            .lock()
-            .map_err(|_| fail("state_unavailable"))?;
+        // Let the installation deadline govern contention with account work.
+        let _gate = self.account_gate.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => fail("update_busy"),
+            TryLockError::Poisoned(_) => fail("state_unavailable"),
+        })?;
         self.ensure_mutations_available()?;
         crate::update_recovery::ensure_configuration_idle(&self.store)?;
         if self.active_tasks()?
@@ -5663,6 +5664,7 @@ fn map_account_cache(value: &Value, record: &ConnectionRecord) -> Result<Account
         let mode = text(b, "mode")?;
         let currency = nullable_text(b, "currency")?;
         Some(BudgetView {
+            monthly_spent: decimal(b.get("monthly_spent"))?,
             available: Money {
                 amount: decimal(b.get("remaining"))?,
                 currency: currency.clone(),
@@ -11313,6 +11315,26 @@ mod tests {
         drop(lease);
         assert!(!service.bootstrap().unwrap().maintenance_active);
     }
+    #[tokio::test]
+    async fn update_installation_does_not_block_on_account_gate() {
+        let (_dir, service, _vault, _record, _install) = setup();
+        let worker = service.clone();
+        let (started, ready) = std::sync::mpsc::channel();
+        let (release, finish) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let _gate = worker.account_gate.lock().unwrap();
+            started.send(()).unwrap();
+            // Bound a regression that blocks the async runtime on this lock.
+            let _ = finish.recv_timeout(Duration::from_secs(2));
+        });
+        ready.recv().unwrap();
+        let result = crate::update_installation::begin(&service, Duration::ZERO).await;
+        let _ = release.send(());
+        thread.join().unwrap();
+        assert_eq!(result.err().unwrap().code, "update_busy");
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+    }
+
     #[tokio::test]
     async fn update_installation_waits_for_an_inflight_background_read() {
         let (_dir, service, _vault, record, _install) = setup();

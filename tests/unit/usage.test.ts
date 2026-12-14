@@ -61,6 +61,31 @@ function watchRecordsScroll() {
   return scroll;
 }
 describe("platform usage", () => {
+  it("keeps monthly spending separate from lifetime and reserved budget", async () => {
+    const state = bootstrap("synthetic-account-a", 2);
+    const account = state.session.account!;
+    account.member = true;
+    account.wallet = null;
+    account.budget = {
+      mode: "finite",
+      period: "2026-12-01T00:00:00Z",
+      limit: { status: "known", currency: "USD", amount: "100.00" },
+      available: { status: "known", currency: "USD", amount: "5.00" },
+      monthly_spent: "13.50",
+    };
+    useOrbitStore().acceptState(state);
+    const page = show();
+    await flushPromises();
+    expect(page.get(".usage-budget").text()).toContain("13.5%");
+    expect(page.get(".usage-budget").text()).toContain("USD 5");
+    const legacy = bootstrap("synthetic-account-a", 3);
+    legacy.session.account!.budget = { ...account.budget };
+    delete legacy.session.account!.budget.monthly_spent;
+    useOrbitStore().acceptState(legacy);
+    await flushPromises();
+    expect(page.find(".usage-meter").exists()).toBe(false);
+  });
+
   it("reuses the current session's recent usage when returning to the page", async () => {
     show();
     await flushPromises();
