@@ -102,6 +102,8 @@ test("usage refresh failures preserve statistics and recover on retry", async ({
 test("usage pagination smoothly scrolls through page size changes without rebuilding statistics", async ({
   page,
 }) => {
+  // This case asserts intermediate frames even on hosts that reduce motion.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   const records = usagePage();
   const samples = records.data;
   records.data = Array.from({ length: 28 }, (_, index) => ({

@@ -46,12 +46,38 @@ struct PanelState {
     ready: AtomicBool,
     requested: AtomicBool,
     menu_open: AtomicBool,
+    motion: Mutex<PanelMotion>,
     height: Mutex<f64>,
     blurred: Mutex<Option<Instant>>,
     #[cfg(target_os = "windows")]
     ignore_release: AtomicBool,
     #[cfg(target_os = "windows")]
     anchor: Mutex<Option<tauri::Rect>>,
+}
+
+// Window focus loss, a tray press and an explicit close can all dismiss the
+// same opening. Only that opening's first close may schedule a native hide.
+#[derive(Default)]
+struct PanelMotion {
+    enabled: bool,
+    visible: bool,
+    generation: u64,
+}
+impl PanelMotion {
+    fn opened(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.visible = true;
+    }
+    fn closing(&mut self) -> Option<(u64, bool)> {
+        if !self.visible {
+            return None;
+        }
+        self.visible = false;
+        Some((self.generation, self.enabled))
+    }
+    fn can_hide(&self, generation: u64) -> bool {
+        !self.visible && self.generation == generation
+    }
 }
 
 #[derive(Deserialize)]
@@ -82,6 +108,7 @@ impl Destination {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Control {
     Ready {},
+    Motion { enabled: bool },
     Hide {},
     Resize { height: f64 },
     Open { destination: Destination },
@@ -245,6 +272,11 @@ fn layout(app: &AppHandle) -> tauri::Result<()> {
 fn show(app: &AppHandle) -> tauri::Result<()> {
     layout(app)?;
     if let Some(window) = app.get_webview_window(LABEL) {
+        app.state::<PanelState>()
+            .motion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .opened();
         #[cfg(target_os = "macos")]
         {
             let panel = app
@@ -272,11 +304,47 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
 pub(crate) fn hide(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     stop_watching_outside_clicks();
-    if let Some(state) = app.try_state::<PanelState>() {
-        state.requested.store(false, Ordering::SeqCst);
-    }
+    let Some(state) = app.try_state::<PanelState>() else {
+        return;
+    };
+    state.requested.store(false, Ordering::SeqCst);
+    let Some((generation, animate)) = state
+        .motion
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .closing()
+    else {
+        return;
+    };
     if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.emit("orbit://menubar-hidden", ());
+        let sent = window.emit("orbit://menubar-hidden", ()).is_ok();
+        if sent && animate {
+            // Keep native operations on the UI thread. Never block navigation,
+            // or allow this delayed callback to hide a newly reopened panel.
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(135)).await;
+                let app = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    if app
+                        .state::<PanelState>()
+                        .motion
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .can_hide(generation)
+                    {
+                        hide_window(&app);
+                    }
+                });
+            });
+            return;
+        }
+    }
+    hide_window(app);
+}
+
+fn hide_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
     }
     #[cfg(all(target_os = "macos", feature = "native-acceptance"))]
@@ -409,6 +477,14 @@ pub(crate) fn menubar_control(
         .try_state::<PanelState>()
         .ok_or_else(|| fail("operation_not_allowed"))?;
     let result = match request {
+        Control::Motion { enabled } => {
+            state
+                .motion
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .enabled = enabled;
+            Ok(())
+        }
         Control::Ready {} => {
             state.ready.store(true, Ordering::SeqCst);
             #[cfg(all(target_os = "macos", feature = "native-acceptance"))]
@@ -466,7 +542,23 @@ pub(crate) fn menubar_control(
 
 #[cfg(test)]
 mod tests {
-    use super::Control;
+    use super::{Control, PanelMotion};
+
+    #[test]
+    fn dismiss_only_hides_its_own_opening_once() {
+        let mut panel = PanelMotion::default();
+        panel.opened();
+        let (first, animated) = panel.closing().unwrap();
+        assert!(!animated);
+        assert!(panel.can_hide(first));
+        assert!(panel.closing().is_none());
+        panel.enabled = true;
+        panel.opened();
+        assert!(!panel.can_hide(first));
+        let (second, animated) = panel.closing().unwrap();
+        assert!(animated && panel.can_hide(second));
+        assert!(!panel.can_hide(first));
+    }
 
     #[test]
     fn navigation_and_control_requests_have_closed_schemas() {

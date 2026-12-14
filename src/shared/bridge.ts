@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen, TauriEvent } from "@tauri-apps/api/event";
 import type {
   BootstrapView,
   AuthorizationEvent,
@@ -167,6 +167,27 @@ export async function subscribeMenubarHidden(
 ): Promise<() => void> {
   if (!isTauri()) return () => undefined;
   return listen("orbit://menubar-hidden", callback);
+}
+// Only signal hover here. The scoped native drop offer remains the sole import path.
+export async function subscribeImageDrag(update: (over: boolean) => void) {
+  if (!isTauri()) return () => undefined;
+  const stops: Array<() => void> = [];
+  const stop = () => stops.forEach((unlisten) => unlisten());
+  try {
+    for (const name of [
+      TauriEvent.DRAG_ENTER,
+      TauriEvent.DRAG_LEAVE,
+      TauriEvent.DRAG_DROP,
+    ]) {
+      stops.push(
+        await listen(name, () => update(name === TauriEvent.DRAG_ENTER)),
+      );
+    }
+  } catch {
+    stop();
+    return () => undefined;
+  }
+  return stop;
 }
 export async function subscribeImageInputs(
   callback: (event: ImageInputsEvent) => void,

@@ -4,6 +4,7 @@ import App from "./App.vue";
 import MenubarApp from "./MenubarApp.vue";
 import { router } from "./router";
 import "./style.css";
+import "./motion.css";
 
 const menubar = window.location.hash === "#/menubar";
 document.documentElement.classList.toggle(

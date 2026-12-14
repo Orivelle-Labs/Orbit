@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { reducedMotion, vRefresh } from "../shared/motion";
 import { computed, nextTick, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useOrbitStore } from "../stores/orbit";
@@ -64,7 +65,7 @@ async function changeRecordsPage(cursor: string | null | undefined) {
   const content = section?.closest<HTMLElement>(".main-shell");
   if (!section || !content) return;
   content.scrollTo({
-    behavior: "smooth",
+    behavior: reducedMotion() ? "instant" : "smooth",
     top: Math.max(
       0,
       section.getBoundingClientRect().top -
@@ -88,6 +89,27 @@ function number(value: number | undefined) {
   return `${value.toLocaleString(locale.value, { maximumFractionDigits: 2 })}${units[unit]}`;
 }
 const total = computed(() => summary.value?.summary);
+// Account budget is independent of a key filter or the selected chart period.
+// Use the ratio for the meter only, and the original decimals for money labels.
+const budgetUsed = computed(() => {
+  const budget = store.account?.budget;
+  if (apiKeyId.value || !budget?.limit) return null;
+  const { available, limit } = budget;
+  if (
+    available.status !== "known" ||
+    limit.status !== "known" ||
+    !available.amount ||
+    !limit.amount ||
+    !available.currency ||
+    available.currency !== limit.currency
+  )
+    return null;
+  const remaining = Number(available.amount),
+    cap = Number(limit.amount);
+  if (!Number.isFinite(cap) || cap <= 0 || !Number.isFinite(remaining))
+    return null;
+  return Math.max(0, Math.min(100, (1 - remaining / cap) * 100));
+});
 const unverified = computed(() =>
   (total.value?.charges ?? []).reduce(
     (sum, charge) => sum + (charge.unverified_count ?? 0),
@@ -148,6 +170,21 @@ const maximum = computed(
 const chartEmpty = computed(() =>
   points.value.every((point) => point.value === 0),
 );
+const trendLine = computed(() => {
+  const days = points.value;
+  if (chartEmpty.value || days.length < 4) return "";
+  return days
+    .slice(2)
+    .map((day, j) => {
+      const mean = (days[j]!.value + days[j + 1]!.value + day.value) / 3;
+      return (
+        ((j + 2.5) * 760) / days.length +
+        "," +
+        (149 - (mean / maximum.value) * 136)
+      );
+    })
+    .join(" ");
+});
 const labels = computed(() =>
   !points.value.length
     ? []
@@ -236,6 +273,7 @@ function duration(value: number | null) {
       <h1>{{ t("usage.title") }}</h1>
     </div>
     <button
+      v-refresh="summaryLoading || recordsLoading"
       class="button secondary"
       :disabled="!available || summaryLoading || recordsLoading"
       @click="usage.refresh"
@@ -315,15 +353,18 @@ function duration(value: number | null) {
         <div class="usage-stat-label">
           {{ t("usage.requests") }}<OrbitIcon name="chart" :size="16" />
         </div>
-        <strong :title="total?.requests.toLocaleString(locale)">{{
-          number(total?.requests)
-        }}</strong>
+        <strong
+          :key="total?.requests"
+          :title="total?.requests.toLocaleString(locale)"
+          >{{ number(total?.requests) }}</strong
+        >
       </article>
       <article class="usage-stat">
         <div class="usage-stat-label">
           {{ t("usage.tokens") }}<OrbitIcon name="spark" :size="16" />
         </div>
         <strong
+          :key="total?.usage.tokens.total.value ?? undefined"
           :title="total?.usage.tokens.total.value?.toLocaleString(locale)"
           >{{ quantity(total?.usage.tokens.total) }}</strong
         >
@@ -334,7 +375,7 @@ function duration(value: number | null) {
         </div>
         <strong
           v-for="(charge, i) in total?.charges"
-          :key="i"
+          :key="i + ':' + money(charge, true)"
           class="usage-money"
           >{{ money(charge, true) }}</strong
         ><strong v-if="!total?.charges.length">—</strong>
@@ -343,10 +384,37 @@ function duration(value: number | null) {
     <p v-if="unverified" class="field-hint" data-financial-unverified>
       {{ unverified }} {{ t("usage.unverifiedHint") }}
     </p>
+    <div
+      v-if="budgetUsed !== null && store.account.budget"
+      class="usage-budget"
+    >
+      <span
+        >{{ t("home.budget") }} ·
+        {{ formatMoney(store.account.budget.available) }}</span
+      >
+      <span
+        class="usage-meter"
+        role="meter"
+        :aria-label="t('usage.budgetUsed')"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        :aria-valuenow="budgetUsed"
+      >
+        <span :style="{ width: budgetUsed + '%' }" />
+      </span>
+      <span
+        >{{ t("usage.budgetUsed") }} {{ Number(budgetUsed.toFixed(1)) }}%</span
+      >
+    </div>
     <section class="usage-panel usage-trend" :aria-busy="summaryLoading">
       <div class="usage-panel-heading">
         <div>
-          <h2>{{ t("usage.trend") }}</h2>
+          <h2>
+            {{ t("usage.trend") }}
+            <span v-if="trendLine" class="usage-average">{{
+              t(mode === "spend" ? "usage.spendAverage" : "usage.average")
+            }}</span>
+          </h2>
           <p>
             {{ summary?.range.date_from ?? range.date_from }} —
             {{ summary?.range.date_to ?? range.date_to }}
@@ -427,12 +495,12 @@ function duration(value: number | null) {
                 <stop
                   offset="0%"
                   stop-color="var(--accent)"
-                  stop-opacity=".86"
+                  stop-opacity=".54"
                 />
                 <stop
                   offset="100%"
                   stop-color="var(--accent)"
-                  stop-opacity=".26"
+                  stop-opacity=".18"
                 />
               </linearGradient>
             </defs>
@@ -454,6 +522,7 @@ function duration(value: number | null) {
                 fill="transparent"
               />
               <rect
+                class="usage-column"
                 :x="((i + 0.16) * 760) / points.length"
                 :y="
                   149 -
@@ -469,6 +538,21 @@ function duration(value: number | null) {
               />
               <title>{{ point.date }} · {{ point.label }}</title>
             </g>
+            <polyline
+              v-if="trendLine"
+              :key="
+                [mode, chartCurrency, points[0]?.date, points.length].join(':')
+              "
+              class="usage-line"
+              :points="trendLine"
+              pathLength="1"
+              fill="none"
+              stroke="var(--accent)"
+              stroke-width="2"
+              stroke-linejoin="round"
+              vector-effect="non-scaling-stroke"
+              pointer-events="none"
+            />
           </svg>
           <p v-if="chartEmpty && !summaryLoading" class="usage-chart-empty">
             {{ t("usage.noData") }}

@@ -12,12 +12,14 @@ import {
 } from "./shared/format";
 import { locale, t } from "./shared/i18n";
 import { imageTaskStatus } from "./shared/image-task";
+import { vRefresh } from "./shared/motion";
 import type { Money } from "./shared/contracts";
 import codexIcon from "./assets/codex-app.png";
 import claudeIcon from "./assets/claude-desktop.png";
 import "./menubar.css";
 
 const panel = useMenubar();
+const native = nativeAvailable();
 const {
   state,
   account,
@@ -33,6 +35,24 @@ const {
 const surface = ref<HTMLElement>();
 const panelRoot = ref<HTMLElement>();
 const arrow = ref(248);
+const completedTask = ref<string | null>(null);
+watch(
+  () => panel.tasks.value,
+  (tasks, previous) => {
+    completedTask.value =
+      tasks.find(
+        (task) =>
+          task.state === "completed" &&
+          previous.some(
+            (old) =>
+              old.id === task.id &&
+              old.connection_id === task.connection_id &&
+              old.account_id === task.account_id &&
+              old.state !== "completed",
+          ),
+      )?.id ?? null;
+  },
+);
 function focusPanel() {
   // Native WebViews can select the first button or restore an old selection.
   // Start each opening on the panel, preserving normal keyboard navigation.
@@ -168,6 +188,8 @@ onUnmounted(() => {
     <main
       ref="panelRoot"
       class="menubar-panel"
+      :inert="native && !panel.visible.value"
+      :class="{ 'panel-hidden': native && !panel.visible.value }"
       tabindex="-1"
       :style="{ '--menubar-arrow': `${arrow}px` }"
       :aria-label="t('menubar.label')"
@@ -210,6 +232,7 @@ onUnmounted(() => {
             }}</span>
           </div>
           <button
+            v-refresh="refreshing"
             class="mb-icon-button"
             type="button"
             :aria-label="t('action.refresh')"
@@ -229,7 +252,7 @@ onUnmounted(() => {
                   : t("home.wallet")
               }}
             </p>
-            <p class="mb-money">
+            <p :key="budget.amount" class="mb-money">
               <span v-if="budget.currency" class="mb-currency">{{
                 budget.currency
               }}</span
@@ -241,7 +264,7 @@ onUnmounted(() => {
             <template v-if="charges.length"
               ><p
                 v-for="(charge, index) in charges"
-                :key="index"
+                :key="index + ':' + chargeParts(charge).amount"
                 class="mb-money mb-spend-money"
               >
                 <span v-if="chargeParts(charge).currency" class="mb-currency">{{
@@ -342,7 +365,12 @@ onUnmounted(() => {
           }}</span>
         </div>
         <button class="mb-task-row" type="button" @click="openTask">
-          <span class="mb-task-art"><OrbitIcon name="images" /></span
+          <span
+            class="mb-task-art"
+            :class="{
+              'task-completed': !!completedTask && panel.visible.value,
+            }"
+            ><OrbitIcon name="images" /></span
           ><span class="mb-task-info"
             ><strong>{{ taskTitle }}</strong
             ><span

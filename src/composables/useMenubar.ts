@@ -183,6 +183,9 @@ export function useMenubar() {
   }
   const open = (destination: MenubarDestination) =>
     control({ action: "open", destination });
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const syncMotion = () =>
+    control({ action: "motion", enabled: !motion.matches });
   onMounted(async () => {
     document.addEventListener("visibilitychange", visibilityChanged);
     if (!nativeAvailable()) return;
@@ -199,7 +202,9 @@ export function useMenubar() {
         }
         stops.push(stop);
       }
-      await refresh(false);
+      motion.addEventListener("change", syncMotion);
+      stops.push(() => motion.removeEventListener("change", syncMotion));
+      await Promise.all([refresh(false), syncMotion()]);
       if (!disposed) await control({ action: "ready" });
     } catch {
       if (!disposed) notice.value = t("menubar.refreshFailed");

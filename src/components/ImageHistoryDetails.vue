@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import type {
   HistoryImage,
   ImageParameters,
@@ -25,8 +25,9 @@ const props = defineProps<{
 defineEmits<{
   close: [];
   rename: [image: HistoryImage];
-  zoom: [image: HistoryImage];
+  zoom: [image: HistoryImage, origin: HTMLImageElement | null];
 }>();
+const previewImage = ref<HTMLImageElement | null>(null);
 // A history image can outlive its task. Never borrow another account's metadata.
 const task = computed(() =>
   props.image &&
@@ -123,10 +124,11 @@ const parameterRows = computed(() => {
             class="image-preview-button"
             :disabled="!preview"
             :aria-label="t('images.zoom')"
-            @click="$emit('zoom', image)"
+            @click="$emit('zoom', image, previewImage)"
           >
             <img
               v-if="preview"
+              ref="previewImage"
               :src="preview"
               :alt="task?.prompt || title"
               :width="image.width"
@@ -139,7 +141,7 @@ const parameterRows = computed(() => {
             <button
               class="text-button"
               :disabled="!preview"
-              @click="$emit('zoom', image)"
+              @click="$emit('zoom', image, previewImage)"
             >
               <OrbitIcon name="external" :size="14" />{{ t("images.zoom") }}
             </button>

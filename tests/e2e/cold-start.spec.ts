@@ -34,6 +34,10 @@ test("an early account connection waits for startup and can be cancelled before 
     Object.assign(window, { __ORBIT_TEST_FINISH_STARTUP__: finish });
   });
   await page.goto("/");
+  const account = page.locator(".account-strip");
+  await expect(account).toHaveAttribute("aria-busy", "true");
+  await expect(account.locator(".account-placeholder")).toHaveCount(2);
+  await expect(account.getByRole("heading")).toHaveCount(0);
   await page
     .getByRole("button", { name: "连接账户", exact: true })
     .last()
@@ -48,6 +52,8 @@ test("an early account connection waits for startup and can be cancelled before 
     ).__ORBIT_TEST_FINISH_STARTUP__();
   });
   await expect.poll(() => calls(page, "bootstrap")).toBe(1);
+  await expect(account).toHaveAttribute("aria-busy", "false");
+  await expect(account.locator(".account-placeholder")).toHaveCount(0);
   await expect(dialog).toHaveCount(0);
   expect(await calls(page, "start_login")).toBe(0);
   await page
