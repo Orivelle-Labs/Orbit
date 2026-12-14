@@ -874,13 +874,9 @@ const zh = {
   "settings.backgroundHint":
     "收起后图片任务和 Claude 本地转发继续运行。点击菜单栏或系统托盘图标可重新打开 Orbit，也可从菜单中退出。",
   "settings.quit": "退出应用",
-  "settings.quitHint":
-    "真正退出与崩溃后不承诺继续生成，未确认的任务会保留待确认状态。",
   "settings.updates": "更新",
   "settings.currentVersion": "当前版本",
   "settings.autoCheck": "自动检查并下载更新",
-  "settings.autoCheckHint":
-    "启动时及每 2 小时检查新版本并在后台下载，安装前需要你的确认。",
   "settings.check": "检查更新",
   "settings.download": "下载并更新",
   "settings.cancelDownload": "取消下载",
@@ -1905,13 +1901,9 @@ const en: Record<keyof typeof zh, string> = {
   "settings.backgroundHint":
     "Image tasks and local Claude forwarding continue while the window is hidden. Use the menu bar or system tray icon to open or quit Orbit.",
   "settings.quit": "Quit application",
-  "settings.quitHint":
-    "Generation is not guaranteed to continue after quitting or crashing. Unconfirmed tasks retain that status.",
   "settings.updates": "Updates",
   "settings.currentVersion": "Current version",
   "settings.autoCheck": "Automatically check for and download updates",
-  "settings.autoCheckHint":
-    "Check on startup and every 2 hours, and download new versions in the background. Installation requires your confirmation.",
   "settings.check": "Check updates",
   "settings.download": "Download and update",
   "settings.cancelDownload": "Cancel download",

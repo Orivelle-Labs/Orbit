@@ -101,11 +101,14 @@ function parts(value: Money | null | undefined, digits?: number) {
     : { currency: value?.currency ?? t("common.unknown"), amount };
 }
 function chargeParts(charge: (typeof charges.value)[number]) {
-  return parts({
-    amount: charge.known_amount ?? charge.amount,
-    currency: charge.currency,
-    status: "known",
-  });
+  return parts(
+    {
+      amount: charge.known_amount ?? charge.amount,
+      currency: charge.currency,
+      status: "known",
+    },
+    4,
+  );
 }
 const budget = computed(() => parts(balance.value, 2));
 function status(client: (typeof state.value.clients)[number]) {
