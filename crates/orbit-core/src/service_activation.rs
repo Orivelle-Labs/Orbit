@@ -148,9 +148,20 @@ impl Service {
             .clone();
         let mut changed = false;
         for cached in clients {
-            let (client, _) = self.observe_client_policy(cached);
             let previous =
-                snapshot.get::<Activation>("client-activation", client.client.as_str())?;
+                snapshot.get::<Activation>("client-activation", cached.client.as_str())?;
+            // A disconnected or unsupported client has no launch baseline to
+            // advance. Avoid installation discovery and policy scans under the
+            // account gate on every two-second background tick.
+            if cached.configuration_state != "saved" {
+                if previous.is_some() && cached.configuration_state == "not_configured" {
+                    self.store
+                        .delete("client-activation", cached.client.as_str())?;
+                    changed = true;
+                }
+                continue;
+            }
+            let (client, _) = self.observe_client_policy(cached);
             if client.configuration_state != "saved" {
                 if previous.is_some() && client.configuration_state == "not_configured" {
                     self.store
@@ -375,6 +386,57 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activation_poll_skips_clients_without_saved_configuration() {
+        let f = crate::service::tests::policy_fixture(ClientKind::Codex);
+        let mut paths = f.service.paths.clone();
+        let probe = paths.fixture_policy.clone().unwrap();
+        let calls = Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        paths.fixture_policy = Some(Arc::new(move |client| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            probe(client)
+        }));
+        let service = Service::new(f.service.store.clone(), f.vault.clone(), paths).unwrap();
+        for client in service.clients.lock().unwrap().iter_mut() {
+            client.configuration_state = if client.client == ClientKind::Codex {
+                "not_configured"
+            } else {
+                "unsupported"
+            }
+            .into();
+        }
+        service
+            .store
+            .put(
+                "client-activation",
+                "codex",
+                "local",
+                &Activation {
+                    route_revision: "old-route".into(),
+                    saved_at_micros: 0,
+                    binding_id: "old-binding".into(),
+                    connection_id: f.record.view.id.clone(),
+                    node_id: "old-node".into(),
+                    requires_mapping: false,
+                    state: State::Unavailable,
+                },
+            )
+            .unwrap();
+        calls.store(0, Ordering::SeqCst);
+
+        service.reconcile_client_activations().unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(
+            service
+                .store
+                .get::<Activation>("client-activation", "codex")
+                .unwrap()
+                .is_none()
+        );
+    }
+
     #[test]
     fn restart_requires_every_old_process_to_exit_and_a_new_desktop() {
         let saved = chrono::Utc::now().timestamp_micros() - 10_000_000;

@@ -28,6 +28,8 @@ const emit = defineEmits<{
 const store = useOrbitStore();
 const now = ref(Date.now());
 const failure = ref<{ id: string; message: string } | null>(null);
+const confirming = ref(false);
+const completedPreviewId = ref<string | null>(null);
 const rejectedPreviewIds = ref(new Set<string>());
 const targetClient = computed(() =>
   store.state.clients.find((item) => item.client === props.preview?.client),
@@ -192,9 +194,15 @@ const current = computed(() => {
   );
 });
 watch(
-  () => [props.preview?.id, current.value, reviewIssue.value] as const,
-  ([id, valid, issue]) => {
-    if (!id || valid || rejectedPreviewIds.value.has(id)) return;
+  () =>
+    [
+      props.preview?.id,
+      current.value,
+      reviewIssue.value,
+      confirming.value,
+    ] as const,
+  ([id, valid, issue, pending]) => {
+    if (!id || valid || pending || rejectedPreviewIds.value.has(id)) return;
     if (switchReview.value) {
       if (
         !issue ||
@@ -226,7 +234,10 @@ const codexReady = computed(() => {
   );
 });
 const configBusy = computed(
-  () => store.busy.has("config-apply") || store.busy.has("config-export"),
+  () =>
+    confirming.value ||
+    store.busy.has("config-apply") ||
+    store.busy.has("config-export"),
 );
 const exportAllowed = computed(
   () =>
@@ -254,61 +265,82 @@ async function exportImport() {
 async function confirm() {
   const preview = props.preview;
   if (!preview || !allowed.value) return;
-  const scope = store.scope;
-  let message: string | undefined;
-  const result = await store.perform(
-    "config-apply",
-    preview.operation === "restore"
-      ? "restore_client_config"
-      : "apply_client_config",
-    { preview_id: preview.id, confirmed: true },
-    {
-      onError: (error) => {
-        message = store.report(error);
+  confirming.value = true;
+  store.busy.add("config-confirmation");
+  try {
+    const scope = store.scope;
+    let message: string | undefined;
+    const result = await store.perform(
+      "config-apply",
+      preview.operation === "restore"
+        ? "restore_client_config"
+        : "apply_client_config",
+      { preview_id: preview.id, confirmed: true },
+      {
+        onError: (error) => {
+          message = store.report(error);
+        },
       },
-    },
-  );
-  if (!result) {
-    if (preview.expires_at === null || preview.client === "codex")
-      failure.value = {
-        id: preview.id,
-        message:
-          message ??
-          t(
-            store.state.maintenance_active
-              ? "common.updateMaintenance"
-              : "common.failed",
-          ),
-      };
-    rejectedPreviewIds.value.add(preview.id);
-    if (preview.expires_at === null || preview.client === "claude")
-      await store.refresh();
-    if (
-      preview.operation === "apply" &&
-      preview.expires_at === null &&
-      scope === store.scope
-    )
-      await store.loadModels({ cached: true, silent: true });
-  }
-  if (result) {
-    await store.refresh();
-    store.notify(
-      t(
-        result.state === "conflict"
-          ? "client.conflict"
-          : result.state === "restored"
-            ? "access.disconnectedNotice"
-            : "access.connectedNotice",
-      ),
-      result.state === "conflict" ? "error" : "success",
     );
-    emit("applied", result);
+    if (!result) {
+      if (preview.expires_at === null || preview.client === "codex")
+        failure.value = {
+          id: preview.id,
+          message:
+            message ??
+            t(
+              store.state.maintenance_active
+                ? "common.updateMaintenance"
+                : "common.failed",
+            ),
+        };
+      rejectedPreviewIds.value.add(preview.id);
+      // A failed Codex restore can also leave a recoverable journal.
+      // Read that state once; never replay the configuration mutation.
+      if (
+        preview.expires_at === null ||
+        preview.client === "claude" ||
+        preview.operation === "restore"
+      )
+        await store.refresh();
+      if (
+        preview.operation === "apply" &&
+        preview.expires_at === null &&
+        scope === store.scope
+      )
+        await store.loadModels({ cached: true, silent: true });
+    }
+    if (result) {
+      // Native state can precede this acknowledgement. The consumed preview is
+      // complete, not expired; keep the whole confirmation single-flight while
+      // refreshing the view, without reclassifying a committed write as failed.
+      completedPreviewId.value = preview.id;
+      store.notify(
+        t(
+          result.state === "conflict"
+            ? "client.conflict"
+            : result.state === "restored"
+              ? "access.disconnectedNotice"
+              : "access.connectedNotice",
+        ),
+        result.state === "conflict" ? "error" : "success",
+      );
+      await store.refresh(false, false, { silent: true });
+      emit("applied", result);
+    }
+  } finally {
+    store.busy.delete("config-confirmation");
+    confirming.value = false;
   }
 }
 </script>
 <template>
   <OrbitDialog
-    :open="!!reviewClient || preview !== null"
+    :close-disabled="configBusy"
+    :open="
+      (!!reviewClient || preview !== null) &&
+      (!preview || preview.id !== completedPreviewId)
+    "
     :title="
       t(
         preview?.operation === 'restore'
@@ -372,7 +404,7 @@ async function confirm() {
         </div>
       </dl>
       <p
-        v-if="!current && !preview.blocking_reason"
+        v-if="!current && !preview.blocking_reason && !configBusy"
         class="error-text"
         role="alert"
       >
@@ -386,6 +418,15 @@ async function confirm() {
                     ? "access.restorePreviewExpired"
                     : "access.previewExpired",
                 )
+        }}
+      </p>
+      <p v-if="confirming" role="status">
+        {{
+          t(
+            preview.operation === "restore"
+              ? "access.disconnecting"
+              : "access.connecting",
+          )
         }}
       </p>
       <p v-else-if="preview.blocking_reason" class="error-text" role="alert">

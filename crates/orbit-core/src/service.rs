@@ -311,6 +311,12 @@ struct ReconciliationCursor {
     after: String,
     idle_at: Option<u64>,
 }
+struct ConfigurationOutcome {
+    operation: &'static str,
+    elapsed_ms: u128,
+    error_code: Option<String>,
+}
+
 pub struct Service {
     pub store: Arc<Store>,
     pub vault: Arc<dyn Vault>,
@@ -327,6 +333,7 @@ pub struct Service {
     previews: Mutex<HashMap<String, PreviewEntry>>,
     review_generation: AtomicU64,
     diagnostics: Mutex<HashMap<String, DiagnosticsPreview>>,
+    configuration_outcomes: Mutex<Vec<ConfigurationOutcome>>,
     observer: Mutex<Option<Observer>>,
     authorization_observer: Mutex<Option<AuthorizationObserver>>,
     pending_authorization: Mutex<Option<PendingAuthorization>>,
@@ -450,6 +457,7 @@ impl Service {
             previews: Mutex::new(HashMap::new()),
             review_generation: AtomicU64::new(0),
             diagnostics: Mutex::new(HashMap::new()),
+            configuration_outcomes: Mutex::new(Vec::new()),
             observer: Mutex::new(None),
             authorization_observer: Mutex::new(None),
             pending_authorization: Mutex::new(None),
@@ -5231,10 +5239,50 @@ impl Service {
         self.changed();
         Ok(settings)
     }
+    pub fn record_configuration_outcome(
+        &self,
+        operation: &'static str,
+        elapsed: Duration,
+        error: Option<&PublicError>,
+    ) {
+        if !matches!(
+            operation,
+            "preview_client_config"
+                | "apply_client_config"
+                | "preview_restore"
+                | "restore_client_config"
+        ) {
+            return;
+        }
+        let error_code = error.map(|error| {
+            if error.code.len() <= 80
+                && !error.code.is_empty()
+                && error
+                    .code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+            {
+                error.code.clone()
+            } else {
+                "operation_failed".into()
+            }
+        });
+        if let Ok(mut outcomes) = self.configuration_outcomes.lock() {
+            if outcomes.len() == 6 {
+                outcomes.remove(0);
+            }
+            outcomes.push(ConfigurationOutcome {
+                operation,
+                elapsed_ms: elapsed.as_millis(),
+                error_code,
+            });
+        }
+    }
+
     pub fn prepare_diagnostics(&self) -> Result<DiagnosticsPreview> {
         let _operation = self.begin_mutation()?;
         let bootstrap = self.bootstrap()?;
-        let text = format!(
+        let mut text = format!(
             "Orivelle Orbit {}\nPlatform: {} / {}\nSchema: {}\nState revision: {}\nSession state: {}\nVault mode: {}\nConnections: {}\nLocal tasks: {}\nClient states: {}\nImages, prompts, account identifiers, URLs, tokens and configuration contents excluded.\n",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
@@ -5262,6 +5310,36 @@ impl Service {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+        let versions = bootstrap
+            .clients
+            .iter()
+            .map(|client| {
+                let version = client
+                    .version
+                    .as_deref()
+                    .filter(|value| {
+                        value.len() <= 128
+                            && value
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b".+-_".contains(&byte))
+                    })
+                    .unwrap_or("unknown");
+                format!("{}={version}", client.client.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(&format!("Client versions: {versions}\n"));
+        text.push_str("Recent configuration operations (oldest first):\n");
+        if let Ok(outcomes) = self.configuration_outcomes.lock() {
+            for outcome in outcomes.iter() {
+                text.push_str(&format!(
+                    "  {}: {} ({} ms)\n",
+                    outcome.operation,
+                    outcome.error_code.as_deref().unwrap_or("ok"),
+                    outcome.elapsed_ms
+                ));
+            }
+        }
         let preview = DiagnosticsPreview {
             id: uuid(),
             text,
@@ -11328,6 +11406,47 @@ mod tests {
         assert!(service.bootstrap().unwrap().maintenance_active);
         drop(guard);
         assert!(!service.bootstrap().unwrap().maintenance_active);
+    }
+
+    #[test]
+    fn configuration_operation_diagnostics_are_bounded_and_omit_private_details() {
+        let (_dir, service, _vault, _record, _install) = setup();
+        let before = service.store.snapshot().unwrap().revision;
+        for elapsed in 1..=7 {
+            service.record_configuration_outcome(
+                "preview_restore",
+                Duration::from_millis(elapsed),
+                None,
+            );
+        }
+        let mut error = fail("configuration_conflict");
+        error.message = "PRIVATE_DIAGNOSTIC_VALUE".into();
+        service.record_configuration_outcome(
+            "preview_restore",
+            Duration::from_millis(8),
+            Some(&error),
+        );
+        error.code = "PRIVATE_DIAGNOSTIC_VALUE/path".into();
+        service.record_configuration_outcome(
+            "preview_restore",
+            Duration::from_millis(9),
+            Some(&error),
+        );
+        service.record_configuration_outcome("PRIVATE_DIAGNOSTIC_VALUE", Duration::ZERO, None);
+        assert_eq!(service.store.snapshot().unwrap().revision, before);
+        let report = service.prepare_diagnostics().unwrap().text;
+        assert_eq!(
+            report
+                .lines()
+                .filter(|line| line.starts_with("  preview_restore:"))
+                .count(),
+            6
+        );
+        assert!(report.contains("configuration_conflict (8 ms)"));
+        assert!(report.contains("operation_failed (9 ms)"));
+        assert!(report.contains("Client versions:"));
+        assert!(!report.contains("PRIVATE_DIAGNOSTIC_VALUE"));
+        assert!(!report.contains("preview_restore: ok (1 ms)"));
     }
 
     #[test]

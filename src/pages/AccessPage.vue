@@ -57,6 +57,7 @@ const selectedMapping = ref<ClaudeModelMapping>({
 });
 const preview = ref<ConfigPreview | null>(null);
 const reviewClient = ref<ClientKind | null>(null);
+const restoringClient = ref<ClientKind | null>(null);
 const reviewError = ref("");
 function discard(prepared: ConfigPreview | null | undefined) {
   if (prepared?.operation === "apply" && prepared.expires_at === null) {
@@ -246,6 +247,7 @@ async function requestPreview(client: ClientKind) {
     switchSnapshot(client) ||
     (client === "claude" ? !mappingReady.value : !codexModelsAvailable.value) ||
     !previewAllowed(client) ||
+    store.busy.has("config-confirmation") ||
     previewing.value[client]
   )
     return;
@@ -349,15 +351,22 @@ async function restore(id: string, coordination?: ClaudeRestoreCoordination) {
     backup.state === "unavailable" ||
     (coordination && backup.client !== "claude") ||
     !configurationAllowed(backup.client) ||
+    store.busy.has("config-confirmation") ||
     store.busy.has("preview-restore")
   )
     return;
   const expected = { ...backup };
   const generation = ++previewGeneration;
-  const result = await store.perform("preview-restore", "preview_restore", {
-    snapshot_id: id,
-    ...(coordination ? { coordination } : {}),
-  });
+  restoringClient.value = backup.client;
+  let result: ConfigPreview | undefined;
+  try {
+    result = await store.perform("preview-restore", "preview_restore", {
+      snapshot_id: id,
+      ...(coordination ? { coordination } : {}),
+    });
+  } finally {
+    restoringClient.value = null;
+  }
   if (!result || generation !== previewGeneration) return;
   if (
     result.operation !== "restore" ||
@@ -554,8 +563,10 @@ onMounted(async () => {
             :disabled="
               switchSnapshot(client.client)?.state === 'unavailable' ||
               !configurationAllowed(client.client) ||
+              store.busy.has('config-confirmation') ||
               store.busy.has('preview-restore')
             "
+            :aria-busy="restoringClient === client.client"
             @click="
               restore(
                 switchSnapshot(client.client)!.id,
@@ -565,7 +576,16 @@ onMounted(async () => {
               )
             "
           >
-            <OrbitIcon name="history" />{{ t("access.cancelAccess") }}
+            <OrbitIcon
+              :name="restoringClient === client.client ? 'loader' : 'history'"
+              :class="{ spinning: restoringClient === client.client }"
+            />{{
+              t(
+                restoringClient === client.client
+                  ? "access.preparingDisconnect"
+                  : "access.cancelAccess",
+              )
+            }}
           </button>
         </template>
         <template v-else>
@@ -580,7 +600,10 @@ onMounted(async () => {
                   ? `connect-reason-${client.client}`
                   : undefined
               "
-              :disabled="!!connectHint(client.client)"
+              :disabled="
+                !!connectHint(client.client) ||
+                store.busy.has('config-confirmation')
+              "
               @click="requestPreview(client.client)"
             >
               <OrbitIcon name="access" />{{ t("access.connectOrbit") }}

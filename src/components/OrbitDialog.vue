@@ -17,6 +17,7 @@ const props = defineProps<{
   description?: string;
   wide?: boolean;
   contentClass?: string;
+  closeDisabled?: boolean;
 }>();
 defineEmits<{ "update:open": [value: boolean] }>();
 let previousFocus: HTMLElement | null = null;
@@ -50,7 +51,10 @@ function restoreFocus(event: Event) {
       >
         <div class="dialog-heading">
           <DialogTitle class="dialog-title">{{ title }}</DialogTitle
-          ><DialogClose class="icon-button" :aria-label="t('action.close')"
+          ><DialogClose
+            class="icon-button"
+            :aria-label="t('action.close')"
+            :disabled="closeDisabled"
             ><OrbitIcon name="close"
           /></DialogClose>
         </div>
