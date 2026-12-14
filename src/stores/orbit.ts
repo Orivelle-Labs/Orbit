@@ -1187,7 +1187,11 @@ export const useOrbitStore = defineStore("orbit", () => {
       busy.value.delete(key);
     }
   }
-  async function refresh(remote = false, notifyResult = false) {
+  async function refresh(
+    remote = false,
+    notifyResult = false,
+    options: { silent?: boolean } = {},
+  ) {
     if (busy.value.has("refresh")) return;
     busy.value.add("refresh");
     refreshingRemote = remote;
@@ -1199,7 +1203,7 @@ export const useOrbitStore = defineStore("orbit", () => {
         "bootstrap",
         "bootstrap",
         {},
-        { silent: notifyResult },
+        { silent: notifyResult || options.silent },
       );
       if (!result) return;
       acceptState(result);

@@ -495,6 +495,9 @@ const zh = {
   "access.codexConfigInvalid":
     "无法解析 Codex 配置。请检查 config.toml 的格式后重新接入。",
   "access.preparingPreview": "正在准备配置预览。",
+  "access.preparingDisconnect": "正在核对原配置…",
+  "access.disconnecting": "正在取消接入，请稍候…",
+  "access.connecting": "正在保存接入配置，请稍候…",
   "access.description":
     "为 Codex 和 Claude Desktop 接入 Orivelle，也可以切回各自的原配置。",
   "access.connection": "当前账户",
@@ -1479,6 +1482,9 @@ const en: Record<keyof typeof zh, string> = {
   "access.codexConfigInvalid":
     "Codex configuration could not be read. Check the format of config.toml and try again.",
   "access.preparingPreview": "Preparing the configuration preview…",
+  "access.preparingDisconnect": "Checking the original configuration…",
+  "access.disconnecting": "Disconnecting. Please wait…",
+  "access.connecting": "Saving the connection settings. Please wait…",
   "access.description":
     "Connect Codex and Claude Desktop to Orivelle or switch each tool back to its original configuration.",
   "access.connection": "Current account",

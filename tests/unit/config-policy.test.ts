@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { nextTick, watch } from "vue";
 
 const bridge = vi.hoisted(() => ({
   call: vi.fn(),
@@ -93,6 +93,203 @@ function show(value: ConfigPreview) {
   });
   return wrapper;
 }
+
+function codexRestorePreview(): ConfigPreview {
+  const value = preview("codex");
+  const owner = {
+    account_id: "synthetic-account-a",
+    account_label: "Synthetic account",
+    panel_origin: "https://panel.invalid",
+    installation_id: "synthetic-installation",
+  };
+  const source = {
+    ...owner,
+    id: "selected-codex-snapshot",
+    client: "codex" as const,
+    created_at: "2026-10-22T00:00:00Z",
+    expires_at: "2099-01-01T00:00:00Z",
+    file_count: 2,
+    state: "available" as const,
+  };
+  useOrbitStore().state.switch_snapshots = [source];
+  return {
+    ...value,
+    operation: "restore",
+    context: null,
+    model_id: null,
+    codex_catalog: null,
+    restore_owner: owner,
+    restore_source: {
+      snapshot_id: source.id,
+      expires_at: source.expires_at,
+    },
+  };
+}
+
+describe("Codex disconnect completion", () => {
+  const result = {
+    client: "codex",
+    state: "restored",
+    loaded_state: "restart_required",
+    snapshot_id: "completed-codex-restore",
+  };
+
+  it("shows a pending original-configuration check immediately and does not request another preview", async () => {
+    const value = codexRestorePreview();
+    let finish!: (value: ConfigPreview) => void;
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "preview_restore")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return [];
+    });
+    wrapper = mount(AccessPage, {
+      global: {
+        stubs: {
+          OrbitSelect: orbitSelectStub,
+          ClientRow: true,
+          ConfigReviewDialog: true,
+          OrbitDialog: true,
+        },
+      },
+    });
+    const button = wrapper.get<HTMLButtonElement>(
+      "#client-codex .access-client-action",
+    );
+    await button.trigger("click");
+    await flushPromises();
+    expect(button.text()).toBe("正在核对原配置…");
+    expect(button.attributes("aria-busy")).toBe("true");
+    expect(button.element.disabled).toBe(true);
+    await button.trigger("click");
+    expect(
+      bridge.call.mock.calls.filter(
+        ([command]) => command === "preview_restore",
+      ),
+    ).toHaveLength(1);
+    finish(value);
+    await flushPromises();
+    expect(button.text()).toBe("取消接入");
+    expect(wrapper.findComponent(ConfigReviewDialog).props("preview")).toEqual(
+      value,
+    );
+  });
+
+  it("refreshes recovery state after a real Codex conflict without replaying the restore", async () => {
+    const store = useOrbitStore();
+    const value = codexRestorePreview();
+    const refreshed = bootstrap("synthetic-account-a", 2);
+    refreshed.switch_snapshots = store.state.switch_snapshots.map((source) => ({
+      ...source,
+      state: "conflict",
+    }));
+    refreshed.clients.find(
+      (client) => client.client === "codex",
+    )!.configuration_state = "conflict";
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "restore_client_config")
+        throw new OrbitError("configuration_conflict", "PRIVATE_NATIVE_DETAIL");
+      if (command === "bootstrap") return refreshed;
+      return [];
+    });
+    const view = show(value);
+    const button = view.get<HTMLButtonElement>(".button.primary");
+    await button.trigger("click");
+    await flushPromises();
+    expect(bridge.call.mock.calls.map(([command]) => command)).toEqual([
+      "restore_client_config",
+      "bootstrap",
+    ]);
+    expect(store.state.switch_snapshots[0]!.state).toBe("conflict");
+    expect(store.notice?.tone).toBe("error");
+    expect(button.element.disabled).toBe(true);
+    await button.trigger("click");
+    expect(bridge.call).toHaveBeenCalledTimes(2);
+    expect(view.emitted("applied")).toBeUndefined();
+  });
+
+  it("does not call a consumed restore preview expired while its confirmation is still running", async () => {
+    const store = useOrbitStore();
+    const value = codexRestorePreview();
+    let finish!: (value: typeof result) => void;
+    const refreshed = bootstrap("synthetic-account-a", 2);
+    refreshed.switch_snapshots = [];
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "restore_client_config")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      if (command === "bootstrap") return refreshed;
+      return [];
+    });
+    const view = show(value);
+    const button = view.get<HTMLButtonElement>(".button.primary");
+    await button.trigger("click");
+    await flushPromises();
+    // The native state event can precede the command acknowledgement.
+    store.acceptState(refreshed);
+    await nextTick();
+    expect(view.find('[role="alert"]').exists()).toBe(false);
+    expect(button.element.disabled).toBe(true);
+    finish(result);
+    await flushPromises();
+    expect(store.notice?.tone).toBe("success");
+  });
+
+  it("keeps confirmation disabled until the successful restore finishes its state refresh", async () => {
+    const value = codexRestorePreview();
+    let finish!: (value: ReturnType<typeof bootstrap>) => void;
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "restore_client_config") return result;
+      if (command === "bootstrap")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return [];
+    });
+    const view = show(value);
+    const button = view.get<HTMLButtonElement>(".button.primary");
+    await button.trigger("click");
+    await flushPromises();
+    expect(button.element.disabled).toBe(true);
+    await button.trigger("click");
+    expect(
+      bridge.call.mock.calls.filter(
+        ([command]) => command === "restore_client_config",
+      ),
+    ).toHaveLength(1);
+    finish(bootstrap("synthetic-account-a", 2));
+    await flushPromises();
+    expect(view.emitted("applied")).toHaveLength(1);
+  });
+
+  it("does not flash a failure when only the refresh after a committed restore fails", async () => {
+    const store = useOrbitStore();
+    const value = codexRestorePreview();
+    const tones: string[] = [];
+    const stop = watch(
+      () => store.notice,
+      (notice) => {
+        if (notice) tones.push(notice.tone);
+      },
+      { flush: "sync" },
+    );
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "restore_client_config") return result;
+      if (command === "bootstrap")
+        throw new OrbitError("state_unavailable", "Synthetic refresh error");
+      return [];
+    });
+    const view = show(value);
+    await view.get(".button.primary").trigger("click");
+    await flushPromises();
+    stop();
+    expect(tones).not.toContain("error");
+    expect(store.notice?.text).toBe("已取消接入，请重启应用。");
+    expect(view.emitted("applied")).toHaveLength(1);
+  });
+});
 
 describe("configuration confirmation follows current policy", () => {
   it.each(["codex", "claude"] as const)(
