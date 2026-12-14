@@ -397,9 +397,9 @@ async function confirm() {
         </div>
         <div v-if="preview.context.api_key">
           <dt>API Key</dt>
-          <dd>
-            {{ preview.context.api_key.name
-            }}<small class="mono">{{ preview.context.api_key.prefix }}…</small>
+          <dd class="preview-api-key">
+            <span>{{ preview.context.api_key.name }}</span>
+            <small class="mono">{{ preview.context.api_key.prefix }}…</small>
           </dd>
         </div>
       </dl>

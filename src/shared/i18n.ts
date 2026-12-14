@@ -259,6 +259,9 @@ const zh = {
   "keys.createHint": "可用于账户获准的模型，消费遵循账户余额、预算与密钥限额。",
   "keys.namePlaceholder": "例如：日常开发、图片创作",
   "keys.expiryHint": "留空则长期有效",
+  "keys.chooseExpiry": "选择有效期日期",
+  "keys.expiryInvalid":
+    "请输入有效日期（yyyy/mm/dd），新密钥的日期不能早于今天。",
   "keys.tierHint": "按模型支持情况执行",
   "keys.amountLimit": "金额限额",
   "keys.cumulative": "累计额度",
@@ -1213,6 +1216,9 @@ const en: Record<keyof typeof zh, string> = {
     "Access models allowed for your account, subject to balance, budget and key limits.",
   "keys.namePlaceholder": "For example: daily work, image creation",
   "keys.expiryHint": "Leave empty for no expiry",
+  "keys.chooseExpiry": "Choose expiry date",
+  "keys.expiryInvalid":
+    "Enter a valid date (yyyy/mm/dd). A new key cannot expire before today.",
   "keys.tierHint": "Subject to model support",
   "keys.amountLimit": "Spending limit",
   "keys.cumulative": "Cumulative limit",

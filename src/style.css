@@ -1429,6 +1429,14 @@ textarea::placeholder {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.preview-api-key {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.preview-api-key small {
+  color: var(--muted);
+}
 .path-list,
 .impact-list {
   padding-left: 18px;

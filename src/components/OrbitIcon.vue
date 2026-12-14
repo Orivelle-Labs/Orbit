@@ -22,6 +22,7 @@ const paths: Record<string, string> = {
   copy: "M8 8h13v13H8ZM16 8V3H3v13h5",
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
   clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3 2",
+  calendar: "M4 5h16v16H4ZM8 3v4M16 3v4M4 10h16",
   spark: "m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z",
   zoom: "M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM15 15l6 6M7 10h6M10 7v6",
   node: "M5 5h14v6H5ZM5 15h14v6H5ZM8 8h.01M8 18h.01M12 11v4",

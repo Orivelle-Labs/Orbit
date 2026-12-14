@@ -17,6 +17,7 @@ import { useOrbitStore } from "../../src/stores/orbit";
 import { bootstrap, orbitSelectStub } from "../fixtures";
 import { apiKey, apiKeyPage } from "../api-key-fixtures";
 import { locale } from "../../src/shared/i18n";
+import { localDate } from "../../src/shared/usage";
 let wrapper: VueWrapper | undefined;
 beforeEach(() => {
   locale.value = "zh-CN";
@@ -385,6 +386,84 @@ describe("API Key details refresh", () => {
     await flushPromises();
     expect(wrapper!.find('[role="dialog"]').exists()).toBe(false);
     expect(useOrbitStore().notice).toBeNull();
+  });
+});
+describe("API Key expiry", () => {
+  it("uses a fixed date format, rejects invalid or past dates and submits the local end of day", async () => {
+    const mutate = vi
+      .spyOn(useApiKeysStore(), "mutate")
+      .mockResolvedValue(undefined);
+    await show();
+    await button("创建密钥").trigger("click");
+    await wrapper!.get("#key-name").setValue("Expiry regression");
+    const expiry = wrapper!.get<HTMLInputElement>("#key-expiry");
+    expect(expiry.attributes("placeholder")).toBe("yyyy/mm/dd");
+    for (const value of [
+      "2099/02/30",
+      "2099/13/01",
+      "2099/01",
+      "0000/01/01",
+      "2000/01/01",
+    ]) {
+      await expiry.setValue(value);
+      expect(expiry.element.checkValidity(), value).toBe(false);
+      await wrapper!.get(".key-form").trigger("submit");
+      expect(mutate).not.toHaveBeenCalled();
+    }
+    await expiry.setValue("2096/02/29");
+    expect(expiry.element.checkValidity()).toBe(true);
+    await wrapper!.get(".key-form").trigger("submit");
+    expect(mutate).toHaveBeenLastCalledWith(
+      "create",
+      null,
+      expect.objectContaining({
+        expires_at: new Date("2096-02-29T23:59:59").toISOString(),
+      }),
+    );
+    await expiry.setValue("");
+    expect(expiry.element.checkValidity()).toBe(true);
+    await wrapper!.get(".key-form").trigger("submit");
+    expect(mutate).toHaveBeenLastCalledWith(
+      "create",
+      null,
+      expect.objectContaining({ expires_at: null }),
+    );
+  });
+  it("preserves an unchanged expiry timestamp when editing and accepts calendar selection", async () => {
+    const key = apiKey("A", { expires_at: "2099-05-06T10:11:12Z" });
+    bridge.call.mockImplementation((command) => {
+      if (command === "list_api_keys")
+        return apiKeyPage({ items: [key], selected: key, total: 1 });
+      if (command === "get_api_key") return key;
+      return [];
+    });
+    const mutate = vi
+      .spyOn(useApiKeysStore(), "mutate")
+      .mockResolvedValue(undefined);
+    await show();
+    await button("详情").trigger("click");
+    await flushPromises();
+    await button("编辑").trigger("click");
+    const expiry = wrapper!.get<HTMLInputElement>("#key-expiry");
+    expect(expiry.element.value).toBe(
+      localDate(new Date(key.expires_at!)).replaceAll("-", "/"),
+    );
+    await wrapper!.get(".key-form").trigger("submit");
+    expect(mutate).toHaveBeenLastCalledWith(
+      "update",
+      key,
+      expect.objectContaining({ expires_at: key.expires_at }),
+    );
+    await wrapper!.get(".key-date-native").setValue("2099-06-07");
+    expect(expiry.element.value).toBe("2099/06/07");
+    await wrapper!.get(".key-form").trigger("submit");
+    expect(mutate).toHaveBeenLastCalledWith(
+      "update",
+      key,
+      expect.objectContaining({
+        expires_at: new Date("2099-06-07T23:59:59").toISOString(),
+      }),
+    );
   });
 });
 describe("API Key spending amounts", () => {

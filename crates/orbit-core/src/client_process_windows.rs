@@ -77,6 +77,28 @@ fn desktop_window(visible: bool, style: u32) -> bool {
     // Keep hidden/minimized ordinary app windows, but not message-only helpers.
     visible || style & (0x00c0_0000 | 0x0004_0000) != 0
 }
+fn desktop_names(client: ClientKind) -> &'static [&'static str] {
+    match client {
+        // The OpenAI.Codex MSIX desktop entry can be named ChatGPT.exe.
+        // Both names still require the exact discovered installation path.
+        ClientKind::Codex => &["Codex.exe", "ChatGPT.exe"],
+        ClientKind::Claude => &["Claude.exe"],
+    }
+}
+fn executable_role(client: ClientKind, root: &str, path: &str) -> Option<bool> {
+    if desktop_names(client)
+        .iter()
+        .any(|name| same_path(path, &format!("{root}\\{name}")))
+    {
+        Some(true)
+    } else if client == ClientKind::Codex
+        && same_path(path, &format!("{root}\\resources\\codex.exe"))
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
 unsafe extern "system" fn window(window: Handle, data: isize) -> i32 {
     if desktop_window(unsafe { IsWindowVisible(window) } != 0, unsafe {
         GetWindowLongW(window, -16)
@@ -92,13 +114,6 @@ unsafe extern "system" fn window(window: Handle, data: isize) -> i32 {
 }
 pub(super) fn collect(client: &ClientView) -> Option<Vec<Process>> {
     let root = client.app_path.as_deref()?.trim_end_matches(['/', '\\']);
-    let leaf = if client.client == ClientKind::Codex {
-        "Codex.exe"
-    } else {
-        "Claude.exe"
-    };
-    let main = format!("{root}\\{leaf}");
-    let backend = format!("{root}\\resources\\codex.exe");
     let mut session = 0;
     if unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) } == 0 {
         return None;
@@ -125,8 +140,9 @@ pub(super) fn collect(client: &ClientView) -> Option<Vec<Process>> {
         }
         let end = entry.name.iter().position(|n| *n == 0)?;
         let name = String::from_utf16(&entry.name[..end]).ok()?;
-        if name.eq_ignore_ascii_case(leaf)
-            || (client.client == ClientKind::Codex && name.eq_ignore_ascii_case("codex.exe"))
+        if desktop_names(client.client)
+            .iter()
+            .any(|leaf| name.eq_ignore_ascii_case(leaf))
         {
             let mut other_session = 0;
             let session_known = unsafe { ProcessIdToSessionId(entry.pid, &mut other_session) } != 0;
@@ -152,11 +168,8 @@ pub(super) fn collect(client: &ClientView) -> Option<Vec<Process>> {
                         }
                     } else {
                         let path = String::from_utf16(&path[..length as usize]).ok()?;
-                        let is_main = same_path(&path, &main);
-                        main_seen |= is_main;
-                        if is_main
-                            || (client.client == ClientKind::Codex && same_path(&path, &backend))
-                        {
+                        if let Some(is_main) = executable_role(client.client, root, &path) {
+                            main_seen |= is_main;
                             let (mut created, mut exited, mut kernel, mut user) = (
                                 FileTime::default(),
                                 FileTime::default(),
@@ -202,6 +215,41 @@ pub(super) fn collect(client: &ClientView) -> Option<Vec<Process>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_codex_desktop_accepts_both_packaged_names_only_inside_its_installation() {
+        let root =
+            r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1209.41427.0_x64__2p2nqsd0c76g0\app";
+        for name in ["Codex.exe", "ChatGPT.exe"] {
+            assert!(desktop_names(ClientKind::Codex).contains(&name));
+            assert_eq!(
+                executable_role(ClientKind::Codex, root, &format!(r"{root}\{name}")),
+                Some(true)
+            );
+            assert_eq!(
+                executable_role(ClientKind::Codex, root, &format!(r"C:\Other\{name}")),
+                None
+            );
+        }
+        assert_eq!(
+            executable_role(
+                ClientKind::Codex,
+                root,
+                &format!(r"{root}\resources\codex.exe")
+            ),
+            Some(false)
+        );
+        for path in [
+            format!(r"{root}-other\ChatGPT.exe"),
+            format!(r"{root}\resources\ChatGPT.exe"),
+            format!(r"{root}\Unknown.exe"),
+        ] {
+            assert_eq!(executable_role(ClientKind::Codex, root, &path), None);
+        }
+        assert_eq!(
+            executable_role(ClientKind::Claude, root, &format!(r"{root}\ChatGPT.exe")),
+            None
+        );
+    }
     #[test]
     fn windows_process_identity_and_clock_are_not_name_or_pid_only() {
         assert_eq!(size_of::<Entry>(), 568);
