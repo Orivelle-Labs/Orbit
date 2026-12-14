@@ -11224,6 +11224,7 @@ mod tests {
         let revision = record.view.revision;
         let task = tokio::spawn(async move { worker.refresh_account(&id, revision).await });
         started.notified().await;
+        assert!(!service.active_tasks().unwrap());
         assert_eq!(
             service.begin_maintenance().err().unwrap().code,
             "update_busy"
@@ -11234,6 +11235,101 @@ mod tests {
         drop(lease);
         assert!(!service.bootstrap().unwrap().maintenance_active);
     }
+    #[tokio::test]
+    async fn update_installation_waits_for_an_inflight_background_read() {
+        let (_dir, service, _vault, record, _install) = setup();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (a, b) = (started.clone(), release.clone());
+        let reply = golden()["bootstrap_reply"].clone();
+        service.http.scripted(Arc::new(move |_| {
+            let (a, b, reply) = (a.clone(), b.clone(), reply.clone());
+            Box::pin(async move {
+                a.notify_one();
+                b.notified().await;
+                Ok(crate::network::RemoteResponse {
+                    status: 200,
+                    request_id: None,
+                    bytes: serde_json::to_vec(&reply).unwrap(),
+                })
+            })
+        }));
+        let worker = service.clone();
+        let read = tokio::spawn(async move {
+            worker
+                .refresh_account(&record.view.id, record.view.revision)
+                .await
+        });
+        started.notified().await;
+        assert!(!service.active_tasks().unwrap());
+        let installation = crate::update_installation::begin(&service, Duration::from_secs(2));
+        tokio::pin!(installation);
+        assert!(futures_util::poll!(&mut installation).is_pending());
+        release.notify_one();
+        read.await.unwrap().unwrap();
+        let guard = installation.await.unwrap();
+        assert!(service.bootstrap().unwrap().maintenance_active);
+        assert_eq!(service.begin_mutation().err().unwrap().code, "update_busy");
+        drop(guard);
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+        assert!(service.begin_mutation().is_ok());
+    }
+
+    #[tokio::test]
+    async fn update_installation_timeout_does_not_bypass_or_change_active_image_tasks() {
+        let (_dir, service, _vault, record, _install) = setup();
+        let mut snapshot = task_snapshot(&record);
+        snapshot.task.state = "queued".into();
+        snapshot.task.request_id = None;
+        service.persist_task(&snapshot).unwrap();
+        let before = service
+            .store
+            .get::<Value>("task", &snapshot.task.id)
+            .unwrap();
+
+        let error = crate::update_installation::begin(&service, Duration::from_millis(20))
+            .await
+            .err()
+            .unwrap();
+
+        assert_eq!(error.code, "update_busy");
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+        assert_eq!(
+            service
+                .store
+                .get::<Value>("task", &snapshot.task.id)
+                .unwrap(),
+            before
+        );
+    }
+
+    #[tokio::test]
+    async fn update_installation_helper_timeout_releases_maintenance_and_allows_retry() {
+        let (_dir, service, _vault, _record, _install) = setup();
+        let helper = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(service.store.root.join("locks/helper-update.lock"))
+            .unwrap();
+        fs2::FileExt::lock_shared(&helper).unwrap();
+        let error = crate::update_installation::begin(&service, Duration::from_millis(20))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "update_busy");
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+        assert!(service.begin_mutation().is_ok());
+        drop(helper);
+        let guard = crate::update_installation::begin(&service, Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(service.bootstrap().unwrap().maintenance_active);
+        drop(guard);
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+    }
+
     #[test]
     fn window_close_settings_support_background_running_and_legacy_defaults() {
         let (_dir, service, _vault, _record, _install) = setup();

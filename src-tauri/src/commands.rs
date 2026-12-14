@@ -775,8 +775,9 @@ pub async fn install_update(
     if native.service.paths.isolated {
         return Err(fail("integration_authorization_required"));
     }
-    let _maintenance = native.service.begin_maintenance()?;
-    let _lock = updates::exclusive_helper_lock(&native.service.store.root)?;
+    let _installation =
+        orbit_core::update_installation::begin(&native.service, std::time::Duration::from_secs(15))
+            .await?;
     let artifact = updates::verified_local_candidate(&native.service.store, &request.version)?;
     install_verified_candidate(&app, &native.service, artifact).await
 }

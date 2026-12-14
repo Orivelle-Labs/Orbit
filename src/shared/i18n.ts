@@ -900,7 +900,8 @@ const zh = {
   "settings.updateCheckFailed": "检查更新失败，请重试",
   "settings.downloadingUpdate": "正在下载更新…",
   "settings.installingUpdate": "正在安装更新…",
-  "settings.updateBlocked": "当前暂时无法安装更新，请稍后重试",
+  "settings.updateBlocked":
+    "仍有操作尚未结束，请等待任务或登录完成后重试；若持续出现，请从托盘完全退出 Orbit 后重新打开",
   "settings.updateConfigurationPending":
     "客户端配置尚未完成，请先在接入页面处理配置冲突，再安装更新",
   "settings.updateFailed": "更新失败，请重试",
@@ -1937,7 +1938,7 @@ const en: Record<keyof typeof zh, string> = {
   "settings.downloadingUpdate": "Downloading the update…",
   "settings.installingUpdate": "Installing the update…",
   "settings.updateBlocked":
-    "The update cannot be installed right now. Try again later.",
+    "An operation is still running. Wait for tasks or sign-in to finish and try again. If this continues, quit Orbit from the system tray and reopen it.",
   "settings.updateConfigurationPending":
     "Client configuration is unfinished. Resolve the configuration conflict on the Access page, then install the update.",
   "settings.updateFailed": "The update failed. Try again.",
