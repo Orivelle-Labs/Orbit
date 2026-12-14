@@ -94,21 +94,24 @@ const total = computed(() => summary.value?.summary);
 const budgetUsed = computed(() => {
   const budget = store.account?.budget;
   if (apiKeyId.value || !budget?.limit) return null;
-  const { available, limit } = budget;
+  const { available, limit, monthly_spent } = budget;
   if (
     available.status !== "known" ||
     limit.status !== "known" ||
     !available.amount ||
+    !Number.isFinite(Number(available.amount)) ||
     !limit.amount ||
+    !monthly_spent ||
     !available.currency ||
     available.currency !== limit.currency
   )
     return null;
-  const remaining = Number(available.amount),
+  // Available budget also reflects lifetime caps and pending reservations.
+  const spent = Number(monthly_spent),
     cap = Number(limit.amount);
-  if (!Number.isFinite(cap) || cap <= 0 || !Number.isFinite(remaining))
+  if (!Number.isFinite(cap) || cap <= 0 || !Number.isFinite(spent) || spent < 0)
     return null;
-  return Math.max(0, Math.min(100, (1 - remaining / cap) * 100));
+  return Math.min(100, (spent / cap) * 100);
 });
 const unverified = computed(() =>
   (total.value?.charges ?? []).reduce(

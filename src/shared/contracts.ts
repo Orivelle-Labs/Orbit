@@ -138,6 +138,7 @@ export type AccountView = {
   budget: {
     available: Money;
     limit: Money | null;
+    monthly_spent?: string | null;
     mode: string;
     period: string | null;
   } | null;

@@ -113,6 +113,7 @@ test("usage animates the real series and only draws a comparable account budget"
     mode: "monthly",
     period: null,
     limit: { status: "known" as const, currency: "USD", amount: "100.00" },
+    monthly_spent: "13.50",
     available: { status: "known" as const, currency: "USD", amount: "86.50" },
   };
   state.session.account!.budget = budget;
