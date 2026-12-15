@@ -95,6 +95,28 @@ describe("platform usage", () => {
     expect(page.find(".usage-meter").exists()).toBe(false);
   });
 
+  it("reports actual monthly spending above the soft limit while the meter stays full", async () => {
+    const state = bootstrap("synthetic-account-a", 2);
+    const account = state.session.account!;
+    account.member = true;
+    account.wallet = null;
+    account.budget = {
+      mode: "finite",
+      period: "2026-12-01T00:00:00Z",
+      limit: { status: "known", currency: "USD", amount: "100.00" },
+      available: { status: "known", currency: "USD", amount: "0.00" },
+      monthly_spent: "125.50",
+    };
+    useOrbitStore().acceptState(state);
+    const page = show();
+    await flushPromises();
+    const meter = page.get('[role="meter"]');
+    expect(page.get(".usage-budget").text()).toContain("125.5%");
+    expect(meter.attributes("aria-valuetext")).toBe("125.5%");
+    expect(meter.attributes("aria-valuenow")).toBe("100");
+    expect(meter.get<HTMLElement>("span").element.style.width).toBe("100%");
+  });
+
   it("restores applied dates, outcome and page, and explicitly refreshes that current cursor", async () => {
     show();
     await flushPromises();

@@ -54,9 +54,10 @@ function latest(): UpdateView {
     reason: null,
   };
 }
-function show() {
+function show(renderStubDefaultSlot = false) {
   view = mount(SettingsPage, {
     global: {
+      renderStubDefaultSlot,
       stubs: {
         OrbitSelect: orbitSelectStub,
         OrbitDialog: true,
@@ -380,6 +381,50 @@ describe("automatic update downloads", () => {
 });
 
 describe("update installation failures", () => {
+  it("keeps the confirmed installation visible until native guard acquisition finishes", async () => {
+    const store = useOrbitStore();
+    store.acceptState(state());
+    store.update = { ...available(), status: "verified" };
+    let fail!: (error: OrbitError) => void;
+    bridge.call.mockReturnValueOnce(
+      new Promise<UpdateView>((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const page = show(true);
+    await button(page, "安装并重启").trigger("click");
+    const dialog = page.findAllComponents({ name: "OrbitDialog" }).at(-1)!;
+    await dialog.get(".primary").trigger("click");
+    expect(bridge.call).toHaveBeenCalledWith("install_update", {
+      version: "0.2.0",
+      confirmed: true,
+    });
+    const cancel = dialog.get<HTMLButtonElement>(".secondary");
+    await cancel.trigger("click");
+    expect(dialog.props("open")).toBe(true);
+    expect(cancel.element.disabled).toBe(true);
+    expect(dialog.props("closeDisabled")).toBe(true);
+    dialog.vm.$emit("update:open", false);
+    await nextTick();
+    expect(dialog.props("open")).toBe(true);
+    expect(dialog.get('[role="status"]').text()).toBe("正在安装更新…");
+    expect(dialog.get<HTMLButtonElement>(".primary").element.disabled).toBe(
+      true,
+    );
+    expect(bridge.call).toHaveBeenCalledTimes(1);
+
+    fail(new OrbitError("update_busy", "private native detail"));
+    await flushPromises();
+    expect(dialog.get('[role="alert"]').text()).toBe(store.updateInstallError);
+    expect(dialog.props("closeDisabled")).toBe(false);
+    expect(cancel.element.disabled).toBe(false);
+    expect(dialog.get<HTMLButtonElement>(".primary").element.disabled).toBe(
+      false,
+    );
+    await cancel.trigger("click");
+    expect(dialog.props("open")).toBe(false);
+  });
+
   it("keeps an actionable busy message and the verified update", async () => {
     const message =
       "仍有操作尚未结束，请等待任务或登录完成后重试；若持续出现，请从托盘完全退出 Orbit 后重新打开";
