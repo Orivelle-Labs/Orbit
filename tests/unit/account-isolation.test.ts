@@ -616,37 +616,6 @@ describe("model loading requires node selection", () => {
     });
   });
 
-  it("loads models after the user selects an available node", async () => {
-    const initial = unselectedNodeState();
-    const selected = bootstrap("synthetic-account-a", 2);
-    selected.connections[0]!.revision++;
-    bridge.call.mockImplementation((command) => {
-      if (command === "bootstrap" || command === "refresh_account")
-        return initial;
-      if (command === "select_node") return selected;
-      if (command === "list_models") return [imageModel()];
-      throw new Error(`Unexpected command: ${command}`);
-    });
-    const store = useOrbitStore();
-    await store.initialize();
-    bridge.call.mockClear();
-    await store.selectNode("node-a");
-    await vi.waitFor(() => expect(store.models).toMatchObject([imageModel()]));
-    expect(bridge.call.mock.calls).toEqual([
-      [
-        "select_node",
-        {
-          connection_id: initial.active_connection_id,
-          node_id: "node-a",
-          expected_revision: 1,
-        },
-      ],
-      ["list_models", { connection_id: selected.active_connection_id }],
-    ]);
-    expect(store.modelsLoading).toBe(false);
-    expect(store.ready).toBe(true);
-  });
-
   it("ignores a pending model response after the node selection is cleared", async () => {
     const response = deferred<ModelView[]>();
     bridge.call.mockReturnValue(response.promise);

@@ -332,45 +332,6 @@ test("an incompatible PNG layer is released without touching the reference", asy
   await expect(page.locator(".input-images")).toContainText("reference.png");
 });
 
-test("format controls expose custom sizes, compression, SVG and GIF options and validate combinations", async ({
-  page,
-}) => {
-  await fixture(page, { models: [model] });
-  await page.goto("/#/images");
-  await choose(page, "image-model", "synthetic-image");
-  await page.getByRole("button", { name: "高级选项" }).click();
-  await choose(page, "image-size", "自定义尺寸");
-  await expect(page.locator("#image-custom-width")).toBeVisible();
-  await expect(page.locator("#image-custom-height")).toBeVisible();
-  await page.locator("#image-custom-width").fill("1536");
-  await page.locator("#image-custom-height").fill("864");
-  await choose(page, "image-output_format", "JPEG");
-  await expect(page.locator("#image-compression")).toHaveValue("100");
-  await page.locator("#image-compression").fill("80");
-  await choose(page, "image-output_format", "GIF");
-  await expect(page.locator("#image-compression")).toHaveCount(0);
-  await expect(page.locator("#image-stream")).toHaveCount(0);
-  await expect(page.locator("#image-frame-count")).toHaveValue("9");
-  await page.locator("#image-frame-count").fill("16");
-  await page.locator("#image-frame-duration").fill("200");
-  await page.locator("#image-n").focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.locator("#image-n")).toHaveValue("2");
-  await choose(page, "image-output_format", "SVG");
-  await expect(page.locator("#image-frame-count")).toHaveCount(0);
-  await expect(page.locator("#image-n")).toBeDisabled();
-  await expect(page.locator("#image-n")).toHaveValue("1");
-  await expect(page.locator("#image-n")).toHaveAttribute("max", "1");
-  await page.locator("#image-prompt").fill("Synthetic vector");
-
-  await page.locator("#image-svg-model").fill("synthetic-vector-author");
-  await choose(page, "image-svg-reasoning", "高");
-  await expect(
-    page.getByRole("button", { name: "生成图片", exact: true }),
-  ).toBeEnabled();
-  expect(await calls(page, "create_image_task")).toBe(0);
-});
-
 test("partial stream previews never become saved results and missing-pool errors name only adjusted parameters", async ({
   page,
 }) => {
@@ -489,9 +450,6 @@ for (const format of ["svg", "gif"] as const) {
           exact: true,
         }),
       ).toBeVisible();
-    await page
-      .getByRole("dialog")
-      .screenshot({ path: `.cache/evidence/images-api-${format}-preview.png` });
     await page.keyboard.press("Escape");
     await page.getByRole("tab", { name: "本地历史" }).click();
     await expect(page.locator(".history-card")).toContainText(

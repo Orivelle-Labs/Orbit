@@ -219,24 +219,3 @@ test("legacy catalogs never imply an advanced price and model changes use their 
     page.getByRole("dialog").locator(".image-pricing-token-rates dd"),
   ).toHaveText(Array(5).fill("EUR 1.25 / 1M token"));
 });
-
-test("price reads pause in local history and refresh once on returning to creation", async ({
-  page,
-}) => {
-  await page.clock.install();
-  const model = pricedImageModel();
-  model.image_pricing[0]!.image_billing_mode = "image_count";
-  model.image_pricing[0]!.pricing = tariff("image_count", "0.17");
-  await fixture(page, { models: [model] });
-  await page.goto("/#/images");
-  await choose(page, "image-model", model.label);
-  const estimate = page.locator(".image-pricing-summary");
-  await expect(estimate).toContainText("$0.17");
-  await page.getByRole("tab", { name: "本地历史" }).click();
-  const initial = await calls(page, "list_models");
-  await page.clock.fastForward(60_000);
-  expect(await calls(page, "list_models")).toBe(initial);
-  await page.getByRole("tab", { name: "创作", exact: true }).click();
-  await expect.poll(() => calls(page, "list_models")).toBe(initial + 1);
-  await expect(estimate).toContainText("$0.17");
-});

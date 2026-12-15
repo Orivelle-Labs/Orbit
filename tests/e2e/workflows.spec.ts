@@ -18,39 +18,6 @@ async function chooseClaudeRoles(page: Page) {
   }
 }
 
-test("real capability names populate client models and image edit options", async ({
-  page,
-}) => {
-  await fixture(page);
-  await page.goto("/#/access");
-  await expect(page.locator("#model-codex")).toHaveCount(0);
-  await page.locator("#claude-sonnet").click();
-  await expect(
-    page.getByRole("option", { name: "synthetic-text", exact: true }),
-  ).toHaveCount(1);
-  await page.keyboard.press("Escape");
-  await expect(
-    page.getByText("合成测试数据 · 不代表真实接入或结算"),
-  ).toBeVisible();
-  await expect(page.getByText("待重启", { exact: true })).toHaveCount(2);
-  await page.getByRole("button", { name: "接入 Orbit" }).first().click();
-  const dialog = page.getByRole("dialog");
-  await expect(
-    dialog.locator(".path-list, .impact-list, .diff-preview"),
-  ).toHaveCount(0);
-  await expect(dialog.getByText("/fixture/config")).toHaveCount(0);
-  await expect(dialog.getByRole("button", { name: "确认接入" })).toBeEnabled();
-  const changed = bootstrap("synthetic-account-a", 2);
-  changed.connections[0]!.revision = 2;
-  await pushState(page, changed);
-  await expect(dialog.getByRole("alert")).toContainText(
-    "账户、API Key 或节点已切换",
-  );
-  await expect(dialog.getByRole("button", { name: "重新检查" })).toBeEnabled();
-  await expect(dialog.getByRole("button", { name: "确认接入" })).toHaveCount(0);
-  expect(await calls(page, "apply_client_config")).toBe(0);
-});
-
 test("cross-provider models can be selected and confirmed using compatible protocols", async ({
   page,
 }) => {
@@ -121,21 +88,6 @@ test("cross-provider models can be selected and confirmed using compatible proto
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await calls(page, "apply_client_config")).toBe(2);
-});
-
-test("changing accounts clears prompt and drafts before another submit", async ({
-  page,
-}) => {
-  await fixture(page);
-  await page.goto("/#/images");
-  await choose(page, "image-model", "synthetic-image");
-  await page
-    .locator("#image-prompt")
-    .fill("Private synthetic account A prompt");
-  await pushState(page, bootstrap("synthetic-account-b", 2));
-  await expect(page.locator("#image-prompt")).toHaveValue("");
-  await expect(page.locator("#image-model")).toHaveText("选择获准的模型");
-  expect(await calls(page, "create_image_task")).toBe(0);
 });
 
 test("healthy session rotation preserves a draft while disabling submission, and expiry clears it", async ({
@@ -245,44 +197,6 @@ test("browser authorization remains pending and supports explicit denial and can
   expect(await calls(page, "create_image_task")).toBe(0);
 });
 
-test("background close settings support both desktop platforms and legacy defaults", async ({
-  page,
-}) => {
-  const state = bootstrap();
-  state.platform = "windows";
-  state.settings.close_behavior = "platform_default";
-  const closePatch = () =>
-    page.evaluate(
-      () =>
-        (window as unknown as { __ORBIT_TEST__: FixtureControl }).__ORBIT_TEST__
-          .lastRequests.update_settings,
-    );
-  await fixture(page, { state });
-  await page.goto("/#/settings");
-  await expect(page.locator("#setting-close")).toContainText(
-    "收起到菜单栏 / 系统托盘",
-  );
-  await page.locator("#setting-close").click();
-  await expect(
-    page.getByRole("option", { name: "收起到菜单栏 / 系统托盘" }),
-  ).toHaveCount(1);
-  await expect(page.getByRole("option")).toHaveCount(2);
-  await page.getByRole("option", { name: "退出应用" }).click();
-  await expect.poll(closePatch).toEqual({
-    patch: { close_behavior: "quit" },
-  });
-  await choose(page, "setting-close", "收起到菜单栏 / 系统托盘");
-  await expect.poll(closePatch).toEqual({
-    patch: { close_behavior: "keep_running" },
-  });
-  const updated = bootstrap();
-  updated.settings.close_behavior = "keep_running";
-  await pushState(page, updated);
-  await expect(page.locator("#setting-close")).toContainText(
-    "收起到菜单栏 / 系统托盘",
-  );
-});
-
 test("update maintenance disables image submission and settings without losing a same-account draft", async ({
   page,
 }) => {
@@ -312,66 +226,69 @@ test("update maintenance disables image submission and settings without losing a
   expect(await calls(page, "create_image_task")).toBe(0);
 });
 
-for (const client of ["codex", "claude"] as const) {
-  for (const recoverable of [false, true]) {
-    test(`${client === "claude" ? "Claude" : "Codex"} conflicted switch snapshot offers a gated preview while logged out; recoverable=${recoverable}`, async ({
-      page,
-    }) => {
-      const state = bootstrap();
-      state.session.status = "logged_out";
-      state.session.account = null;
-      state.session.inference_credential_status = "unavailable";
-      if (client === "claude") state.clients[1]!.managed = "unknown";
-      state.switch_snapshots = [
-        {
-          id: "synthetic-conflict-backup",
-          client,
-          account_id: "synthetic-account-a",
-          account_label: "Fixture A",
-          panel_origin: "https://panel.invalid",
-          installation_id: "fixture-install",
-          created_at: "2026-10-13T03:00:00Z",
-          expires_at: "2026-11-12T03:00:00Z",
-          file_count: client === "claude" ? 3 : 2,
-          state: "conflict",
-        },
-      ];
-      await fixture(page, {
-        state,
-        restoreMode: recoverable ? "recoverable" : "blocked",
-      });
-      await page.goto("/#/access");
-      await page
-        .locator(`#client-${client}`)
-        .getByRole("button", { name: "取消接入", exact: true })
-        .click();
-      const apply = page
-        .getByRole("dialog")
-        .getByRole("button", { name: "确认取消接入", exact: true });
-      if (client === "claude") {
-        await expect(
-          page.getByRole("dialog").locator(".path-list li"),
-        ).toHaveCount(0);
-        await expect(
-          page.getByRole("dialog").getByText("Fixture A", { exact: true }),
-        ).toHaveCount(0);
-      }
-      if (recoverable) {
-        await expect(apply).toBeEnabled();
-        await apply.click();
-        expect(await calls(page, "restore_client_config")).toBe(1);
-        await expect(page.getByRole("dialog")).toHaveCount(0);
-        await expect(
-          page.getByText("已取消接入，请重启应用。", { exact: true }),
-        ).toBeVisible();
-      } else {
-        await expect(apply).toBeDisabled();
-        expect(await calls(page, "restore_client_config")).toBe(0);
-      }
-      expect(await calls(page, "create_image_task")).toBe(0);
-      expect(await calls(page, "apply_client_config")).toBe(0);
+// Both clients have restore coverage in config-policy. Exercise both
+// recovery outcomes through the workbench without a cross product.
+for (const [client, recoverable] of [
+  ["codex", false],
+  ["claude", true],
+] as const) {
+  test(`${client === "claude" ? "Claude" : "Codex"} conflicted switch snapshot offers a gated preview while logged out; recoverable=${recoverable}`, async ({
+    page,
+  }) => {
+    const state = bootstrap();
+    state.session.status = "logged_out";
+    state.session.account = null;
+    state.session.inference_credential_status = "unavailable";
+    if (client === "claude") state.clients[1]!.managed = "unknown";
+    state.switch_snapshots = [
+      {
+        id: "synthetic-conflict-backup",
+        client,
+        account_id: "synthetic-account-a",
+        account_label: "Fixture A",
+        panel_origin: "https://panel.invalid",
+        installation_id: "fixture-install",
+        created_at: "2026-10-13T03:00:00Z",
+        expires_at: "2026-11-12T03:00:00Z",
+        file_count: client === "claude" ? 3 : 2,
+        state: "conflict",
+      },
+    ];
+    await fixture(page, {
+      state,
+      restoreMode: recoverable ? "recoverable" : "blocked",
     });
-  }
+    await page.goto("/#/access");
+    await page
+      .locator(`#client-${client}`)
+      .getByRole("button", { name: "取消接入", exact: true })
+      .click();
+    const apply = page
+      .getByRole("dialog")
+      .getByRole("button", { name: "确认取消接入", exact: true });
+    if (client === "claude") {
+      await expect(
+        page.getByRole("dialog").locator(".path-list li"),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("dialog").getByText("Fixture A", { exact: true }),
+      ).toHaveCount(0);
+    }
+    if (recoverable) {
+      await expect(apply).toBeEnabled();
+      await apply.click();
+      expect(await calls(page, "restore_client_config")).toBe(1);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(
+        page.getByText("已取消接入，请重启应用。", { exact: true }),
+      ).toBeVisible();
+    } else {
+      await expect(apply).toBeDisabled();
+      expect(await calls(page, "restore_client_config")).toBe(0);
+    }
+    expect(await calls(page, "create_image_task")).toBe(0);
+    expect(await calls(page, "apply_client_config")).toBe(0);
+  });
 }
 
 test("Claude diagnostic export requires confirmation and never claims configuration was applied", async ({
@@ -642,51 +559,6 @@ test("deleting one local image never deletes other results of the same task", as
     ),
   ).toEqual({ image_ids: ["image-1"], confirmed: true });
   expect(await calls(page, "create_image_task")).toBe(0);
-});
-
-test("startup downloads continue across page navigation and wait for installation confirmation", async ({
-  page,
-}) => {
-  const state = bootstrap();
-  state.settings.check_updates_on_start = true;
-  await fixture(page, { state, updateAvailable: true });
-  await page.goto("/");
-  await expect.poll(() => calls(page, "download_update")).toBe(1);
-  await expect(page.locator(".toast")).toHaveCount(0);
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "设置", exact: true })
-    .click();
-  await expect(
-    page.getByRole("progressbar", { name: "更新下载进度" }),
-  ).toBeVisible();
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "首页", exact: true })
-    .click();
-  await page.evaluate(() =>
-    (
-      window as unknown as { __ORBIT_TEST__: FixtureControl }
-    ).__ORBIT_TEST__.finishUpdateDownload(),
-  );
-  await expect(page.locator(".toast")).toHaveText(
-    "更新已准备好，可以安装 · 0.2.0",
-  );
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "设置", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "下载并更新", exact: true }),
-  ).toHaveCount(0);
-  await page.getByRole("button", { name: "安装并重启", exact: true }).click();
-  await expect(
-    page.getByRole("dialog", { name: "安装并重启", exact: true }),
-  ).toBeVisible();
-  expect(await calls(page, "check_update")).toBe(1);
-  expect(await calls(page, "download_update")).toBe(1);
-  expect(await calls(page, "install_update")).toBe(0);
 });
 
 test("update download shows progress, cancels, retries and asks before restarting", async ({

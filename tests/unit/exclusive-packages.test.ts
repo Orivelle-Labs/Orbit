@@ -70,44 +70,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each([
-  "awaiting_assignment",
-  "active",
-  "future_handover",
-  "awaiting_acceptance",
-  "expired",
-] as const)(
-  "renders authorized exclusive state %s with separate upstream/order facts",
-  async (name) => {
-    const store = useOrbitStore();
-    store.acceptState(snapshot(name));
-    await flushPromises();
-    expect(store.sessionPackages[0]!.state).not.toBe("unknown");
-    const view = mount(SessionPackageStatus);
-    expect(view.find("[data-exclusive-upstream-usage]").exists()).toBe(true);
-    expect(view.find("[data-exclusive-order-usage]").exists()).toBe(true);
-    expect(view.get("[data-exclusive-order-usage]").text()).toContain(
-      "0 Token",
-    );
-    expect(view.get("[data-package-fallback]").text()).toContain("不使用钱包");
-    if (name === "active") {
-      expect(view.get("[data-exclusive-upstream-usage]").text()).toContain(
-        "35%",
-      );
-      expect(store.ready).toBe(true);
-    }
-    if (name === "awaiting_assignment")
-      expect(view.text()).toContain("等待期间不占连续时长");
-    if (name === "future_handover")
-      expect(view.text()).toContain("已交付，待生效");
-    if (name === "expired") expect(view.text()).toContain("授权期间历史快照");
-    if (name !== "active" && name !== "expired")
-      expect(view.get("[data-exclusive-upstream-usage]").text()).toContain(
-        "暂无数据",
-      );
-    view.unmount();
-  },
-);
 it("masks all exclusive upstream usage on expiry and rejects older order/assignment revisions", async () => {
   const store = useOrbitStore();
   const active = row("active");

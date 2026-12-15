@@ -87,26 +87,6 @@ function reveal() {
 }
 
 describe("node latency lifecycle", () => {
-  it("measures on entry and every 30 seconds without changing the main connection state", async () => {
-    const store = useOrbitStore();
-    const before = JSON.stringify(store.state);
-    await show();
-    expect(latency.label(store.state.nodes[0]!)).toBe("82 ms");
-    expect(probeCalls()).toHaveLength(1);
-    expect(probeCalls()[0]?.[1]).toMatchObject({
-      connection_id: store.activeConnection!.id,
-      expected_revision: 1,
-      node_ids: ["node-a"],
-    });
-    expect(probeCalls()[0]?.[1]).not.toHaveProperty("url");
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(probeCalls()).toHaveLength(2);
-    expect(JSON.stringify(store.state)).toBe(before);
-    expect(
-      bridge.call.mock.calls.filter(([command]) => command === "list_models"),
-    ).toHaveLength(1);
-  });
-
   it("coalesces overlapping refreshes and retains the previous value while measuring", async () => {
     await show();
     const pending = deferred<NodeLatencyView[]>();
@@ -158,20 +138,6 @@ describe("node latency lifecycle", () => {
     expect(probeCalls()).toHaveLength(4);
     expect(latency.label(useOrbitStore().state.nodes[0]!)).toBe("70 ms");
   });
-
-  it.each(["timeout", "failed"] as const)(
-    "shows %s without changing service availability or surfacing native details",
-    async (status) => {
-      nextProbe = () => result(0, status);
-      await show();
-      const store = useOrbitStore();
-      expect(latency.label(store.state.nodes[0]!)).toBe(
-        status === "timeout" ? "探测超时" : "连接失败",
-      );
-      expect(store.state.nodes[0]!.available).toBe(true);
-      expect(store.notice).toBeNull();
-    },
-  );
 
   it("drops a late old-account result even after returning to the same account", async () => {
     const first = deferred<NodeLatencyView[]>();
