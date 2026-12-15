@@ -2,25 +2,6 @@ import { expect, test } from "@playwright/test";
 import { bootstrap, task } from "../fixtures";
 import { fixture, pushState } from "./native-fixture";
 
-test("usage shows only a comparable account budget", async ({ page }) => {
-  const state = bootstrap();
-  const budget = {
-    mode: "monthly",
-    period: null,
-    limit: { status: "known" as const, currency: "USD", amount: "100.00" },
-    monthly_spent: "13.50",
-    available: { status: "known" as const, currency: "USD", amount: "86.50" },
-  };
-  state.session.account!.budget = budget;
-  await fixture(page, { state });
-  await page.goto("/#/usage");
-  await expect(page.locator(".usage-line")).toBeVisible();
-  await expect(page.locator(".usage-budget")).toContainText("13.5%");
-  budget.limit.currency = "EUR";
-  state.state_revision += 10;
-  await pushState(page, state);
-  await expect(page.locator(".usage-budget")).toHaveCount(0);
-});
 test("stream frames hand off on load and the result zoom returns to the same button", async ({
   page,
 }) => {

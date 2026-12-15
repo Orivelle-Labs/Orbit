@@ -16,9 +16,8 @@
 
 当前价格过期与恢复由 [fake-timer 状态测试](../../tests/unit/pricing-freshness.test.ts)和 [原生目录/缓存测试](../../crates/orbit-core/src/service/tests/pricing_freshness.rs)覆盖，包括活动边界、改价/下架、迟到和零预算响应、断线、作用域切换及显式只读缓存。这些测试使用合成价格，不代表真实付费上游。
 
-用量页的[会话缓存测试](../../tests/unit/usage-session.test.ts)与[页面测试](../../tests/unit/usage.test.ts)核对请求次数、期限、分页和账户隔离；
-[导航流程](../../tests/e2e/usage-cache.spec.ts)验证返回页面保留查询且复用数据，显式刷新继续发起读取。
-浏览器回归保留同币种预算展示、异币种隔离、图片预览交接、提交与恢复流程。图片两档计费的四种组合由单元测试验证，界面覆盖两种切换方向。
+用量页的[会话缓存测试](../../tests/unit/usage-session.test.ts)和[页面测试](../../tests/unit/usage.test.ts)核对请求合并、期限、强制刷新、分页、账户和币种隔离。返回页面复用缓存的整段导航不再单独回放。
+浏览器回归保留图片预览交接、提交与恢复流程。图片两档计费的四种组合由单元测试验证。
 
 场次只读投影由[原生映射测试](../../crates/orbit-core/src/service_session_packages.rs)、
 [状态与组件测试](../../tests/unit/session-packages.test.ts)及[独立回归](../../tests/unit/session-package-regressions.test.ts)

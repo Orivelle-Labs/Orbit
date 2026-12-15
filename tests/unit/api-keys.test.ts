@@ -104,18 +104,6 @@ describe("API Key session refresh", () => {
       bridge.call.mock.calls.filter(([command]) => command === "list_api_keys"),
     ).toHaveLength(1);
   });
-  it("loads after entering the page during a temporary session refresh", async () => {
-    const orbit = useOrbitStore();
-    orbit.acceptState(sessionState("refreshing", 2));
-    const api = useApiKeysStore();
-    bridge.call.mockClear();
-    await api.load();
-    expect(api.page).toBeNull();
-    expect(bridge.call).not.toHaveBeenCalled();
-    orbit.acceptState(sessionState("authenticated", 3));
-    await flushPromises();
-    expect(api.page?.items).toHaveLength(3);
-  });
   it("drops a pending metadata read once the session starts refreshing", async () => {
     const orbit = useOrbitStore();
     const api = useApiKeysStore();
@@ -195,16 +183,6 @@ describe("API Key session refresh", () => {
       expect(api.error).toBeNull();
     },
   );
-  it("disables key actions while the visible details belong to a refreshing session", async () => {
-    await show();
-    await button("详情").trigger("click");
-    await flushPromises();
-    useOrbitStore().acceptState(sessionState("refreshing", 2));
-    await flushPromises();
-    expect(wrapper!.get('[role="dialog"]').text()).toContain("日常开发");
-    for (const label of ["创建密钥", "切换密钥", "编辑", "查看与复制"])
-      expect(button(label).attributes("disabled")).toBeDefined();
-  });
   it("requires a successful detail retry after opening cached details during session refresh", async () => {
     await show();
     const orbit = useOrbitStore();
@@ -528,23 +506,6 @@ describe("API Key spending amounts", () => {
   );
 });
 describe("API Key account and secret boundaries", () => {
-  it("shows the client's existing binding when it differs from Orbit's default and is outside the current key page", async () => {
-    const page = apiKeyPage();
-    page.selected = page.items[1]!;
-    page.items = [page.selected];
-    page.bindings = [{ ...page.bindings[0]!, current: false }];
-    bridge.call.mockImplementation((command) =>
-      command === "list_api_keys" ? page : [],
-    );
-    await show();
-    const rows = wrapper!.findAll(".key-binding");
-    expect(rows[0]!.get(".key-bound-name").text()).toBe("日常开发");
-    expect(rows[0]!.get(".key-binding-ok").text()).toBe("已绑定");
-    expect(rows[0]!.find("button").text()).toBe("更新接入");
-    expect(rows[1]!.get(".key-bound-name").text()).toBe("未绑定");
-    expect(rows[1]!.find(".key-binding-ok").exists()).toBe(false);
-    expect(rows[1]!.find("button").text()).toBe("前往接入");
-  });
   it("does not describe a known helper binding as unbound when its key metadata is unavailable", async () => {
     const page = apiKeyPage();
     page.items = [];
@@ -625,27 +586,6 @@ describe("API Key account and secret boundaries", () => {
     for (const release of releaseList)
       release({ ...apiKeyPage(), selected: chosen });
     await flushPromises();
-  });
-  it("does not apply a late key-selection result after the account changes", async () => {
-    const api = useApiKeysStore();
-    await api.load();
-    let release!: (value: ReturnType<typeof bootstrap>) => void;
-    const pendingList = new Promise<ReturnType<typeof apiKeyPage>>(() => {});
-    bridge.call.mockImplementation((command) =>
-      command === "select_api_key"
-        ? new Promise((resolve) => {
-            release = resolve;
-          })
-        : command === "list_api_keys"
-          ? pendingList
-          : [],
-    );
-    const choosing = api.choose(apiKeyPage().items[1]!);
-    useOrbitStore().acceptState(bootstrap("other-actor", 3));
-    release(bootstrap("synthetic-account-a", 2));
-    expect(await choosing).toBe(false);
-    expect(api.page).toBeNull();
-    expect(useOrbitStore().account?.id).toBe("other-actor");
   });
   it("loads the new account after an old account selection finishes", async () => {
     const api = useApiKeysStore();

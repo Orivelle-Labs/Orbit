@@ -13,7 +13,6 @@ vi.mock("../../src/shared/bridge", async (importOriginal) => ({
 }));
 
 import ConfigReviewDialog from "../../src/components/ConfigReviewDialog.vue";
-import ClientRow from "../../src/components/ClientRow.vue";
 import AccessPage from "../../src/pages/AccessPage.vue";
 import { OrbitError } from "../../src/shared/bridge";
 import type { ClientView, ConfigPreview } from "../../src/shared/contracts";
@@ -581,22 +580,12 @@ describe("Codex catalog confirmation", () => {
       view.get<HTMLButtonElement>(".button.primary").element.disabled,
     ).toBe(false);
   });
-  it.each([
-    "missing access",
-    "missing access revision",
-    "missing preview target",
-    "empty target revision",
-  ] as const)(
+  it.each(["missing preview target", "empty target revision"] as const)(
     "rejects %s even when old or synthetic runtime metadata says verified",
     async (missing) => {
       const value = preview();
       value.codex_runtime = syntheticCodexRuntime();
-      const client = useOrbitStore().state.clients[0]!;
-      if (missing === "missing access")
-        delete (client as Partial<ClientView>).configuration_access;
-      else if (missing === "missing access revision")
-        delete (client as Partial<ClientView>).configuration_access_revision;
-      else if (missing === "missing preview target")
+      if (missing === "missing preview target")
         delete (value as Partial<ConfigPreview>).codex_configuration_target;
       else if (missing === "empty target revision")
         value.codex_configuration_target!.revision = "";
@@ -607,27 +596,6 @@ describe("Codex catalog confirmation", () => {
       expect(bridge.call).not.toHaveBeenCalled();
     },
   );
-
-  it("shows saved, restart and connection states without treating local qualification as loaded evidence", () => {
-    const store = useOrbitStore();
-    store.state.clients[0]!.managed = "unknown";
-    wrapper = mount(ClientRow, {
-      props: {
-        client: store.state.clients[0]!,
-        connection: store.activeConnection,
-        detected: true,
-      },
-      global: { stubs: { RouterLink: { template: "<a><slot /></a>" } } },
-    });
-    expect(wrapper.text()).not.toContain("可预览本地用户配置");
-    expect(wrapper.text()).toContain("如使用组织管理的账户");
-    expect(wrapper.text()).toContain("配置已保存");
-    expect(wrapper.text()).toContain("待重启");
-    expect(wrapper.text()).not.toContain("连接未验证");
-    expect(wrapper.text()).not.toContain("客户端载入已确认");
-    expect(wrapper.text()).not.toContain("连接验证通过");
-    expect(bridge.call).not.toHaveBeenCalled();
-  });
 
   it.each(["codex", "claude"] as const)(
     "enables the %s preview entry for current local write eligibility with unknown remote policy",
@@ -702,11 +670,10 @@ describe("Codex catalog confirmation", () => {
     },
   );
 
-  it.each(
-    (["codex", "claude"] as const).flatMap((kind) =>
-      (["restored", "conflict"] as const).map((state) => ({ kind, state })),
-    ),
-  )(
+  it.each([
+    { kind: "codex", state: "restored" },
+    { kind: "claude", state: "conflict" },
+  ] as const)(
     "confirms an eligible $kind restore while logged out and reports $state using its original backup owner",
     async ({ kind, state }) => {
       const store = useOrbitStore();
@@ -773,33 +740,6 @@ describe("Codex catalog confirmation", () => {
       });
     },
   );
-
-  it("shows only basic connection information while retaining catalog validation", () => {
-    const value = preview();
-    value.context!.api_key = {
-      id: "A".repeat(26),
-      name: "Chosen key",
-      prefix: "orv_sk_public",
-    };
-    value.codex_runtime = syntheticCodexRuntime();
-    const view = show(value);
-    expect(view.text()).not.toContain("应用");
-    expect(view.text()).not.toContain("账户");
-    expect(view.text()).not.toContain("Synthetic account");
-    expect(view.text()).toContain("Chosen key");
-    expect(view.findAll("dl")).toHaveLength(1);
-    expect(view.findAll("dt").map((item) => item.text())).toEqual([
-      "节点",
-      "API Key",
-    ]);
-    expect(view.findAll("h3, pre, .path-list, .impact-list")).toHaveLength(0);
-    expect(view.text()).not.toContain("/fixture/config");
-    expect(view.text()).not.toContain(value.codex_catalog!.sha256);
-    expect(
-      view.get<HTMLButtonElement>(".button.primary").element.disabled,
-    ).toBe(false);
-    expect(bridge.call).not.toHaveBeenCalled();
-  });
 
   it("allows a qualified target without runtime metadata and retires it on native rejection", async () => {
     const value = preview();

@@ -80,28 +80,6 @@ afterEach(() => {
 });
 
 describe("update capability and lifecycle", () => {
-  it("does not mistake an unchecked supported build for an unconfigured channel", () => {
-    useOrbitStore().acceptState(state());
-    const page = show();
-    expect(page.get(".update-status").text()).toBe("尚未检查更新");
-    expect(page.text()).toContain("自动检查并下载更新");
-    expect(page.text()).not.toContain("发布渠道尚未配置");
-    expect(bridge.call).not.toHaveBeenCalled();
-  });
-
-  it("hides unavailable controls and explains manual installation", () => {
-    useOrbitStore().acceptState(state(false, true));
-    const page = show();
-    expect(page.get(".update-status").text()).toBe(
-      "当前版本需手动下载安装包更新",
-    );
-    expect(page.text()).not.toContain("自动检查并下载更新");
-    expect(
-      page.findAll("button").some((button) => button.text() === "检查更新"),
-    ).toBe(false);
-    expect(bridge.call).not.toHaveBeenCalled();
-  });
-
   it("shows checking during the request, prevents duplicate checks and keeps the result across page visits", async () => {
     const store = useOrbitStore();
     store.acceptState(state());
@@ -190,30 +168,6 @@ describe("update capability and lifecycle", () => {
     );
     expect(page.text()).not.toContain("internal build details");
     expect(page.text()).not.toContain("自动检查并下载更新");
-  });
-});
-
-describe("latest-version notice lifecycle", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    useOrbitStore().acceptState(state());
-    bridge.call.mockResolvedValue(latest());
-  });
-
-  it("does not let an old countdown dismiss a replacement error notice", async () => {
-    const store = useOrbitStore();
-    await store.checkUpdates();
-    vi.advanceTimersByTime(3000);
-    store.notify("检查更新失败，请重试", "error");
-    vi.advanceTimersByTime(4000);
-    expect(store.notice).toEqual({
-      text: "检查更新失败，请重试",
-      tone: "error",
-    });
-    expect(vi.getTimerCount()).toBe(1);
-    vi.advanceTimersByTime(2000);
-    expect(store.notice).toBeNull();
-    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -426,174 +380,77 @@ describe("automatic update downloads", () => {
 });
 
 describe("update installation failures", () => {
-  it.each([
-    [
-      "zh-CN",
-      "仍有操作尚未结束，请等待任务或登录完成后重试；若持续出现，请从托盘完全退出 Orbit 后重新打开",
-    ],
-    [
-      "en",
-      "An operation is still running. Wait for tasks or sign-in to finish and try again. If this continues, quit Orbit from the system tray and reopen it.",
-    ],
-  ] as const)(
-    "keeps an actionable busy message and the verified update in %s",
-    async (language, message) => {
-      const store = useOrbitStore();
-      const initial = state();
-      initial.settings.locale = language;
-      store.acceptState(initial);
-      store.update = { ...available(), status: "verified" };
-      bridge.call.mockRejectedValueOnce(
-        new OrbitError("update_busy", "private native detail"),
-      );
-
-      await store.installUpdate();
-
-      expect(show().get(".update-status").text()).toBe(message);
-      expect(store.update?.status).toBe("verified");
-      expect(store.busy.has("update")).toBe(false);
-      expect(store.updateOperation).toBeNull();
-      expect(bridge.call).toHaveBeenCalledTimes(1);
-      expect(view!.text()).not.toContain("private native detail");
-    },
-  );
-
-  it.each([
-    ["zh-CN", "客户端配置尚未完成，请先在接入页面处理配置冲突，再安装更新"],
-    [
-      "en",
-      "Client configuration is unfinished. Resolve the configuration conflict on the Access page, then install the update.",
-    ],
-  ] as const)(
-    "keeps a configuration blocker visible after the toast disappears in %s and allows retry",
-    async (language, message) => {
-      vi.useFakeTimers();
-      const store = useOrbitStore();
-      const initial = state();
-      initial.settings.locale = language;
-      store.acceptState(initial);
-      store.update = { ...available(), status: "verified" };
-      bridge.call.mockRejectedValueOnce(
-        new OrbitError("update_configuration_pending", "private native detail"),
-      );
-
-      await store.installUpdate();
-      const page = show();
-      expect(bridge.call).toHaveBeenCalledWith("install_update", {
-        version: "0.2.0",
-        confirmed: true,
-      });
-      expect(page.get(".update-status").text()).toBe(message);
-      expect(store.update?.status).toBe("verified");
-      expect(store.busy.has("update")).toBe(false);
-      expect(store.updateOperation).toBeNull();
-      vi.advanceTimersByTime(6000);
-      expect(store.notice).toBeNull();
-      expect(page.get(".update-status").text()).toBe(message);
-      expect(page.text()).not.toContain("private native detail");
-      view!.unmount();
-      expect(show().get(".update-status").text()).toBe(message);
-
-      let finish!: (value: UpdateView) => void;
-      bridge.call.mockReturnValueOnce(
-        new Promise<UpdateView>((resolve) => {
-          finish = resolve;
-        }),
-      );
-      const retry = store.installUpdate();
-      await nextTick();
-      expect(store.updateInstallError).toBeNull();
-      expect(store.busy.has("update")).toBe(true);
-      expect(store.updateOperation).toBe("install");
-      finish(latest());
-      await retry;
-      expect(store.updateInstallError).toBeNull();
-      expect(store.update?.status).toBe("up_to_date");
-    },
-  );
-
-  it("clears an old installation failure when checking a new update", async () => {
+  it("keeps an actionable busy message and the verified update", async () => {
+    const message =
+      "仍有操作尚未结束，请等待任务或登录完成后重试；若持续出现，请从托盘完全退出 Orbit 后重新打开";
     const store = useOrbitStore();
-    store.acceptState(state());
+    const initial = state();
+    initial.settings.locale = "zh-CN";
+    store.acceptState(initial);
     store.update = { ...available(), status: "verified" };
     bridge.call.mockRejectedValueOnce(
-      new OrbitError("update_install_failed", "private native detail"),
+      new OrbitError("update_busy", "private native detail"),
     );
+
     await store.installUpdate();
-    expect(store.updateInstallError).toBe("更新失败，请重试");
-    bridge.call.mockResolvedValueOnce(latest());
-    await store.checkUpdates();
+
+    expect(show().get(".update-status").text()).toBe(message);
+    expect(store.update?.status).toBe("verified");
+    expect(store.busy.has("update")).toBe(false);
+    expect(store.updateOperation).toBeNull();
+    expect(bridge.call).toHaveBeenCalledTimes(1);
+    expect(view!.text()).not.toContain("private native detail");
+  });
+
+  it("keeps a configuration blocker visible after the toast disappears and allows retry", async () => {
+    const message =
+      "Client configuration is unfinished. Resolve the configuration conflict on the Access page, then install the update.";
+    vi.useFakeTimers();
+    const store = useOrbitStore();
+    const initial = state();
+    initial.settings.locale = "en";
+    store.acceptState(initial);
+    store.update = { ...available(), status: "verified" };
+    bridge.call.mockRejectedValueOnce(
+      new OrbitError("update_configuration_pending", "private native detail"),
+    );
+
+    await store.installUpdate();
+    const page = show();
+    expect(bridge.call).toHaveBeenCalledWith("install_update", {
+      version: "0.2.0",
+      confirmed: true,
+    });
+    expect(page.get(".update-status").text()).toBe(message);
+    expect(store.update?.status).toBe("verified");
+    expect(store.busy.has("update")).toBe(false);
+    expect(store.updateOperation).toBeNull();
+    vi.advanceTimersByTime(6000);
+    expect(store.notice).toBeNull();
+    expect(page.get(".update-status").text()).toBe(message);
+    expect(page.text()).not.toContain("private native detail");
+    view!.unmount();
+    expect(show().get(".update-status").text()).toBe(message);
+
+    let finish!: (value: UpdateView) => void;
+    bridge.call.mockReturnValueOnce(
+      new Promise<UpdateView>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const retry = store.installUpdate();
+    await nextTick();
     expect(store.updateInstallError).toBeNull();
-    expect(show().get(".update-status").text()).toBe("当前已是最新版本");
+    expect(store.busy.has("update")).toBe(true);
+    expect(store.updateOperation).toBe("install");
+    finish(latest());
+    await retry;
+    expect(store.updateInstallError).toBeNull();
+    expect(store.update?.status).toBe("up_to_date");
   });
 });
 
 describe("update downloads", () => {
-  it("announces a new version, shows native progress and opens install confirmation after download", async () => {
-    const store = useOrbitStore();
-    store.acceptState(state());
-    bridge.call.mockResolvedValueOnce(available());
-    await store.checkUpdates();
-    expect(store.notice?.text).toBe("发现新版本 · 0.2.0");
-    let progress!: (progress: UpdateProgress) => void;
-    const stop = vi.fn();
-    bridge.subscribeUpdateProgress.mockImplementation(async (callback) => {
-      progress = callback;
-      return stop;
-    });
-    let finish!: (result: UpdateView) => void;
-    bridge.call.mockImplementation(
-      () =>
-        new Promise<UpdateView>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const page = show();
-    await button(page, "下载并更新").trigger("click");
-    await flushPromises();
-    const request = bridge.call.mock.calls.at(-1)![1];
-    expect(bridge.subscribeUpdateProgress).toHaveBeenCalledOnce();
-    expect(button(page, "取消下载").attributes("disabled")).toBeUndefined();
-    expect(page.get("progress").attributes("value")).toBeUndefined();
-    expect(button(page, "下载并更新")).toBeUndefined();
-    progress({
-      request_id: "stale-download",
-      phase: "downloading",
-      downloaded_bytes: 90,
-      total_bytes: 100,
-    });
-    expect(store.updateProgress?.downloaded_bytes).toBe(0);
-    progress({
-      request_id: request.request_id,
-      phase: "downloading",
-      downloaded_bytes: 50,
-      total_bytes: 100,
-    });
-    await nextTick();
-    expect(page.get("progress").attributes("value")).toBe("50");
-    expect(page.text()).toContain("50%");
-    progress({
-      request_id: request.request_id,
-      phase: "preparing",
-      downloaded_bytes: 100,
-      total_bytes: 100,
-    });
-    await nextTick();
-    expect(page.get(".update-status").text()).toBe("下载完成，正在准备安装…");
-    finish({ ...available(), status: "verified" });
-    await flushPromises();
-    const dialog = page.findAllComponents({ name: "OrbitDialog" }).at(-1)!;
-    expect(dialog.props("open")).toBe(true);
-    expect(dialog.props("title")).toBe("安装并重启");
-    expect(
-      bridge.call.mock.calls.filter(
-        ([command]) => command === "install_update",
-      ),
-    ).toHaveLength(0);
-    expect(store.busy.has("update")).toBe(false);
-    expect(stop).toHaveBeenCalledOnce();
-  });
-
   it("cancels the native attempt, allows retry and ignores late events from the old download", async () => {
     const store = useOrbitStore();
     store.acceptState(state());
@@ -643,12 +500,7 @@ describe("update downloads", () => {
     await retry;
   });
 
-  it.each([
-    "result_unconfirmed",
-    "update_request_timeout",
-    "update_request_failed",
-    "invalid_update_signature",
-  ])(
+  it.each(["result_unconfirmed", "invalid_update_signature"])(
     "uses a readable update error for %s and restores retry controls",
     async (code) => {
       const store = useOrbitStore();

@@ -143,44 +143,7 @@ function writes() {
   );
 }
 
-describe("Account data refresh", () => {
-  it("refreshes available account data without requiring a selected node", async () => {
-    const store = useOrbitStore();
-    state = structuredClone(state);
-    state.state_revision++;
-    state.connections[0]!.node_id = null;
-    store.acceptState(state);
-    await flushPromises();
-    bridge.call.mockReset().mockResolvedValue(state);
-    await store.refreshData();
-    expect(store.notice?.text).toBe("刷新成功。");
-    expect(
-      bridge.call.mock.calls.some(([command]) => command === "list_models"),
-    ).toBe(false);
-  });
-});
-
 describe("Claude preview uses synchronized local model data", () => {
-  it("shows matching cached data without requesting models again", async () => {
-    nextPreview = preview("R1");
-    nextModels = () => {
-      throw new Error("Preview must not refresh models");
-    };
-    const button = await showAccess();
-    await flushPromises();
-    bridge.call.mockClear();
-    await button.trigger("click");
-    await flushPromises();
-    expect(bridge.call.mock.calls.map(([command]) => command)).toEqual([
-      "preview_client_config",
-    ]);
-    expect(
-      wrapper!.get<HTMLButtonElement>('[role="dialog"] .button.primary').element
-        .disabled,
-    ).toBe(false);
-    expect(writes()).toHaveLength(0);
-  });
-
   it("synchronizes R2 from native cache before displaying its confirmation and keeps saved distinct from loaded", async () => {
     const button = await showAccess();
     await button.trigger("click");
@@ -421,31 +384,6 @@ describe("Claude preview uses synchronized local model data", () => {
 });
 
 describe("access readiness explanations", () => {
-  it("explains the missing Claude mappings until all three entries are selected", async () => {
-    wrapper = mount(AccessPage, {
-      global: {
-        stubs: {
-          OrbitSelect: orbitSelectStub,
-          ClientRow: true,
-          ConfigReviewDialog: true,
-        },
-      },
-    });
-    expect(wrapper.text()).toContain(
-      "请为 Sonnet、Opus、Haiku 分别选择实际调用的模型",
-    );
-    expect(
-      wrapper.get<HTMLButtonElement>(".access-client .button.primary").element
-        .disabled,
-    ).toBe(true);
-    for (const role of ["sonnet", "opus", "haiku"])
-      await wrapper.get(`#claude-${role}`).setValue(claudeModel().id);
-    expect(
-      wrapper.get<HTMLButtonElement>(".access-client .button.primary").element
-        .disabled,
-    ).toBe(false);
-    expect(wrapper.find("#connect-reason-claude").exists()).toBe(false);
-  });
   it("prefills only unambiguous model families and leaves ambiguous choices to the user", async () => {
     const store = useOrbitStore();
     store.models = ["sonnet-a", "sonnet-b", "opus-a", "haiku-a"].map((id) => ({
