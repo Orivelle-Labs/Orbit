@@ -21,6 +21,7 @@ const diagnostics = ref<DiagnosticsPreview | null>(null);
 const logoutConnectionId = ref<string | null>(null);
 const { update } = storeToRefs(store);
 const installOpen = ref(false);
+const installing = computed(() => store.updateOperation === "install");
 const updateBusy = computed(() => store.busy.has("update"));
 const downloadPercent = computed(() => {
   const progress = store.updateProgress;
@@ -50,8 +51,7 @@ const updateMessage = computed(() => {
         : "settings.downloadingUpdate",
     );
   }
-  if (store.updateOperation === "install")
-    return t("settings.installingUpdate");
+  if (installing.value) return t("settings.installingUpdate");
   if (store.updateInstallError) return store.updateInstallError;
   if (store.updateCheckFailed) return t("settings.updateCheckFailed");
   if (update.value?.status === "up_to_date") return t("settings.upToDate");
@@ -110,6 +110,10 @@ async function installUpdate() {
     update.value = result;
     installOpen.value = false;
   }
+}
+function closeInstall() {
+  // Once confirmed, native installation may proceed as soon as the guards clear.
+  if (!installing.value) installOpen.value = false;
 }
 async function downloadUpdate() {
   const result = await store.downloadUpdate();
@@ -407,14 +411,21 @@ async function downloadUpdate() {
     </div></OrbitDialog
   >
   <OrbitDialog
-    v-model:open="installOpen"
+    :open="installOpen"
+    :close-disabled="installing"
     :title="t('settings.install')"
     :description="t('settings.installHint')"
-    ><p v-if="store.updateInstallError" class="error-text" role="alert">
+    @update:open="closeInstall"
+    ><p v-if="installing" role="status">{{ t("settings.installingUpdate") }}</p>
+    <p v-else-if="store.updateInstallError" class="error-text" role="alert">
       {{ store.updateInstallError }}
     </p>
     <div class="dialog-actions">
-      <button class="button secondary" @click="installOpen = false">
+      <button
+        class="button secondary"
+        :disabled="installing"
+        @click="closeInstall"
+      >
         {{ t("action.cancel") }}</button
       ><button
         class="button primary"
