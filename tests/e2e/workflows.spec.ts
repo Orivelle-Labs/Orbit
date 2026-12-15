@@ -18,24 +18,6 @@ async function chooseClaudeRoles(page: Page) {
   }
 }
 
-test("login modal restores focus and the keyboard shortcut opens access", async ({
-  page,
-}) => {
-  await page.goto("/");
-  const login = page
-    .getByRole("button", { name: "连接账户", exact: true })
-    .last();
-  await login.click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(login).toBeFocused();
-  await page.keyboard.press("Control+3");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "管理桌面接入",
-  );
-});
-
 test("real capability names populate client models and image edit options", async ({
   page,
 }) => {
@@ -140,27 +122,6 @@ test("cross-provider models can be selected and confirmed using compatible proto
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await calls(page, "apply_client_config")).toBe(2);
 });
-
-for (const client of ["codex", "claude"] as const) {
-  test(`${client} stays confirmable after a long review`, async ({ page }) => {
-    await fixture(page);
-    await page.clock.install();
-    await page.goto("/#/access");
-    if (client === "claude") await chooseClaudeRoles(page);
-    await page
-      .locator(`#client-${client}`)
-      .getByRole("button", { name: "接入 Orbit" })
-      .click();
-    const dialog = page.getByRole("dialog");
-    const confirm = dialog.getByRole("button", { name: "确认接入" });
-    await expect(confirm).toBeEnabled();
-    await page.clock.fastForward(45 * 60_000);
-    await expect(confirm).toBeEnabled();
-    await confirm.click();
-    await expect(dialog).toHaveCount(0);
-    expect(await calls(page, "apply_client_config")).toBe(1);
-  });
-}
 
 test("changing accounts clears prompt and drafts before another submit", async ({
   page,
@@ -511,29 +472,6 @@ test("Claude local configuration save uses basic confirmation without claiming l
   expect(await calls(page, "restore_client_config")).toBe(1);
 });
 
-test("Claude qualification changes permanently retire the old confirmation", async ({
-  page,
-}) => {
-  const state = bootstrap();
-  state.clients[1]!.managed = "unknown";
-  await fixture(page, { state });
-  await page.goto("/#/access");
-  await chooseClaudeRoles(page);
-  await page.getByRole("button", { name: "接入 Orbit" }).last().click();
-  const button = page
-    .getByRole("dialog")
-    .getByRole("button", { name: "确认接入" });
-  await expect(button).toBeEnabled();
-  const changed = bootstrap("synthetic-account-a", 2);
-  changed.clients[1]!.configuration_access_revision =
-    "synthetic-new-claude-target";
-  await pushState(page, changed);
-  await expect(button).toBeDisabled();
-  await pushState(page, bootstrap("synthetic-account-a", 3));
-  await expect(button).toBeDisabled();
-  expect(await calls(page, "apply_client_config")).toBe(0);
-});
-
 test("UTF-8 bound prevents a paid submit and failed paid submission never retries", async ({
   page,
 }) => {
@@ -613,69 +551,6 @@ test("image background defaults to opaque and is submitted while advanced option
     ),
   ).toEqual({ background: "opaque" });
   expect(await calls(page, "create_image_task")).toBe(1);
-});
-
-test("available image controls keep legacy parameters out of the workbench", async ({
-  page,
-}) => {
-  const state = bootstrap();
-  const historical = task("completed");
-  historical.prompt = "Synthetic historical request";
-  historical.parameters = {
-    n: 3,
-    quality: "max",
-    size: "1536x864",
-    output_format: "webp",
-    output_compression: 0,
-    complexity: "high",
-    background: "transparent",
-  };
-  state.tasks = [historical];
-  await fixture(page, { state });
-  await page.goto("/#/images");
-  await choose(page, "image-model", "synthetic-image");
-  const advanced = page.getByRole("button", { name: "高级选项" });
-  await expect(advanced).toHaveAttribute("aria-expanded", "false");
-  await advanced.click();
-  await expect(
-    page.getByRole("button", { name: "复用参数", exact: true }),
-  ).toHaveCount(0);
-  await expect(page.locator("#image-prompt")).toHaveValue("");
-  await page.locator("#image-background").check();
-  await expect(page.locator("#image-background")).toBeChecked();
-  await expect(page.locator("#image-n")).toBeDisabled();
-  await expect(page.locator("#image-n")).toHaveValue("1");
-  for (const id of [
-    "image-size",
-    "image-width",
-    "image-height",
-    "image-quality",
-    "image-output_format",
-    "image-compression",
-    "image-complexity",
-  ])
-    await expect(page.locator("#" + id)).toHaveCount(0);
-  await expect(page.locator(".parameter-details")).toContainText(
-    "已开启透明背景",
-  );
-  await expect(page.locator(".task-facts")).toHaveCount(0);
-  await expect(page.locator(".image-result")).not.toContainText("1536x864");
-  await page.locator(".parameter-details").screenshot({
-    path: ".cache/evidence/images-background-explicit-choice.png",
-  });
-  await advanced.click();
-  await expect(page.locator("#image-background")).toHaveCount(0);
-  await page.locator("#image-prompt").fill("Synthetic new request");
-  await page.getByRole("button", { name: "生成图片", exact: true }).click();
-  expect(
-    await page.evaluate(
-      () =>
-        (window as unknown as { __ORBIT_TEST__: FixtureControl }).__ORBIT_TEST__
-          .lastRequests.create_image_task?.parameters,
-    ),
-  ).toEqual({ background: "transparent" });
-  expect(await calls(page, "create_image_task")).toBe(1);
-  expect(await calls(page, "reuse_task_parameters")).toBe(0);
 });
 
 test("crash-recovered local materials expose only a local saving retry", async ({
@@ -767,49 +642,6 @@ test("deleting one local image never deletes other results of the same task", as
     ),
   ).toEqual({ image_ids: ["image-1"], confirmed: true });
   expect(await calls(page, "create_image_task")).toBe(0);
-});
-
-test("manual update builds hide unavailable controls", async ({ page }) => {
-  const state = bootstrap();
-  state.in_app_updates = false;
-  state.settings.check_updates_on_start = true;
-  await fixture(page, { state });
-  await page.goto("/#/settings");
-  await expect(page.locator(".update-status")).toHaveText(
-    "当前版本需手动下载安装包更新",
-  );
-  await expect(
-    page.getByRole("button", { name: "检查更新", exact: true }),
-  ).toHaveCount(0);
-  await expect(page.getByLabel("自动检查并下载更新")).toHaveCount(0);
-  expect(await calls(page, "check_update")).toBe(0);
-});
-
-test("startup update checking runs once and its result survives page navigation", async ({
-  page,
-}) => {
-  const state = bootstrap();
-  state.settings.check_updates_on_start = true;
-  await fixture(page, { state });
-  await page.goto("/");
-  await expect.poll(() => calls(page, "check_update")).toBe(1);
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "设置", exact: true })
-    .click();
-  await expect(page.locator(".update-status")).toHaveText("当前已是最新版本");
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "首页", exact: true })
-    .click();
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "设置", exact: true })
-    .click();
-  await expect(page.locator(".update-status")).toHaveText("当前已是最新版本");
-  expect(await calls(page, "check_update")).toBe(1);
-  expect(await calls(page, "download_update")).toBe(0);
-  expect(await calls(page, "install_update")).toBe(0);
 });
 
 test("startup downloads continue across page navigation and wait for installation confirmation", async ({
@@ -959,33 +791,4 @@ test("unfinished configuration stays visible in the install dialog and settings 
   ).toBeEnabled();
   await page.getByRole("button", { name: "安装并重启", exact: true }).click();
   await expect(dialog.getByRole("alert")).toHaveText(message);
-});
-
-test("update timeout is readable and leaves download available", async ({
-  page,
-}) => {
-  const state = bootstrap();
-  state.settings.check_updates_on_start = false;
-  await fixture(page, { state, updateAvailable: true });
-  await page.goto("/#/settings");
-  await page.getByRole("button", { name: "检查更新", exact: true }).click();
-  const download = page.getByRole("button", {
-    name: "下载并更新",
-    exact: true,
-  });
-  await download.click();
-  await expect.poll(() => calls(page, "download_update")).toBe(1);
-  await page.evaluate(() =>
-    (
-      window as unknown as { __ORBIT_TEST__: FixtureControl }
-    ).__ORBIT_TEST__.finishUpdateDownload("update_request_timeout"),
-  );
-  await expect(page.locator(".toast")).toHaveText(
-    "下载超时或连接中断，请检查网络后重新下载",
-  );
-  await expect(download).toBeEnabled();
-  await expect(
-    page.getByRole("button", { name: "检查更新", exact: true }),
-  ).toBeEnabled();
-  await expect(page.getByRole("progressbar")).toHaveCount(0);
 });

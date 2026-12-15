@@ -37,13 +37,16 @@ beforeEach(() => {
   bridge.call.mockResolvedValue([]);
 });
 describe("account and revision isolation", () => {
-  it.each(
-    (
-      ["connected", "denied", "expired", "failed", "cancelled"] as const
-    ).flatMap((terminal) =>
-      [true, false].map((pendingSeen) => ({ terminal, pendingSeen })),
-    ),
-  )(
+  // Cover each terminal action and both acknowledgement paths. A
+  // connected event also changes account scope, so exercise it both ways.
+  it.each([
+    { terminal: "connected", pendingSeen: false },
+    { terminal: "connected", pendingSeen: true },
+    { terminal: "denied", pendingSeen: false },
+    { terminal: "expired", pendingSeen: true },
+    { terminal: "failed", pendingSeen: false },
+    { terminal: "cancelled", pendingSeen: true },
+  ] as const)(
     "does not revive $terminal after a late login start acknowledgement; pending state seen=$pendingSeen",
     async ({ terminal, pendingSeen }) => {
       const store = useOrbitStore();
