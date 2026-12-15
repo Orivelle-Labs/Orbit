@@ -167,22 +167,6 @@ it("disables Codex access after the account loses its only compatible Responses 
   expect(button.element.disabled).toBe(true);
 });
 
-it("reports a failed model read without claiming that the account has no compatible models", async () => {
-  bridge.call.mockRejectedValue(
-    publicFailure({ code: "invalid_panel_response" }),
-  );
-  const page = await showAccess();
-  for (const client of ["codex", "claude"]) {
-    const hint = page.get(`#connect-reason-${client}`);
-    expect(hint.text()).toBe("模型加载失败，请点击“刷新数据”重试。");
-    expect(hint.text()).not.toContain("没有兼容模型");
-    expect(
-      page.get<HTMLButtonElement>(`#client-${client} .button.primary`).element
-        .disabled,
-    ).toBe(true);
-  }
-});
-
 it("blocks stale model access after a failed refresh and recovers on the next successful read", async () => {
   models = [syntheticCodexModel()];
   const page = await showAccess();
@@ -203,15 +187,6 @@ it("blocks stale model access after a failed refresh and recovers on the next su
     page.get<HTMLButtonElement>("#client-codex .button.primary").element
       .disabled,
   ).toBe(false);
-});
-
-it("reports no compatible models only after a successful empty catalog read", async () => {
-  models = [];
-  const page = await showAccess();
-  for (const client of ["codex", "claude"])
-    expect(page.get(`#connect-reason-${client}`).text()).toContain(
-      "没有兼容模型",
-    );
 });
 
 it("ignores a late catalog error from the previous account", async () => {

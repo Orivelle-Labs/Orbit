@@ -1429,6 +1429,14 @@ textarea::placeholder {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.preview-api-key {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.preview-api-key small {
+  color: var(--muted);
+}
 .path-list,
 .impact-list {
   padding-left: 18px;
@@ -2213,7 +2221,7 @@ input.image-count-slider {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
-input.image-background-switch {
+input.orbit-switch {
   appearance: none;
   position: relative;
   flex: 0 0 auto;
@@ -2226,7 +2234,7 @@ input.image-background-switch {
   background: var(--line);
   box-shadow: none;
 }
-.image-background-switch::before {
+.orbit-switch::before {
   content: "";
   position: absolute;
   top: 3px;
@@ -2235,12 +2243,11 @@ input.image-background-switch {
   height: 14px;
   border-radius: 50%;
   background: var(--surface);
-  transition: transform 0.15s;
 }
-input.image-background-switch:checked {
+input.orbit-switch:checked {
   background: var(--accent);
 }
-.image-background-switch:checked::before {
+.orbit-switch:checked::before {
   transform: translateX(14px);
 }
 .image-background-control .field-hint {

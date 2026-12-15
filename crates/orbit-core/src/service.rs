@@ -27,7 +27,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -311,6 +311,12 @@ struct ReconciliationCursor {
     after: String,
     idle_at: Option<u64>,
 }
+struct ConfigurationOutcome {
+    operation: &'static str,
+    elapsed_ms: u128,
+    error_code: Option<String>,
+}
+
 pub struct Service {
     pub store: Arc<Store>,
     pub vault: Arc<dyn Vault>,
@@ -327,6 +333,7 @@ pub struct Service {
     previews: Mutex<HashMap<String, PreviewEntry>>,
     review_generation: AtomicU64,
     diagnostics: Mutex<HashMap<String, DiagnosticsPreview>>,
+    configuration_outcomes: Mutex<Vec<ConfigurationOutcome>>,
     observer: Mutex<Option<Observer>>,
     authorization_observer: Mutex<Option<AuthorizationObserver>>,
     pending_authorization: Mutex<Option<PendingAuthorization>>,
@@ -450,6 +457,7 @@ impl Service {
             previews: Mutex::new(HashMap::new()),
             review_generation: AtomicU64::new(0),
             diagnostics: Mutex::new(HashMap::new()),
+            configuration_outcomes: Mutex::new(Vec::new()),
             observer: Mutex::new(None),
             authorization_observer: Mutex::new(None),
             pending_authorization: Mutex::new(None),
@@ -503,10 +511,11 @@ impl Service {
         })
     }
     pub fn begin_maintenance(&self) -> Result<MaintenanceLease<'_>> {
-        let _gate = self
-            .account_gate
-            .lock()
-            .map_err(|_| fail("state_unavailable"))?;
+        // Let the installation deadline govern contention with account work.
+        let _gate = self.account_gate.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => fail("update_busy"),
+            TryLockError::Poisoned(_) => fail("state_unavailable"),
+        })?;
         self.ensure_mutations_available()?;
         crate::update_recovery::ensure_configuration_idle(&self.store)?;
         if self.active_tasks()?
@@ -5231,10 +5240,50 @@ impl Service {
         self.changed();
         Ok(settings)
     }
+    pub fn record_configuration_outcome(
+        &self,
+        operation: &'static str,
+        elapsed: Duration,
+        error: Option<&PublicError>,
+    ) {
+        if !matches!(
+            operation,
+            "preview_client_config"
+                | "apply_client_config"
+                | "preview_restore"
+                | "restore_client_config"
+        ) {
+            return;
+        }
+        let error_code = error.map(|error| {
+            if error.code.len() <= 80
+                && !error.code.is_empty()
+                && error
+                    .code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+            {
+                error.code.clone()
+            } else {
+                "operation_failed".into()
+            }
+        });
+        if let Ok(mut outcomes) = self.configuration_outcomes.lock() {
+            if outcomes.len() == 6 {
+                outcomes.remove(0);
+            }
+            outcomes.push(ConfigurationOutcome {
+                operation,
+                elapsed_ms: elapsed.as_millis(),
+                error_code,
+            });
+        }
+    }
+
     pub fn prepare_diagnostics(&self) -> Result<DiagnosticsPreview> {
         let _operation = self.begin_mutation()?;
         let bootstrap = self.bootstrap()?;
-        let text = format!(
+        let mut text = format!(
             "Orivelle Orbit {}\nPlatform: {} / {}\nSchema: {}\nState revision: {}\nSession state: {}\nVault mode: {}\nConnections: {}\nLocal tasks: {}\nClient states: {}\nImages, prompts, account identifiers, URLs, tokens and configuration contents excluded.\n",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
@@ -5262,6 +5311,36 @@ impl Service {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+        let versions = bootstrap
+            .clients
+            .iter()
+            .map(|client| {
+                let version = client
+                    .version
+                    .as_deref()
+                    .filter(|value| {
+                        value.len() <= 128
+                            && value
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b".+-_".contains(&byte))
+                    })
+                    .unwrap_or("unknown");
+                format!("{}={version}", client.client.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(&format!("Client versions: {versions}\n"));
+        text.push_str("Recent configuration operations (oldest first):\n");
+        if let Ok(outcomes) = self.configuration_outcomes.lock() {
+            for outcome in outcomes.iter() {
+                text.push_str(&format!(
+                    "  {}: {} ({} ms)\n",
+                    outcome.operation,
+                    outcome.error_code.as_deref().unwrap_or("ok"),
+                    outcome.elapsed_ms
+                ));
+            }
+        }
         let preview = DiagnosticsPreview {
             id: uuid(),
             text,
@@ -5585,6 +5664,7 @@ fn map_account_cache(value: &Value, record: &ConnectionRecord) -> Result<Account
         let mode = text(b, "mode")?;
         let currency = nullable_text(b, "currency")?;
         Some(BudgetView {
+            monthly_spent: decimal(b.get("monthly_spent"))?,
             available: Money {
                 amount: decimal(b.get("remaining"))?,
                 currency: currency.clone(),
@@ -11224,6 +11304,7 @@ mod tests {
         let revision = record.view.revision;
         let task = tokio::spawn(async move { worker.refresh_account(&id, revision).await });
         started.notified().await;
+        assert!(!service.active_tasks().unwrap());
         assert_eq!(
             service.begin_maintenance().err().unwrap().code,
             "update_busy"
@@ -11234,6 +11315,162 @@ mod tests {
         drop(lease);
         assert!(!service.bootstrap().unwrap().maintenance_active);
     }
+    #[tokio::test]
+    async fn update_installation_does_not_block_on_account_gate() {
+        let (_dir, service, _vault, _record, _install) = setup();
+        let worker = service.clone();
+        let (started, ready) = std::sync::mpsc::channel();
+        let (release, finish) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let _gate = worker.account_gate.lock().unwrap();
+            started.send(()).unwrap();
+            // Bound a regression that blocks the async runtime on this lock.
+            let _ = finish.recv_timeout(Duration::from_secs(2));
+        });
+        ready.recv().unwrap();
+        let result = crate::update_installation::begin(&service, Duration::ZERO).await;
+        let _ = release.send(());
+        thread.join().unwrap();
+        assert_eq!(result.err().unwrap().code, "update_busy");
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+    }
+
+    #[tokio::test]
+    async fn update_installation_waits_for_an_inflight_background_read() {
+        let (_dir, service, _vault, record, _install) = setup();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (a, b) = (started.clone(), release.clone());
+        let reply = golden()["bootstrap_reply"].clone();
+        service.http.scripted(Arc::new(move |_| {
+            let (a, b, reply) = (a.clone(), b.clone(), reply.clone());
+            Box::pin(async move {
+                a.notify_one();
+                b.notified().await;
+                Ok(crate::network::RemoteResponse {
+                    status: 200,
+                    request_id: None,
+                    bytes: serde_json::to_vec(&reply).unwrap(),
+                })
+            })
+        }));
+        let worker = service.clone();
+        let read = tokio::spawn(async move {
+            worker
+                .refresh_account(&record.view.id, record.view.revision)
+                .await
+        });
+        started.notified().await;
+        assert!(!service.active_tasks().unwrap());
+        let installation = crate::update_installation::begin(&service, Duration::from_secs(2));
+        tokio::pin!(installation);
+        assert!(futures_util::poll!(&mut installation).is_pending());
+        release.notify_one();
+        read.await.unwrap().unwrap();
+        let guard = installation.await.unwrap();
+        assert!(service.bootstrap().unwrap().maintenance_active);
+        assert_eq!(service.begin_mutation().err().unwrap().code, "update_busy");
+        drop(guard);
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+        assert!(service.begin_mutation().is_ok());
+    }
+
+    #[tokio::test]
+    async fn update_installation_timeout_does_not_bypass_or_change_active_image_tasks() {
+        let (_dir, service, _vault, record, _install) = setup();
+        let mut snapshot = task_snapshot(&record);
+        snapshot.task.state = "queued".into();
+        snapshot.task.request_id = None;
+        service.persist_task(&snapshot).unwrap();
+        let before = service
+            .store
+            .get::<Value>("task", &snapshot.task.id)
+            .unwrap();
+
+        let error = crate::update_installation::begin(&service, Duration::from_millis(20))
+            .await
+            .err()
+            .unwrap();
+
+        assert_eq!(error.code, "update_busy");
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+        assert_eq!(
+            service
+                .store
+                .get::<Value>("task", &snapshot.task.id)
+                .unwrap(),
+            before
+        );
+    }
+
+    #[tokio::test]
+    async fn update_installation_helper_timeout_releases_maintenance_and_allows_retry() {
+        let (_dir, service, _vault, _record, _install) = setup();
+        let helper = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(service.store.root.join("locks/helper-update.lock"))
+            .unwrap();
+        fs2::FileExt::lock_shared(&helper).unwrap();
+        let error = crate::update_installation::begin(&service, Duration::from_millis(20))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "update_busy");
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+        assert!(service.begin_mutation().is_ok());
+        drop(helper);
+        let guard = crate::update_installation::begin(&service, Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(service.bootstrap().unwrap().maintenance_active);
+        drop(guard);
+        assert!(!service.bootstrap().unwrap().maintenance_active);
+    }
+
+    #[test]
+    fn configuration_operation_diagnostics_are_bounded_and_omit_private_details() {
+        let (_dir, service, _vault, _record, _install) = setup();
+        let before = service.store.snapshot().unwrap().revision;
+        for elapsed in 1..=7 {
+            service.record_configuration_outcome(
+                "preview_restore",
+                Duration::from_millis(elapsed),
+                None,
+            );
+        }
+        let mut error = fail("configuration_conflict");
+        error.message = "PRIVATE_DIAGNOSTIC_VALUE".into();
+        service.record_configuration_outcome(
+            "preview_restore",
+            Duration::from_millis(8),
+            Some(&error),
+        );
+        error.code = "PRIVATE_DIAGNOSTIC_VALUE/path".into();
+        service.record_configuration_outcome(
+            "preview_restore",
+            Duration::from_millis(9),
+            Some(&error),
+        );
+        service.record_configuration_outcome("PRIVATE_DIAGNOSTIC_VALUE", Duration::ZERO, None);
+        assert_eq!(service.store.snapshot().unwrap().revision, before);
+        let report = service.prepare_diagnostics().unwrap().text;
+        assert_eq!(
+            report
+                .lines()
+                .filter(|line| line.starts_with("  preview_restore:"))
+                .count(),
+            6
+        );
+        assert!(report.contains("configuration_conflict (8 ms)"));
+        assert!(report.contains("operation_failed (9 ms)"));
+        assert!(report.contains("Client versions:"));
+        assert!(!report.contains("PRIVATE_DIAGNOSTIC_VALUE"));
+        assert!(!report.contains("preview_restore: ok (1 ms)"));
+    }
+
     #[test]
     fn window_close_settings_support_background_running_and_legacy_defaults() {
         let (_dir, service, _vault, _record, _install) = setup();

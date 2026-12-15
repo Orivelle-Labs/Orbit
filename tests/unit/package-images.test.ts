@@ -148,22 +148,12 @@ async function composer(value: BootstrapView) {
   return { store, page };
 }
 
+// Funding is chosen by the server. Exercise opposite fallback preferences
+// and both identity formats here, plus active and expired orders in E2E.
 it.each([
-  ["active images without final identities", "active", false, undefined],
-  [
-    "active images with indexed identities",
-    "active",
-    false,
-    "indexed-finals-v1",
-  ],
+  ["active with indexed finals", "active", false, "indexed-finals-v1"],
   ["exhausted with continuation", "exhausted", true, undefined],
-  ["exhausted without continuation", "exhausted", false, undefined],
-  ["expired with continuation", "expired", true, undefined],
-  ["expired without continuation", "expired", false, undefined],
-  ["under review", "review", true, undefined],
-  ["sharing revoked", "unavailable", true, undefined],
-  ["model outside package", "model_unavailable", true, undefined],
-  ["unknown snapshot", "unknown", true, undefined],
+  ["sharing revoked", "unavailable", false, undefined],
 ] as const)(
   "submits %s for authoritative per-request funding and streaming admission",
   async (_label, state, fallback, identity) => {

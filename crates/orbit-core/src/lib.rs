@@ -33,6 +33,7 @@ mod service_session_packages;
 pub mod store;
 pub mod system;
 pub mod update_download;
+pub mod update_installation;
 pub mod update_recovery;
 pub mod updates;
 pub mod usage;

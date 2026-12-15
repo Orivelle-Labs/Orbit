@@ -513,6 +513,31 @@
   grid-template-columns: 1fr 1fr;
   gap: 15px;
 }
+.key-date-field {
+  position: relative;
+}
+.key-date-field > #key-expiry {
+  padding-right: 42px;
+}
+.key-date-trigger {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+}
+.key-date-field > .key-date-native {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 .key-form-limit {
   display: flex;
   flex-direction: column;
@@ -534,12 +559,6 @@
   align-items: center;
   gap: 8px;
   font-size: 11px;
-}
-.key-create-check input {
-  accent-color: var(--accent);
-  margin: 0;
-  width: 13px;
-  height: 13px;
 }
 .key-form .dialog-actions {
   margin-top: 3px;

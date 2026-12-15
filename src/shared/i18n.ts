@@ -259,6 +259,9 @@ const zh = {
   "keys.createHint": "可用于账户获准的模型，消费遵循账户余额、预算与密钥限额。",
   "keys.namePlaceholder": "例如：日常开发、图片创作",
   "keys.expiryHint": "留空则长期有效",
+  "keys.chooseExpiry": "选择有效期日期",
+  "keys.expiryInvalid":
+    "请输入有效日期（yyyy/mm/dd），新密钥的日期不能早于今天。",
   "keys.tierHint": "按模型支持情况执行",
   "keys.amountLimit": "金额限额",
   "keys.cumulative": "累计额度",
@@ -351,6 +354,9 @@ const zh = {
   "usage.to": "结束日期",
   "usage.apply": "应用",
   "usage.trend": "每日趋势",
+  "usage.average": "3 日移动平均",
+  "usage.spendAverage": "已记录费用的 3 日移动平均",
+  "usage.budgetUsed": "本月预算已用",
   "usage.requestMode": "请求量",
   "usage.spendMode": "费用",
   "usage.records": "调用记录",
@@ -495,6 +501,9 @@ const zh = {
   "access.codexConfigInvalid":
     "无法解析 Codex 配置。请检查 config.toml 的格式后重新接入。",
   "access.preparingPreview": "正在准备配置预览。",
+  "access.preparingDisconnect": "正在核对原配置…",
+  "access.disconnecting": "正在取消接入，请稍候…",
+  "access.connecting": "正在保存接入配置，请稍候…",
   "access.description":
     "为 Codex 和 Claude Desktop 接入 Orivelle，也可以切回各自的原配置。",
   "access.connection": "当前账户",
@@ -874,13 +883,9 @@ const zh = {
   "settings.backgroundHint":
     "收起后图片任务和 Claude 本地转发继续运行。点击菜单栏或系统托盘图标可重新打开 Orbit，也可从菜单中退出。",
   "settings.quit": "退出应用",
-  "settings.quitHint":
-    "真正退出与崩溃后不承诺继续生成，未确认的任务会保留待确认状态。",
   "settings.updates": "更新",
   "settings.currentVersion": "当前版本",
   "settings.autoCheck": "自动检查并下载更新",
-  "settings.autoCheckHint":
-    "启动时及每 2 小时检查新版本并在后台下载，安装前需要你的确认。",
   "settings.check": "检查更新",
   "settings.download": "下载并更新",
   "settings.cancelDownload": "取消下载",
@@ -900,7 +905,8 @@ const zh = {
   "settings.updateCheckFailed": "检查更新失败，请重试",
   "settings.downloadingUpdate": "正在下载更新…",
   "settings.installingUpdate": "正在安装更新…",
-  "settings.updateBlocked": "当前暂时无法安装更新，请稍后重试",
+  "settings.updateBlocked":
+    "仍有操作尚未结束，请等待任务或登录完成后重试；若持续出现，请从托盘完全退出 Orbit 后重新打开",
   "settings.updateConfigurationPending":
     "客户端配置尚未完成，请先在接入页面处理配置冲突，再安装更新",
   "settings.updateFailed": "更新失败，请重试",
@@ -1213,6 +1219,9 @@ const en: Record<keyof typeof zh, string> = {
     "Access models allowed for your account, subject to balance, budget and key limits.",
   "keys.namePlaceholder": "For example: daily work, image creation",
   "keys.expiryHint": "Leave empty for no expiry",
+  "keys.chooseExpiry": "Choose expiry date",
+  "keys.expiryInvalid":
+    "Enter a valid date (yyyy/mm/dd). A new key cannot expire before today.",
   "keys.tierHint": "Subject to model support",
   "keys.amountLimit": "Spending limit",
   "keys.cumulative": "Cumulative limit",
@@ -1317,6 +1326,9 @@ const en: Record<keyof typeof zh, string> = {
   "usage.to": "End date",
   "usage.apply": "Apply",
   "usage.trend": "Daily activity",
+  "usage.average": "3-day moving average",
+  "usage.spendAverage": "3-day average of recorded charges",
+  "usage.budgetUsed": "Monthly budget used",
   "usage.requestMode": "Requests",
   "usage.spendMode": "Cost",
   "usage.records": "Call history",
@@ -1482,6 +1494,9 @@ const en: Record<keyof typeof zh, string> = {
   "access.codexConfigInvalid":
     "Codex configuration could not be read. Check the format of config.toml and try again.",
   "access.preparingPreview": "Preparing the configuration preview…",
+  "access.preparingDisconnect": "Checking the original configuration…",
+  "access.disconnecting": "Disconnecting. Please wait…",
+  "access.connecting": "Saving the connection settings. Please wait…",
   "access.description":
     "Connect Codex and Claude Desktop to Orivelle or switch each tool back to its original configuration.",
   "access.connection": "Current account",
@@ -1904,13 +1919,9 @@ const en: Record<keyof typeof zh, string> = {
   "settings.backgroundHint":
     "Image tasks and local Claude forwarding continue while the window is hidden. Use the menu bar or system tray icon to open or quit Orbit.",
   "settings.quit": "Quit application",
-  "settings.quitHint":
-    "Generation is not guaranteed to continue after quitting or crashing. Unconfirmed tasks retain that status.",
   "settings.updates": "Updates",
   "settings.currentVersion": "Current version",
   "settings.autoCheck": "Automatically check for and download updates",
-  "settings.autoCheckHint":
-    "Check on startup and every 2 hours, and download new versions in the background. Installation requires your confirmation.",
   "settings.check": "Check updates",
   "settings.download": "Download and update",
   "settings.cancelDownload": "Cancel download",
@@ -1937,7 +1948,7 @@ const en: Record<keyof typeof zh, string> = {
   "settings.downloadingUpdate": "Downloading the update…",
   "settings.installingUpdate": "Installing the update…",
   "settings.updateBlocked":
-    "The update cannot be installed right now. Try again later.",
+    "An operation is still running. Wait for tasks or sign-in to finish and try again. If this continues, quit Orbit from the system tray and reopen it.",
   "settings.updateConfigurationPending":
     "Client configuration is unfinished. Resolve the configuration conflict on the Access page, then install the update.",
   "settings.updateFailed": "The update failed. Try again.",

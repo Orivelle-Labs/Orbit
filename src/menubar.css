@@ -436,6 +436,11 @@ html.menubar-window body {
   border-top: 1px solid var(--mb-line);
   padding: 13px 14px 14px;
 }
+.mb-footer .mb-icon-button .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 3.5;
+}
 .menubar-panel .mb-open {
   display: flex;
   flex: 1;

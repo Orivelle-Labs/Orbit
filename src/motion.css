@@ -1,0 +1,447 @@
+/* Keep the selected background behind the links in both navigation layouts. */
+.sidebar nav {
+  position: relative;
+  isolation: isolate;
+}
+.sidebar nav::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  width: var(--nav-width, 0);
+  height: var(--nav-height, 0);
+  transform: translate(var(--nav-x, 0), var(--nav-y, 0));
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.sidebar nav[style] .nav-active {
+  background: transparent;
+}
+@media (max-width: 760px) {
+  .sidebar nav::before {
+    border-radius: 6px 6px 0 0;
+  }
+}
+.brand-name {
+  font-size: 14px;
+  letter-spacing: -0.3px;
+}
+.account-placeholder {
+  display: block;
+  height: 12px;
+  width: min(70%, 118px);
+  border-radius: 6px;
+  background: var(--line);
+}
+.account-placeholder + .account-placeholder {
+  margin-top: 10px;
+  width: min(95%, 194px);
+}
+.badge .badge-check {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.4;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
+  }
+  .launching .brand {
+    opacity: 0;
+  }
+  .launching
+    .page-container
+    > :is(
+      .page-heading,
+      .field-hint,
+      .account-strip,
+      .client-list,
+      .home-footnote,
+      .image-entry
+    ) {
+    animation: orbit-enter 160ms 836ms var(--ease-out) backwards;
+  }
+  .launching .page-container > .account-strip {
+    animation-delay: 850ms;
+  }
+  .launching .page-container > .client-list {
+    animation-delay: 865ms;
+  }
+  .launching .page-container > :is(.home-footnote, .image-entry) {
+    animation-delay: 880ms;
+  }
+  .sidebar nav::before {
+    transition:
+      transform 200ms cubic-bezier(0.32, 0, 0.2, 1),
+      width 200ms var(--ease-out),
+      height 200ms var(--ease-out);
+  }
+  :is(
+    .nav-link,
+    .button,
+    .text-button,
+    .icon-button,
+    .image-entry,
+    .select-trigger,
+    .select-option,
+    .tab-trigger,
+    .usage-segment button,
+    .menubar-panel button,
+    .orbit-switch
+  ) {
+    transition:
+      color 150ms,
+      background-color 150ms,
+      border-color 150ms,
+      box-shadow 150ms,
+      scale 100ms var(--ease-out);
+  }
+  :is(
+      .button,
+      .text-button,
+      .icon-button,
+      .image-entry,
+      .select-trigger,
+      .tab-trigger,
+      .usage-segment button,
+      .menubar-panel button
+    ):not(:disabled):active {
+    scale: 0.97;
+  }
+  .image-entry > .icon {
+    transition: transform 0.18s var(--ease-out);
+  }
+  .image-entry:hover > .icon {
+    transform: translateX(4px);
+  }
+  .client-list,
+  .result-card,
+  .history-card,
+  .usage-panel {
+    transition:
+      box-shadow 180ms,
+      border-color 180ms;
+  }
+  @media (hover: hover) {
+    :is(.client-list, .result-card, .history-card, .usage-panel):hover {
+      border-color: color-mix(in srgb, var(--accent) 23%, var(--line));
+      box-shadow: 0 4px 14px rgb(20 45 33 / 0.055);
+    }
+  }
+  .orbit-switch::before {
+    transition: transform 180ms var(--ease-out);
+  }
+  .balance-inline strong,
+  .usage-stat strong,
+  .mb-money,
+  .client-row > .badge,
+  .toast-enter-active,
+  .mb-notice {
+    animation: orbit-enter 200ms var(--ease-out);
+  }
+  .toast-leave-active {
+    animation: orbit-enter 140ms ease-in reverse;
+    pointer-events: none;
+  }
+  .connection-dot.connected,
+  .client-row > .badge-success .badge-dot {
+    animation: orbit-pulse 560ms ease-out;
+  }
+  .badge-check path {
+    stroke-dasharray: 25;
+    animation: orbit-check 270ms var(--ease-out);
+  }
+  .dialog-overlay[data-state="open"] {
+    animation: orbit-fade 190ms ease-out;
+  }
+  .dialog-overlay[data-state="closed"] {
+    animation: orbit-dim-out 150ms ease-in forwards;
+  }
+  .dialog-content[data-state="open"] {
+    animation: orbit-dialog 220ms var(--ease-out);
+  }
+  .dialog-content[data-state="closed"] {
+    animation: orbit-dialog-out 150ms ease-in forwards;
+    pointer-events: none;
+  }
+  .select-content,
+  .key-menu {
+    transform-origin: var(--reka-select-content-transform-origin, top);
+    animation: orbit-select 160ms var(--ease-out);
+  }
+  .select-trigger .icon {
+    transition: rotate 160ms var(--ease-out);
+  }
+  .select-trigger[data-state="open"] .icon {
+    rotate: 180deg;
+  }
+  :root.changing-theme,
+  .changing-theme .sidebar nav::before,
+  .changing-theme
+    :is(
+      .app-shell,
+      .sidebar,
+      .topbar,
+      .nav-link,
+      .brand-mark,
+      .button,
+      .account-strip,
+      .account-avatar,
+      .client-list,
+      .client-row,
+      .image-entry,
+      .image-entry-art,
+      .muted,
+      .page-description,
+      .field-hint,
+      .settings-row,
+      .select-trigger,
+      input,
+      textarea,
+      .menubar-panel,
+      .mb-account,
+      .mb-section,
+      .mb-footer,
+      .mb-open
+    ) {
+    transition:
+      color 0.25s,
+      background-color 0.25s,
+      border-color 0.25s;
+  }
+  @keyframes orbit-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes orbit-fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes orbit-dialog {
+    from {
+      opacity: 0;
+      transform: translate(-50%, calc(-50% + 8px)) scale(0.96);
+    }
+  }
+  /* Reka Presence compares animation names when it decides to wait for exit. */
+  @keyframes orbit-dialog-out {
+    to {
+      opacity: 0;
+      transform: translate(-50%, calc(-50% + 5px)) scale(0.97);
+    }
+  }
+  @keyframes orbit-dim-out {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes orbit-select {
+    from {
+      opacity: 0;
+      scale: 0.985 0.94;
+    }
+  }
+  @keyframes orbit-check {
+    from {
+      stroke-dashoffset: 25;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes orbit-pulse {
+    from {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 38%, transparent);
+    }
+    to {
+      box-shadow: 0 0 0 9px transparent;
+    }
+  }
+}
+
+.usage-budget {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 2px 0 18px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.usage-meter {
+  flex: 1 1 80px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--line);
+  border-radius: 6px;
+}
+.usage-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.usage-average {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
+  margin-left: 8px;
+}
+.usage-average::before {
+  content: "";
+  display: inline-block;
+  width: 15px;
+  height: 2px;
+  vertical-align: middle;
+  margin-right: 6px;
+  background: var(--accent);
+}
+.image-drop-area.dragging,
+.input-images.dragging {
+  background-color: var(--accent-soft);
+  outline: 1px solid var(--accent);
+  border-radius: 8px;
+}
+.preview-layers {
+  display: grid;
+}
+.preview-layers img {
+  grid-area: 1/1;
+  align-self: center;
+}
+.menubar-panel.panel-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .usage-stat-grid {
+    transition: opacity 180ms;
+  }
+  .usage-column {
+    transform-origin: center bottom;
+    transform-box: fill-box;
+    animation: orbit-grow 0.55s var(--ease-out);
+    transition:
+      x 0.35s,
+      y 0.35s,
+      height 0.35s,
+      width 0.35s,
+      opacity 0.15s;
+  }
+  .usage-line {
+    stroke-dasharray: 1;
+    animation: orbit-line 0.68s 0.1s ease-in-out backwards;
+  }
+  .key-progress span,
+  .usage-meter span {
+    transform-origin: left;
+    animation: orbit-fill 0.52s var(--ease-out);
+    transition: width 0.32s var(--ease-out);
+  }
+  @keyframes orbit-grow {
+    from {
+      transform: scaleY(0);
+    }
+  }
+  @keyframes orbit-fill {
+    from {
+      transform: scaleX(0);
+    }
+  }
+  @keyframes orbit-line {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  .image-drop-area,
+  .input-images {
+    transition:
+      background-color 0.16s,
+      outline-color 0.16s;
+  }
+  .input-images li {
+    animation: orbit-thumb 0.2s var(--ease-out);
+  }
+  .task-waiting.generating {
+    overflow: hidden;
+    position: relative;
+    isolation: isolate;
+  }
+  .task-waiting.generating::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.55;
+    background: linear-gradient(
+      110deg,
+      transparent 12%,
+      var(--accent-soft),
+      transparent 88%
+    );
+    animation: orbit-shine 2.5s ease-in-out infinite;
+  }
+  .result-loaded {
+    animation: orbit-resolve 0.38s var(--ease-out);
+  }
+  .stream-frame-enter-active {
+    animation: orbit-fade 0.26s ease-out;
+  }
+  .stream-frame-leave-active {
+    animation: orbit-fade 0.26s ease-in reverse;
+  }
+  .dialog-content.image-zoom-dialog[data-state] {
+    animation: none;
+  }
+  @keyframes orbit-thumb {
+    from {
+      opacity: 0;
+      transform: scale(0.95);
+    }
+  }
+  @keyframes orbit-resolve {
+    from {
+      opacity: 0.25;
+      filter: blur(5px);
+    }
+  }
+  @keyframes orbit-shine {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  .menubar-panel {
+    transform-origin: var(--menubar-arrow, 70%) 0;
+    transition:
+      opacity 0.18s,
+      transform 0.21s var(--ease-out);
+  }
+  .windows-tray-window .menubar-panel {
+    transform-origin: var(--menubar-arrow, 70%) 100%;
+  }
+  .menubar-panel.panel-hidden {
+    transition-duration: 0.11s;
+    transform: translateY(-6px) scale(0.97);
+  }
+  .windows-tray-window .menubar-panel.panel-hidden {
+    transform: translateY(6px) scale(0.97);
+  }
+  .mb-task-art.task-completed {
+    animation: orbit-pulse 0.6s ease-out;
+  }
+}

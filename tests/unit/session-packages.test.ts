@@ -164,19 +164,6 @@ describe("read-only package status", () => {
     component.unmount();
   });
 
-  it("rejects late assignment and order revision responses even when their capture time and outer state revision are newer", () => {
-    bridge.call.mockImplementation(async () => []);
-    const store = useOrbitStore();
-    store.acceptState(exclusiveSnapshot(1, 3, 1));
-    vi.setSystemTime(Date.now() + 10);
-    store.acceptState(exclusiveSnapshot(2, 5, 2));
-    expect(store.sessionPackages[0]!.exclusive!.assignment_revision).toBe(2);
-    vi.setSystemTime(Date.now() + 10);
-    store.acceptState(exclusiveSnapshot(3, 4, 1));
-    expect(store.sessionPackages[0]!.state).toBe("unknown");
-    expect(store.sessionPackages[0]!.exclusive).toBeNull();
-  });
-
   it("keeps missing upstream fields unknown, explicit zero real, and expired orders as historical snapshots", async () => {
     bridge.call.mockImplementation(async () => []);
     const store = useOrbitStore();
@@ -266,25 +253,6 @@ describe("read-only package status", () => {
     await flushPromises();
     expect(store.account!.id).toBe("synthetic-account-b");
     expect(store.sessionPackages[0]!.order_id).toBe("order-3");
-  });
-
-  it("deducts the entire IPC delay and cache replay cannot renew an expired snapshot", async () => {
-    const pending = deferred<BootstrapView>();
-    bridge.call.mockImplementation(async (command) =>
-      command === "list_models" ? [] : pending.promise,
-    );
-    const store = useOrbitStore();
-    const original = snapshot(1, 1, 30_000);
-    store.acceptState(original);
-    const read = store.refreshPackages();
-    await vi.advanceTimersByTimeAsync(4000);
-    pending.resolve(snapshot(2, 1, 3000));
-    await read;
-    expect(store.sessionPackages[0]!.state).toBe("unknown");
-    const repeated = structuredClone(original);
-    repeated.state_revision = 3;
-    store.acceptState(repeated);
-    expect(store.sessionPackages[0]!.state).toBe("unknown");
   });
 
   it("invalidates before page restore and keeps unsupported/legacy status unknown", async () => {

@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn monthly_spending_is_not_derived_from_available_budget_or_legacy_caches() {
+    let (_dir, _service, _vault, record, _) = setup();
+    let mut wire = golden()["bootstrap_reply"]["data"].clone();
+    wire["account"]["kind"] = json!("member");
+    wire["budget"] = json!({
+        "mode": "finite", "currency": "USD", "monthly_limit": "100.00",
+        "monthly_spent": "13.50", "monthly_reserved": "2.00",
+        "monthly_remaining": "84.50", "lifetime_remaining": "5.00", "remaining": "5.00"
+    });
+    let cache = map_account_cache(&wire, &record).unwrap();
+    let budget = cache.account.budget.as_ref().unwrap();
+    assert_eq!(budget.available.amount.as_deref(), Some("5.00"));
+    assert_eq!(budget.monthly_spent.as_deref(), Some("13.50"));
+    let mut legacy = serde_json::to_value(cache).unwrap();
+    legacy["account"]["budget"]
+        .as_object_mut()
+        .unwrap()
+        .remove("monthly_spent");
+    let old: AccountCache = serde_json::from_value(legacy).unwrap();
+    let budget = old.account.budget.unwrap();
+    assert_eq!(budget.available.amount.as_deref(), Some("5.00"));
+    assert!(budget.monthly_spent.is_none());
+}
+
+#[test]
 fn image_models_with_stale_text_categories_are_excluded_from_conversation_catalogs() {
     let f = policy_fixture(ClientKind::Codex);
     let mut cache = f.service.account_cache(&f.record).unwrap();

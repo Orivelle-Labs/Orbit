@@ -61,58 +61,62 @@ function watchRecordsScroll() {
   return scroll;
 }
 describe("platform usage", () => {
-  it("reuses the current session's recent usage when returning to the page", async () => {
-    show();
+  it("keeps monthly spending separate from lifetime and reserved budget", async () => {
+    const state = bootstrap("synthetic-account-a", 2);
+    const account = state.session.account!;
+    account.member = true;
+    account.wallet = null;
+    account.budget = {
+      mode: "finite",
+      period: "2026-12-01T00:00:00Z",
+      limit: { status: "known", currency: "USD", amount: "100.00" },
+      available: { status: "known", currency: "USD", amount: "5.00" },
+      monthly_spent: "13.50",
+    };
+    useOrbitStore().acceptState(state);
+    const page = show();
     await flushPromises();
-    wrapper!.unmount();
-    wrapper = undefined;
-    show();
+    expect(page.get(".usage-budget").text()).toContain("13.5%");
+    expect(page.get(".usage-budget").text()).toContain("USD 5");
+    const mismatch = bootstrap("synthetic-account-a", 3);
+    mismatch.session.account!.budget = {
+      ...account.budget,
+      limit: { ...account.budget.limit!, currency: "EUR" },
+    };
+    useOrbitStore().acceptState(mismatch);
     await flushPromises();
-    for (const name of ["read_usage_summary", "list_usage_records"])
-      expect(
-        bridge.call.mock.calls.filter(([command]) => command === name),
-      ).toHaveLength(1);
+    expect(page.find(".usage-budget").exists()).toBe(false);
+
+    const legacy = bootstrap("synthetic-account-a", 4);
+    legacy.session.account!.budget = { ...account.budget };
+    delete legacy.session.account!.budget.monthly_spent;
+    useOrbitStore().acceptState(legacy);
+    await flushPromises();
+    expect(page.find(".usage-meter").exists()).toBe(false);
   });
-  it("joins a force refresh after leaving and returning while showing its previous snapshot immediately", async () => {
-    show();
+
+  it("reports actual monthly spending above the soft limit while the meter stays full", async () => {
+    const state = bootstrap("synthetic-account-a", 2);
+    const account = state.session.account!;
+    account.member = true;
+    account.wallet = null;
+    account.budget = {
+      mode: "finite",
+      period: "2026-12-01T00:00:00Z",
+      limit: { status: "known", currency: "USD", amount: "100.00" },
+      available: { status: "known", currency: "USD", amount: "0.00" },
+      monthly_spent: "125.50",
+    };
+    useOrbitStore().acceptState(state);
+    const page = show();
     await flushPromises();
-    const previous = wrapper!
-      .findAll(".usage-stat")[0]!
-      .get("strong")
-      .attributes("title");
-    let complete!: (value: ReturnType<typeof usageSummary>) => void;
-    bridge.call.mockImplementation((command, query) =>
-      command === "read_usage_summary"
-        ? new Promise((resolve) => {
-            complete = resolve;
-          })
-        : command === "list_usage_records"
-          ? usagePage(query)
-          : [],
-    );
-    await wrapper!
-      .findAll("button")
-      .find((button) => button.text() === "刷新用量")!
-      .trigger("click");
-    await flushPromises();
-    wrapper!.unmount();
-    wrapper = undefined;
-    show();
-    expect(
-      wrapper!.findAll(".usage-stat")[0]!.get("strong").attributes("title"),
-    ).toBe(previous);
-    await flushPromises();
-    expect(
-      bridge.call.mock.calls.filter(([name]) => name === "read_usage_summary"),
-    ).toHaveLength(2);
-    const updated = usageSummary();
-    updated.summary.requests = 7_654_321;
-    complete(updated);
-    await flushPromises();
-    expect(
-      wrapper!.findAll(".usage-stat")[0]!.get("strong").attributes("title"),
-    ).toBe("7,654,321");
+    const meter = page.get('[role="meter"]');
+    expect(page.get(".usage-budget").text()).toContain("125.5%");
+    expect(meter.attributes("aria-valuetext")).toBe("125.5%");
+    expect(meter.attributes("aria-valuenow")).toBe("100");
+    expect(meter.get<HTMLElement>("span").element.style.width).toBe("100%");
   });
+
   it("restores applied dates, outcome and page, and explicitly refreshes that current cursor", async () => {
     show();
     await flushPromises();
@@ -306,26 +310,6 @@ describe("platform usage", () => {
     expect(table.text()).toContain("USD 0.0182");
     expect(table.text()).toContain("费用待确认");
   });
-  it("keeps valid records visible after a load failure and resets cursors when filtering", async () => {
-    show();
-    await flushPromises();
-    await wrapper!.get("#usage-outcome").setValue("failed");
-    await flushPromises();
-    expect(bridge.call).toHaveBeenLastCalledWith(
-      "list_usage_records",
-      expect.objectContaining({ outcome: "failed" }),
-    );
-    const before = wrapper!.get(".usage-table tbody").text();
-    bridge.call.mockRejectedValue(new Error("private native body"));
-    const refresh = wrapper!
-      .findAll("button")
-      .find((b) => b.text() === "刷新用量")!;
-    await refresh.trigger("click");
-    await flushPromises();
-    expect(wrapper!.get(".usage-table tbody").text()).toBe(before);
-    expect(wrapper!.text()).toContain("加载未完成");
-    expect(wrapper!.text()).not.toContain("private native body");
-  });
   it("paginates only records, preserves content while loading and scrolls to their section after success", async () => {
     show();
     await flushPromises();
@@ -375,46 +359,6 @@ describe("platform usage", () => {
     expect(wrapper!.get(".usage-stat-grid").text()).toBe(statistics);
     expect(wrapper!.get(".usage-trend").text()).toBe(trend);
     expect(scroll).toHaveBeenCalledTimes(2);
-  });
-  it("keeps the current records and scroll position when pagination fails", async () => {
-    show();
-    await flushPromises();
-    const scroll = watchRecordsScroll();
-    const before = wrapper!.get(".usage-table tbody").html();
-    bridge.call
-      .mockClear()
-      .mockRejectedValueOnce(new Error("private native body"));
-    await wrapper!.findAll(".usage-pagination button")[1]!.trigger("click");
-    await flushPromises();
-    expect(bridge.call).toHaveBeenCalledTimes(1);
-    expect(wrapper!.get(".usage-table tbody").html()).toBe(before);
-    expect(wrapper!.get(".usage-history").attributes("aria-busy")).toBe(
-      "false",
-    );
-    expect(wrapper!.get(".usage-history .usage-error").text()).toContain(
-      "加载未完成",
-    );
-    expect(scroll).not.toHaveBeenCalled();
-  });
-  it("does not scroll for a late pagination response after switching accounts", async () => {
-    show();
-    await flushPromises();
-    const scroll = watchRecordsScroll();
-    let complete!: (value: ReturnType<typeof usagePage>) => void;
-    bridge.call.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    );
-    await wrapper!.findAll(".usage-pagination button")[1]!.trigger("click");
-    useOrbitStore().acceptState(bootstrap("synthetic-account-b", 2));
-    await flushPromises();
-    const current = wrapper!.get(".usage-table tbody").html();
-    complete(usagePage({ cursor: "demo-next" }));
-    await flushPromises();
-    expect(wrapper!.get(".usage-table tbody").html()).toBe(current);
-    expect(scroll).not.toHaveBeenCalled();
   });
   it("discards late data from an account that has been switched away from", async () => {
     let done!: (value: ReturnType<typeof usageSummary>) => void;

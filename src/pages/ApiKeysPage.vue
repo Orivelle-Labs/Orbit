@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vRefresh } from "../shared/motion";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
@@ -157,6 +158,41 @@ const initialForm = () => ({
   use: true,
 });
 const form = ref(initialForm());
+const expiryInput = ref<HTMLInputElement>();
+const expiryPicker = ref<HTMLInputElement>();
+const expiryText = computed({
+  get: () => form.value.expires.replaceAll("-", "/"),
+  set: (value: string) => {
+    form.value.expires = value.replaceAll("/", "-");
+  },
+});
+const expiryMinimum = computed(() =>
+  !editingKey.value && editorOpen.value ? localDate(new Date()) : undefined,
+);
+const expiryValid = computed(() => {
+  const value = form.value.expires;
+  if (!value) return true;
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) || value.startsWith("0000"))
+    return false;
+  const parsed = new Date(value + "T00:00:00Z");
+  return (
+    Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value &&
+    (!expiryMinimum.value || value >= expiryMinimum.value)
+  );
+});
+watch([expiryInput, expiryValid, locale], () => {
+  expiryInput.value?.setCustomValidity(
+    expiryValid.value ? "" : t("keys.expiryInvalid"),
+  );
+});
+function chooseExpiry() {
+  try {
+    expiryPicker.value?.showPicker();
+  } catch {
+    expiryInput.value?.focus();
+  }
+}
 const confirmOpen = ref(false);
 const pending = ref<{ action: Action; key: ApiKey } | null>(null);
 const pendingKey = computed(() => pending.value?.key);
@@ -269,7 +305,7 @@ function edit(key?: ApiKey) {
   editorOpen.value = true;
 }
 async function save() {
-  if (readOnly.value || !form.value.name.trim()) return;
+  if (readOnly.value || !form.value.name.trim() || !expiryValid.value) return;
   let expires: string | null = null;
   if (form.value.expires)
     expires =
@@ -590,7 +626,11 @@ onUnmounted(() => {
           {{ t("keys.mine")
           }}<span class="key-count">{{ api.page?.total ?? 0 }}</span>
         </h2>
-        <button class="text-button key-refresh" @click="api.load">
+        <button
+          v-refresh="api.loading"
+          class="text-button key-refresh"
+          @click="api.load"
+        >
           <OrbitIcon name="refresh" :size="14" />{{ t("keys.refresh") }}
         </button>
       </div>
@@ -1029,13 +1069,37 @@ onUnmounted(() => {
         <div class="field">
           <label class="field-label" for="key-expiry">{{
             t("keys.expiry")
-          }}</label
-          ><input
-            id="key-expiry"
-            v-model="form.expires"
-            type="date"
-            :min="editingKey ? undefined : localDate(new Date())"
-          />
+          }}</label>
+          <div class="key-date-field">
+            <input
+              id="key-expiry"
+              ref="expiryInput"
+              v-model="expiryText"
+              type="text"
+              placeholder="yyyy/mm/dd"
+              pattern="[0-9]{4}/[0-9]{2}/[0-9]{2}"
+              maxlength="10"
+              autocomplete="off"
+              :aria-invalid="!expiryValid || undefined"
+            />
+            <button
+              type="button"
+              class="icon-button key-date-trigger"
+              :aria-label="t('keys.chooseExpiry')"
+              @click="chooseExpiry"
+            >
+              <OrbitIcon name="calendar" :size="16" />
+            </button>
+            <input
+              ref="expiryPicker"
+              v-model="form.expires"
+              class="key-date-native"
+              type="date"
+              :min="expiryMinimum"
+              tabindex="-1"
+              aria-hidden="true"
+            />
+          </div>
           <p class="field-hint">{{ t("keys.expiryHint") }}</p>
         </div>
         <div class="field">
@@ -1100,9 +1164,11 @@ onUnmounted(() => {
         </p>
       </div>
       <label v-if="!editingId" class="key-create-check"
-        ><input v-model="form.use" type="checkbox" /><span>{{
-          t("keys.selectAfterCreate")
-        }}</span></label
+        ><input
+          v-model="form.use"
+          class="orbit-switch"
+          type="checkbox"
+        /><span>{{ t("keys.selectAfterCreate") }}</span></label
       >
       <div class="dialog-actions">
         <button

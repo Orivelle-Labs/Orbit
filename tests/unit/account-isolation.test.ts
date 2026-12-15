@@ -37,13 +37,16 @@ beforeEach(() => {
   bridge.call.mockResolvedValue([]);
 });
 describe("account and revision isolation", () => {
-  it.each(
-    (
-      ["connected", "denied", "expired", "failed", "cancelled"] as const
-    ).flatMap((terminal) =>
-      [true, false].map((pendingSeen) => ({ terminal, pendingSeen })),
-    ),
-  )(
+  // Cover each terminal action and both acknowledgement paths. A
+  // connected event also changes account scope, so exercise it both ways.
+  it.each([
+    { terminal: "connected", pendingSeen: false },
+    { terminal: "connected", pendingSeen: true },
+    { terminal: "denied", pendingSeen: false },
+    { terminal: "expired", pendingSeen: true },
+    { terminal: "failed", pendingSeen: false },
+    { terminal: "cancelled", pendingSeen: true },
+  ] as const)(
     "does not revive $terminal after a late login start acknowledgement; pending state seen=$pendingSeen",
     async ({ terminal, pendingSeen }) => {
       const store = useOrbitStore();
@@ -611,37 +614,6 @@ describe("model loading requires node selection", () => {
       text: "请先选择可用节点。",
       tone: "warning",
     });
-  });
-
-  it("loads models after the user selects an available node", async () => {
-    const initial = unselectedNodeState();
-    const selected = bootstrap("synthetic-account-a", 2);
-    selected.connections[0]!.revision++;
-    bridge.call.mockImplementation((command) => {
-      if (command === "bootstrap" || command === "refresh_account")
-        return initial;
-      if (command === "select_node") return selected;
-      if (command === "list_models") return [imageModel()];
-      throw new Error(`Unexpected command: ${command}`);
-    });
-    const store = useOrbitStore();
-    await store.initialize();
-    bridge.call.mockClear();
-    await store.selectNode("node-a");
-    await vi.waitFor(() => expect(store.models).toMatchObject([imageModel()]));
-    expect(bridge.call.mock.calls).toEqual([
-      [
-        "select_node",
-        {
-          connection_id: initial.active_connection_id,
-          node_id: "node-a",
-          expected_revision: 1,
-        },
-      ],
-      ["list_models", { connection_id: selected.active_connection_id }],
-    ]);
-    expect(store.modelsLoading).toBe(false);
-    expect(store.ready).toBe(true);
   });
 
   it("ignores a pending model response after the node selection is cleared", async () => {

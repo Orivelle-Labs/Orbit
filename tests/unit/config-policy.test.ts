@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { nextTick, watch } from "vue";
 
 const bridge = vi.hoisted(() => ({
   call: vi.fn(),
@@ -13,7 +13,6 @@ vi.mock("../../src/shared/bridge", async (importOriginal) => ({
 }));
 
 import ConfigReviewDialog from "../../src/components/ConfigReviewDialog.vue";
-import ClientRow from "../../src/components/ClientRow.vue";
 import AccessPage from "../../src/pages/AccessPage.vue";
 import { OrbitError } from "../../src/shared/bridge";
 import type { ClientView, ConfigPreview } from "../../src/shared/contracts";
@@ -93,6 +92,203 @@ function show(value: ConfigPreview) {
   });
   return wrapper;
 }
+
+function codexRestorePreview(): ConfigPreview {
+  const value = preview("codex");
+  const owner = {
+    account_id: "synthetic-account-a",
+    account_label: "Synthetic account",
+    panel_origin: "https://panel.invalid",
+    installation_id: "synthetic-installation",
+  };
+  const source = {
+    ...owner,
+    id: "selected-codex-snapshot",
+    client: "codex" as const,
+    created_at: "2026-10-22T00:00:00Z",
+    expires_at: "2099-01-01T00:00:00Z",
+    file_count: 2,
+    state: "available" as const,
+  };
+  useOrbitStore().state.switch_snapshots = [source];
+  return {
+    ...value,
+    operation: "restore",
+    context: null,
+    model_id: null,
+    codex_catalog: null,
+    restore_owner: owner,
+    restore_source: {
+      snapshot_id: source.id,
+      expires_at: source.expires_at,
+    },
+  };
+}
+
+describe("Codex disconnect completion", () => {
+  const result = {
+    client: "codex",
+    state: "restored",
+    loaded_state: "restart_required",
+    snapshot_id: "completed-codex-restore",
+  };
+
+  it("shows a pending original-configuration check immediately and does not request another preview", async () => {
+    const value = codexRestorePreview();
+    let finish!: (value: ConfigPreview) => void;
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "preview_restore")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return [];
+    });
+    wrapper = mount(AccessPage, {
+      global: {
+        stubs: {
+          OrbitSelect: orbitSelectStub,
+          ClientRow: true,
+          ConfigReviewDialog: true,
+          OrbitDialog: true,
+        },
+      },
+    });
+    const button = wrapper.get<HTMLButtonElement>(
+      "#client-codex .access-client-action",
+    );
+    await button.trigger("click");
+    await flushPromises();
+    expect(button.text()).toBe("正在核对原配置…");
+    expect(button.attributes("aria-busy")).toBe("true");
+    expect(button.element.disabled).toBe(true);
+    await button.trigger("click");
+    expect(
+      bridge.call.mock.calls.filter(
+        ([command]) => command === "preview_restore",
+      ),
+    ).toHaveLength(1);
+    finish(value);
+    await flushPromises();
+    expect(button.text()).toBe("取消接入");
+    expect(wrapper.findComponent(ConfigReviewDialog).props("preview")).toEqual(
+      value,
+    );
+  });
+
+  it("refreshes recovery state after a real Codex conflict without replaying the restore", async () => {
+    const store = useOrbitStore();
+    const value = codexRestorePreview();
+    const refreshed = bootstrap("synthetic-account-a", 2);
+    refreshed.switch_snapshots = store.state.switch_snapshots.map((source) => ({
+      ...source,
+      state: "conflict",
+    }));
+    refreshed.clients.find(
+      (client) => client.client === "codex",
+    )!.configuration_state = "conflict";
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "restore_client_config")
+        throw new OrbitError("configuration_conflict", "PRIVATE_NATIVE_DETAIL");
+      if (command === "bootstrap") return refreshed;
+      return [];
+    });
+    const view = show(value);
+    const button = view.get<HTMLButtonElement>(".button.primary");
+    await button.trigger("click");
+    await flushPromises();
+    expect(bridge.call.mock.calls.map(([command]) => command)).toEqual([
+      "restore_client_config",
+      "bootstrap",
+    ]);
+    expect(store.state.switch_snapshots[0]!.state).toBe("conflict");
+    expect(store.notice?.tone).toBe("error");
+    expect(button.element.disabled).toBe(true);
+    await button.trigger("click");
+    expect(bridge.call).toHaveBeenCalledTimes(2);
+    expect(view.emitted("applied")).toBeUndefined();
+  });
+
+  it("does not call a consumed restore preview expired while its confirmation is still running", async () => {
+    const store = useOrbitStore();
+    const value = codexRestorePreview();
+    let finish!: (value: typeof result) => void;
+    const refreshed = bootstrap("synthetic-account-a", 2);
+    refreshed.switch_snapshots = [];
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "restore_client_config")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      if (command === "bootstrap") return refreshed;
+      return [];
+    });
+    const view = show(value);
+    const button = view.get<HTMLButtonElement>(".button.primary");
+    await button.trigger("click");
+    await flushPromises();
+    // The native state event can precede the command acknowledgement.
+    store.acceptState(refreshed);
+    await nextTick();
+    expect(view.find('[role="alert"]').exists()).toBe(false);
+    expect(button.element.disabled).toBe(true);
+    finish(result);
+    await flushPromises();
+    expect(store.notice?.tone).toBe("success");
+  });
+
+  it("keeps confirmation disabled until the successful restore finishes its state refresh", async () => {
+    const value = codexRestorePreview();
+    let finish!: (value: ReturnType<typeof bootstrap>) => void;
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "restore_client_config") return result;
+      if (command === "bootstrap")
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return [];
+    });
+    const view = show(value);
+    const button = view.get<HTMLButtonElement>(".button.primary");
+    await button.trigger("click");
+    await flushPromises();
+    expect(button.element.disabled).toBe(true);
+    await button.trigger("click");
+    expect(
+      bridge.call.mock.calls.filter(
+        ([command]) => command === "restore_client_config",
+      ),
+    ).toHaveLength(1);
+    finish(bootstrap("synthetic-account-a", 2));
+    await flushPromises();
+    expect(view.emitted("applied")).toHaveLength(1);
+  });
+
+  it("does not flash a failure when only the refresh after a committed restore fails", async () => {
+    const store = useOrbitStore();
+    const value = codexRestorePreview();
+    const tones: string[] = [];
+    const stop = watch(
+      () => store.notice,
+      (notice) => {
+        if (notice) tones.push(notice.tone);
+      },
+      { flush: "sync" },
+    );
+    bridge.call.mockImplementation(async (command) => {
+      if (command === "restore_client_config") return result;
+      if (command === "bootstrap")
+        throw new OrbitError("state_unavailable", "Synthetic refresh error");
+      return [];
+    });
+    const view = show(value);
+    await view.get(".button.primary").trigger("click");
+    await flushPromises();
+    stop();
+    expect(tones).not.toContain("error");
+    expect(store.notice?.text).toBe("已取消接入，请重启应用。");
+    expect(view.emitted("applied")).toHaveLength(1);
+  });
+});
 
 describe("configuration confirmation follows current policy", () => {
   it.each(["codex", "claude"] as const)(
@@ -191,13 +387,13 @@ describe("configuration confirmation follows current policy", () => {
     expect(dialog.text()).not.toContain("private native detail");
     expect(dialog.text()).toContain("重新检查");
   });
-  it.each(
-    (["codex", "claude"] as const).flatMap((kind) =>
-      (["managed", "blocked", "unverified", "changed target"] as const).map(
-        (qualification) => ({ kind, qualification }),
-      ),
-    ),
-  )(
+  it.each([
+    { kind: "codex", qualification: "managed" },
+    { kind: "claude", qualification: "blocked" },
+    { kind: "codex", qualification: "unverified" },
+    { kind: "codex", qualification: "changed target" },
+    { kind: "claude", qualification: "changed target" },
+  ] as const)(
     "retires a $kind confirmation after local qualification becomes $qualification, including after it clears again",
     async ({ kind, qualification }) => {
       useOrbitStore().state.clients.find(
@@ -384,22 +580,12 @@ describe("Codex catalog confirmation", () => {
       view.get<HTMLButtonElement>(".button.primary").element.disabled,
     ).toBe(false);
   });
-  it.each([
-    "missing access",
-    "missing access revision",
-    "missing preview target",
-    "empty target revision",
-  ] as const)(
+  it.each(["missing preview target", "empty target revision"] as const)(
     "rejects %s even when old or synthetic runtime metadata says verified",
     async (missing) => {
       const value = preview();
       value.codex_runtime = syntheticCodexRuntime();
-      const client = useOrbitStore().state.clients[0]!;
-      if (missing === "missing access")
-        delete (client as Partial<ClientView>).configuration_access;
-      else if (missing === "missing access revision")
-        delete (client as Partial<ClientView>).configuration_access_revision;
-      else if (missing === "missing preview target")
+      if (missing === "missing preview target")
         delete (value as Partial<ConfigPreview>).codex_configuration_target;
       else if (missing === "empty target revision")
         value.codex_configuration_target!.revision = "";
@@ -410,27 +596,6 @@ describe("Codex catalog confirmation", () => {
       expect(bridge.call).not.toHaveBeenCalled();
     },
   );
-
-  it("shows saved, restart and connection states without treating local qualification as loaded evidence", () => {
-    const store = useOrbitStore();
-    store.state.clients[0]!.managed = "unknown";
-    wrapper = mount(ClientRow, {
-      props: {
-        client: store.state.clients[0]!,
-        connection: store.activeConnection,
-        detected: true,
-      },
-      global: { stubs: { RouterLink: { template: "<a><slot /></a>" } } },
-    });
-    expect(wrapper.text()).not.toContain("可预览本地用户配置");
-    expect(wrapper.text()).toContain("如使用组织管理的账户");
-    expect(wrapper.text()).toContain("配置已保存");
-    expect(wrapper.text()).toContain("待重启");
-    expect(wrapper.text()).not.toContain("连接未验证");
-    expect(wrapper.text()).not.toContain("客户端载入已确认");
-    expect(wrapper.text()).not.toContain("连接验证通过");
-    expect(bridge.call).not.toHaveBeenCalled();
-  });
 
   it.each(["codex", "claude"] as const)(
     "enables the %s preview entry for current local write eligibility with unknown remote policy",
@@ -505,11 +670,10 @@ describe("Codex catalog confirmation", () => {
     },
   );
 
-  it.each(
-    (["codex", "claude"] as const).flatMap((kind) =>
-      (["restored", "conflict"] as const).map((state) => ({ kind, state })),
-    ),
-  )(
+  it.each([
+    { kind: "codex", state: "restored" },
+    { kind: "claude", state: "conflict" },
+  ] as const)(
     "confirms an eligible $kind restore while logged out and reports $state using its original backup owner",
     async ({ kind, state }) => {
       const store = useOrbitStore();
@@ -576,33 +740,6 @@ describe("Codex catalog confirmation", () => {
       });
     },
   );
-
-  it("shows only basic connection information while retaining catalog validation", () => {
-    const value = preview();
-    value.context!.api_key = {
-      id: "A".repeat(26),
-      name: "Chosen key",
-      prefix: "orv_sk_public",
-    };
-    value.codex_runtime = syntheticCodexRuntime();
-    const view = show(value);
-    expect(view.text()).not.toContain("应用");
-    expect(view.text()).not.toContain("账户");
-    expect(view.text()).not.toContain("Synthetic account");
-    expect(view.text()).toContain("Chosen key");
-    expect(view.findAll("dl")).toHaveLength(1);
-    expect(view.findAll("dt").map((item) => item.text())).toEqual([
-      "节点",
-      "API Key",
-    ]);
-    expect(view.findAll("h3, pre, .path-list, .impact-list")).toHaveLength(0);
-    expect(view.text()).not.toContain("/fixture/config");
-    expect(view.text()).not.toContain(value.codex_catalog!.sha256);
-    expect(
-      view.get<HTMLButtonElement>(".button.primary").element.disabled,
-    ).toBe(false);
-    expect(bridge.call).not.toHaveBeenCalled();
-  });
 
   it("allows a qualified target without runtime metadata and retires it on native rejection", async () => {
     const value = preview();

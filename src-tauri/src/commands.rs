@@ -406,12 +406,33 @@ pub async fn preview_client_config(
     native: State<'_, Native>,
     request: Preview,
 ) -> Result<ConfigPreview> {
-    native.service.preview_switch_config(
-        &request.connection_id,
-        request.expected_revision,
-        request.client,
-        request.claude_mapping.as_ref(),
+    configuration_work(
+        native.service.clone(),
+        "preview_client_config",
+        move |service| {
+            service.preview_switch_config(
+                &request.connection_id,
+                request.expected_revision,
+                request.client,
+                request.claude_mapping.as_ref(),
+            )
+        },
     )
+    .await
+}
+
+async fn configuration_work<T: Send + 'static>(
+    service: Arc<Service>,
+    operation: &'static str,
+    work: impl FnOnce(Arc<Service>) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let observer = service.clone();
+    let started = std::time::Instant::now();
+    let result = tauri::async_runtime::spawn_blocking(move || work(service))
+        .await
+        .unwrap_or_else(|_| Err(fail("state_unavailable")));
+    observer.record_configuration_outcome(operation, started.elapsed(), result.as_ref().err());
+    result
 }
 #[tauri::command]
 pub fn discard_config_preview(native: State<'_, Native>, request: PreviewId) -> Result<()> {
@@ -422,10 +443,16 @@ pub async fn apply_client_config(
     native: State<'_, Native>,
     request: Confirmation,
 ) -> Result<ConfigResult> {
-    native
-        .service
-        .apply_client_config_refreshed(&request.preview_id, request.confirmed)
-        .await
+    configuration_work(
+        native.service.clone(),
+        "apply_client_config",
+        move |service| {
+            tauri::async_runtime::block_on(
+                service.apply_client_config_refreshed(&request.preview_id, request.confirmed),
+            )
+        },
+    )
+    .await
 }
 #[tauri::command]
 pub async fn export_claude_import(
@@ -462,24 +489,22 @@ pub async fn preview_restore(
     native: State<'_, Native>,
     request: SwitchSnapshotRequest,
 ) -> Result<ConfigPreview> {
-    let service = native.service.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    configuration_work(native.service.clone(), "preview_restore", move |service| {
         service.preview_restore_with_coordination(&request.snapshot_id, request.coordination)
     })
     .await
-    .map_err(|_| fail("state_unavailable"))?
 }
 #[tauri::command]
 pub async fn restore_client_config(
     native: State<'_, Native>,
     request: Confirmation,
 ) -> Result<ConfigResult> {
-    let service = native.service.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        service.apply_client_config(&request.preview_id, request.confirmed, true)
-    })
+    configuration_work(
+        native.service.clone(),
+        "restore_client_config",
+        move |service| service.apply_client_config(&request.preview_id, request.confirmed, true),
+    )
     .await
-    .map_err(|_| fail("state_unavailable"))?
 }
 #[tauri::command]
 pub async fn select_image_inputs(
@@ -775,8 +800,9 @@ pub async fn install_update(
     if native.service.paths.isolated {
         return Err(fail("integration_authorization_required"));
     }
-    let _maintenance = native.service.begin_maintenance()?;
-    let _lock = updates::exclusive_helper_lock(&native.service.store.root)?;
+    let _installation =
+        orbit_core::update_installation::begin(&native.service, std::time::Duration::from_secs(15))
+            .await?;
     let artifact = updates::verified_local_candidate(&native.service.store, &request.version)?;
     install_verified_candidate(&app, &native.service, artifact).await
 }
@@ -832,6 +858,63 @@ async fn install_verified_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn configuration_work_yields_and_records_the_original_error() {
+        let root =
+            std::env::temp_dir().join(format!("orbit-command-{}", orbit_core::identity::uuid()));
+        let store = Arc::new(orbit_core::store::Store::open(&root).unwrap());
+        let paths = orbit_core::system::SystemPaths::isolated(&root).unwrap();
+        let service = Service::new(store, Arc::new(orbit_core::vault::DeniedVault), paths).unwrap();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let entered = started.clone();
+        let (release, waiting) = std::sync::mpsc::channel();
+        let task = tokio::spawn(configuration_work(
+            service.clone(),
+            "preview_restore",
+            move |_| {
+                entered.notify_one();
+                waiting
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .unwrap();
+                Err::<(), _>(fail("configuration_conflict"))
+            },
+        ));
+        started.notified().await;
+        assert!(
+            !task.is_finished(),
+            "the async runtime must remain responsive while the worker is blocked"
+        );
+        release.send(()).unwrap();
+        assert_eq!(
+            task.await.unwrap().unwrap_err().code,
+            "configuration_conflict"
+        );
+        configuration_work(service.clone(), "apply_client_config", move |_| {
+            tauri::async_runtime::block_on(async {
+                tokio::task::yield_now().await;
+                Ok(())
+            })
+        })
+        .await
+        .unwrap();
+        assert!(
+            service
+                .prepare_diagnostics()
+                .unwrap()
+                .text
+                .contains("preview_restore: configuration_conflict")
+        );
+        assert!(
+            service
+                .prepare_diagnostics()
+                .unwrap()
+                .text
+                .contains("apply_client_config: ok")
+        );
+        drop(service);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn restore_commands_keep_async_results_and_closed_request_schema() {

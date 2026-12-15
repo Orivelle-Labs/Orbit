@@ -95,7 +95,12 @@ const verified = computed(
         />
       </div>
     </div>
-    <StatusBadge :text="status.text" :tone="status.tone" /><slot
+    <StatusBadge
+      :key="status.text"
+      :text="status.text"
+      :tone="status.tone"
+      :checked="verified && status.tone === 'success'"
+    /><slot
       ><RouterLink
         v-if="!compact"
         class="button secondary"

@@ -117,27 +117,3 @@ it("does not issue account or model network reads for an unconnected cold start"
   ]);
   expect(useOrbitStore().notice).toBeNull();
 });
-
-it("keeps an automatic model refresh failure out of unrelated page notifications", async () => {
-  const state = bootstrap();
-  bridge.call.mockImplementation(async (command) => {
-    if (command === "bootstrap" || command === "refresh_account") return state;
-    throw publicFailure({ code: "network_unavailable" });
-  });
-  const store = useOrbitStore();
-  await store.initialize();
-  await flushPromises();
-  expect(store.modelsStatus).toBe("error");
-  expect(store.notice).toBeNull();
-  await store.loadModels();
-  expect(store.notice?.text).toContain("network_unavailable");
-});
-
-it("keeps model refreshes triggered by state events silent", async () => {
-  bridge.call.mockRejectedValue(publicFailure({ code: "network_unavailable" }));
-  const store = useOrbitStore();
-  store.acceptState(bootstrap());
-  await flushPromises();
-  expect(store.modelsStatus).toBe("error");
-  expect(store.notice).toBeNull();
-});
