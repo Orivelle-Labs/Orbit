@@ -111,7 +111,12 @@ const budgetUsed = computed(() => {
     cap = Number(limit.amount);
   if (!Number.isFinite(cap) || cap <= 0 || !Number.isFinite(spent) || spent < 0)
     return null;
-  return Math.min(100, (spent / cap) * 100);
+  // In-flight requests can settle above the soft limit. Only cap the bar.
+  const percent = (spent / cap) * 100;
+  return {
+    fill: Math.min(100, percent),
+    label: `${Number(percent.toFixed(1))}%`,
+  };
 });
 const unverified = computed(() =>
   (total.value?.charges ?? []).reduce(
@@ -401,13 +406,12 @@ function duration(value: number | null) {
         :aria-label="t('usage.budgetUsed')"
         aria-valuemin="0"
         aria-valuemax="100"
-        :aria-valuenow="budgetUsed"
+        :aria-valuenow="budgetUsed.fill"
+        :aria-valuetext="budgetUsed.label"
       >
-        <span :style="{ width: budgetUsed + '%' }" />
+        <span :style="{ width: budgetUsed.fill + '%' }" />
       </span>
-      <span
-        >{{ t("usage.budgetUsed") }} {{ Number(budgetUsed.toFixed(1)) }}%</span
-      >
+      <span>{{ t("usage.budgetUsed") }} {{ budgetUsed.label }}</span>
     </div>
     <section class="usage-panel usage-trend" :aria-busy="summaryLoading">
       <div class="usage-panel-heading">
