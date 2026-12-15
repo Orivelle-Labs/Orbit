@@ -1,8 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type {
-  ImageBillingMode,
-  ImagePricingScenario,
-} from "../../src/shared/contracts";
+import type { ImagePricingScenario } from "../../src/shared/contracts";
 import { pricedImageModel, tariff } from "../image-pricing-fixtures";
 import { calls, fixture, type FixtureControl } from "./native-fixture";
 
@@ -16,64 +13,66 @@ async function quality(page: Page, value = "高") {
   await page.getByRole("button", { name: "高级选项", exact: true }).click();
 }
 
-const modes: ImageBillingMode[] = ["image_count", "image_tokens_v1"];
-for (const standard of modes) {
-  for (const advanced of modes) {
-    test(`${standard}/${advanced} follows each scenario's actual account tariff`, async ({
-      page,
-    }) => {
-      const model = pricedImageModel();
-      for (const [index, mode, price] of [
-        [0, standard, "0.17"],
-        [1, advanced, "0.43"],
-      ] as const) {
-        model.image_pricing[index]!.image_billing_mode = mode;
-        model.image_pricing[index]!.pricing = tariff(mode, price);
-      }
-      await fixture(page, { models: [model] });
-      await page.goto("/#/images");
-      await choose(page, "image-model", model.label);
-      const summary = page.locator(".image-pricing-summary");
-      await expect(summary).toContainText("标准");
-      await expect(summary).toContainText(
-        standard === "image_count" ? "$0.17" : "按 Token 计费",
+// Unit tests cover all four mode combinations. Switch in both
+// directions here so stale standard pricing cannot pass as advanced.
+for (const [standard, advanced] of [
+  ["image_count", "image_tokens_v1"],
+  ["image_tokens_v1", "image_count"],
+] as const) {
+  test(`${standard}/${advanced} follows each scenario's actual account tariff`, async ({
+    page,
+  }) => {
+    const model = pricedImageModel();
+    for (const [index, mode, price] of [
+      [0, standard, "0.17"],
+      [1, advanced, "0.43"],
+    ] as const) {
+      model.image_pricing[index]!.image_billing_mode = mode;
+      model.image_pricing[index]!.pricing = tariff(mode, price);
+    }
+    await fixture(page, { models: [model] });
+    await page.goto("/#/images");
+    await choose(page, "image-model", model.label);
+    const summary = page.locator(".image-pricing-summary");
+    await expect(summary).toContainText("标准");
+    await expect(summary).toContainText(
+      standard === "image_count" ? "$0.17" : "按 Token 计费",
+    );
+    await page.getByRole("button", { name: "查看价格", exact: true }).click();
+    let current = page
+      .getByRole("dialog")
+      .locator(".image-pricing-profile.current");
+    await expect(current).toContainText("标准调用");
+    if (standard === "image_count")
+      await expect(
+        current.locator(".image-pricing-profile-price"),
+      ).toContainText("$0.17");
+    else
+      await expect(current.locator(".image-pricing-token-rates dd")).toHaveText(
+        Array(5).fill("$0.17 / 1M token"),
       );
-      await page.getByRole("button", { name: "查看价格", exact: true }).click();
-      let current = page
-        .getByRole("dialog")
-        .locator(".image-pricing-profile.current");
-      await expect(current).toContainText("标准调用");
-      if (standard === "image_count")
-        await expect(
-          current.locator(".image-pricing-profile-price"),
-        ).toContainText("$0.17");
-      else
-        await expect(
-          current.locator(".image-pricing-token-rates dd"),
-        ).toHaveText(Array(5).fill("$0.17 / 1M token"));
-      await page.getByRole("button", { name: "知道了", exact: true }).click();
-      await quality(page);
-      await expect(summary).toContainText("高级");
-      await expect(summary).toContainText(
-        advanced === "image_count" ? "$0.43" : "按 Token 计费",
+    await page.getByRole("button", { name: "知道了", exact: true }).click();
+    await quality(page);
+    await expect(summary).toContainText("高级");
+    await expect(summary).toContainText(
+      advanced === "image_count" ? "$0.43" : "按 Token 计费",
+    );
+    await expect(page.locator(".image-parameter-summary")).toHaveText("质量");
+    await page.getByRole("button", { name: "查看价格", exact: true }).click();
+    current = page
+      .getByRole("dialog")
+      .locator(".image-pricing-profile.current");
+    await expect(current).toContainText("高级参数调用");
+    if (advanced === "image_count")
+      await expect(
+        current.locator(".image-pricing-profile-price"),
+      ).toContainText("$0.43");
+    else
+      await expect(current.locator(".image-pricing-token-rates dd")).toHaveText(
+        Array(5).fill("$0.43 / 1M token"),
       );
-      await expect(page.locator(".image-parameter-summary")).toHaveText("质量");
-      await page.getByRole("button", { name: "查看价格", exact: true }).click();
-      current = page
-        .getByRole("dialog")
-        .locator(".image-pricing-profile.current");
-      await expect(current).toContainText("高级参数调用");
-      if (advanced === "image_count")
-        await expect(
-          current.locator(".image-pricing-profile-price"),
-        ).toContainText("$0.43");
-      else
-        await expect(
-          current.locator(".image-pricing-token-rates dd"),
-        ).toHaveText(Array(5).fill("$0.43 / 1M token"));
-      expect(await calls(page, "create_image_task")).toBe(0);
-    });
-  }
+    expect(await calls(page, "create_image_task")).toBe(0);
+  });
 }
 
 test("transparent defaults keep the standard tariff and token details retain the group prices and units", async ({

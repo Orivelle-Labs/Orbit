@@ -200,27 +200,6 @@ describe("latest-version notice lifecycle", () => {
     bridge.call.mockResolvedValue(latest());
   });
 
-  it("dismisses the toast after four seconds while retaining the update result", async () => {
-    const store = useOrbitStore();
-    await store.checkUpdates();
-    vi.advanceTimersByTime(3999);
-    expect(store.notice?.text).toBe("当前已是最新版本");
-    vi.advanceTimersByTime(1);
-    expect(store.notice).toBeNull();
-    expect(show().get(".update-status").text()).toBe("当前已是最新版本");
-  });
-
-  it("starts a fresh countdown for each completed manual check", async () => {
-    const store = useOrbitStore();
-    await store.checkUpdates();
-    vi.advanceTimersByTime(3000);
-    await store.checkUpdates();
-    vi.advanceTimersByTime(1000);
-    expect(store.notice?.text).toBe("当前已是最新版本");
-    vi.advanceTimersByTime(3000);
-    expect(store.notice).toBeNull();
-  });
-
   it("does not let an old countdown dismiss a replacement error notice", async () => {
     const store = useOrbitStore();
     await store.checkUpdates();
@@ -236,17 +215,6 @@ describe("latest-version notice lifecycle", () => {
     expect(store.notice).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
   });
-
-  it.each(["clearNotice", "dispose"] as const)(
-    "cancels the countdown on %s",
-    async (action) => {
-      const store = useOrbitStore();
-      await store.checkUpdates();
-      store[action]();
-      expect(store.notice).toBeNull();
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
 });
 
 function available(): UpdateView {

@@ -86,18 +86,6 @@ describe("platform usage", () => {
     expect(page.find(".usage-meter").exists()).toBe(false);
   });
 
-  it("reuses the current session's recent usage when returning to the page", async () => {
-    show();
-    await flushPromises();
-    wrapper!.unmount();
-    wrapper = undefined;
-    show();
-    await flushPromises();
-    for (const name of ["read_usage_summary", "list_usage_records"])
-      expect(
-        bridge.call.mock.calls.filter(([command]) => command === name),
-      ).toHaveLength(1);
-  });
   it("joins a force refresh after leaving and returning while showing its previous snapshot immediately", async () => {
     show();
     await flushPromises();

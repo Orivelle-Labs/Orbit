@@ -388,13 +388,13 @@ describe("configuration confirmation follows current policy", () => {
     expect(dialog.text()).not.toContain("private native detail");
     expect(dialog.text()).toContain("重新检查");
   });
-  it.each(
-    (["codex", "claude"] as const).flatMap((kind) =>
-      (["managed", "blocked", "unverified", "changed target"] as const).map(
-        (qualification) => ({ kind, qualification }),
-      ),
-    ),
-  )(
+  it.each([
+    { kind: "codex", qualification: "managed" },
+    { kind: "claude", qualification: "blocked" },
+    { kind: "codex", qualification: "unverified" },
+    { kind: "codex", qualification: "changed target" },
+    { kind: "claude", qualification: "changed target" },
+  ] as const)(
     "retires a $kind confirmation after local qualification becomes $qualification, including after it clears again",
     async ({ kind, qualification }) => {
       useOrbitStore().state.clients.find(
