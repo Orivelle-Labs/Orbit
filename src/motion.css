@@ -48,7 +48,7 @@
   :root {
     --ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
   }
-  .launching .brand-mark {
+  .launching .brand {
     opacity: 0;
   }
   .sidebar nav::before {
