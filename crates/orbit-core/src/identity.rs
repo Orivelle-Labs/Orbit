@@ -131,6 +131,16 @@ pub fn sign_proof(
     input: &ProofInput<'_>,
     vault: &dyn Vault,
 ) -> Result<String> {
+    let key = installation_key(installation, vault)?;
+    Ok(URL_SAFE_NO_PAD.encode(
+        key.sign(canonical_proof(installation, input)?.as_bytes())
+            .to_bytes(),
+    ))
+}
+pub(crate) fn installation_key(
+    installation: &Installation,
+    vault: &dyn Vault,
+) -> Result<SigningKey> {
     let secret = vault.get(&installation.signing_reference)?;
     if canonical_origin(&installation.origin)? != installation.origin
         || installation.signing_reference != format!("installation/{}/ed25519", installation.id)
@@ -154,10 +164,7 @@ pub fn sign_proof(
     if URL_SAFE_NO_PAD.encode(key.verifying_key().to_bytes()) != installation.public_key {
         return Err(fail("installation_identity_mismatch"));
     }
-    Ok(URL_SAFE_NO_PAD.encode(
-        key.sign(canonical_proof(installation, input)?.as_bytes())
-            .to_bytes(),
-    ))
+    Ok(key)
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

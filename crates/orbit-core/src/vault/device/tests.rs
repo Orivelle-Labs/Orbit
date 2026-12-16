@@ -67,6 +67,9 @@ impl Fixture {
         let store = Store::open(temp.path()).unwrap();
         private_directory(&store.root.join("bin")).unwrap();
         atomic_write(&store.root.join("bin").join(binary_name()), b"test-helper").unwrap();
+        store
+            .set_meta("helper_deployed_sha256", &sha256(b"test-helper"))
+            .unwrap();
         Self {
             store,
             hardware: Arc::default(),
@@ -82,6 +85,15 @@ impl Fixture {
             self.legacy.clone(),
         )
     }
+    fn activate(&self, bytes: &[u8], fault: &dyn Fn(&str) -> Result<()>) -> Result<Activation> {
+        activation::exercise(
+            &self.store,
+            bytes,
+            self.hardware.clone(),
+            self.legacy.clone(),
+            fault,
+        )
+    }
     fn existing(&self) -> Installation {
         let inst = Installation::create("https://synthetic.invalid", &self.legacy.items).unwrap();
         self.store
@@ -93,6 +105,21 @@ impl Fixture {
             )
             .unwrap();
         inst
+    }
+    fn helper(&self) -> Vec<u8> {
+        fs::read(self.store.root.join("bin").join(binary_name())).unwrap()
+    }
+
+    fn assert_original(&self) {
+        assert_eq!(self.helper(), b"test-helper");
+        assert_eq!(
+            self.store.meta("helper_deployed_sha256").unwrap(),
+            Some(sha256(b"test-helper"))
+        );
+        assert_eq!(self.store.meta(MARKER).unwrap(), None);
+        assert_eq!(self.store.meta("vault_activation_v1").unwrap(), None);
+        assert!(!self.store.root.join("vault").exists());
+        assert!(!self.store.root.join(".vault-cutover").exists());
     }
 }
 
@@ -241,6 +268,244 @@ fn late_grant_publication_cannot_recreate_a_replaced_or_revoked_grant() {
 }
 
 #[test]
+fn denied_or_missing_legacy_credential_keeps_the_helper_and_retries_current_data() {
+    let f = Fixture::new();
+    let inst = f.existing();
+    f.legacy.deny.store(true, Ordering::SeqCst);
+    let denied = f.activate(b"upgrade", &|_| Ok(())).unwrap();
+    assert!(!denied.ready);
+    assert_eq!(denied.helper_hash, Some(sha256(b"test-helper")));
+    f.assert_original();
+    f.legacy.deny.store(false, Ordering::SeqCst);
+    f.legacy.items.delete(&inst.backup_reference).unwrap();
+    assert!(!f.activate(b"upgrade", &|_| Ok(())).unwrap().ready);
+    f.assert_original();
+    f.legacy
+        .items
+        .put(&inst.backup_reference, &[42; 32])
+        .unwrap();
+    assert_eq!(
+        denied
+            .vault
+            .get_optional(&inst.backup_reference)
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        &[42; 32]
+    );
+    let retried = f.activate(b"upgrade", &|_| Ok(())).unwrap();
+    assert!(retried.ready);
+    assert_eq!(f.helper(), b"upgrade");
+    assert_eq!(
+        retried
+            .vault
+            .get(&inst.backup_reference)
+            .unwrap()
+            .as_slice(),
+        &[42; 32]
+    );
+    assert!(f.legacy.items.get(&inst.signing_reference).is_ok());
+    let reads = f.legacy.accesses.load(Ordering::SeqCst);
+    drop(retried);
+    f.legacy.deny.store(true, Ordering::SeqCst);
+    assert!(
+        f.activate(b"upgrade", &|_| panic!("already activated"))
+            .unwrap()
+            .ready
+    );
+    assert_eq!(f.legacy.accesses.load(Ordering::SeqCst), reads);
+}
+
+#[test]
+fn failure_before_or_after_helper_replacement_restores_the_entire_legacy_installation() {
+    for point in [
+        "imported",
+        "grants_verified",
+        "prepared",
+        "vault_published",
+        "helper_replaced",
+    ] {
+        let f = Fixture::new();
+        let inst = f.existing();
+        let before = f.legacy.items.get(&inst.backup_reference).unwrap();
+        let prior = f
+            .activate(b"upgrade", &|stage| {
+                if stage == "grants_verified" {
+                    assert_eq!(f.helper(), b"test-helper");
+                    assert!(crate::updates::exclusive_helper_lock(&f.store.root).is_ok());
+                }
+                if stage == "helper_replaced" {
+                    assert_eq!(f.helper(), b"upgrade");
+                    assert!(crate::updates::exclusive_helper_lock(&f.store.root).is_err());
+                }
+                if stage == point {
+                    return Err(fail("synthetic_failure"));
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(!prior.ready, "{point}");
+        f.assert_original();
+        assert_eq!(
+            prior
+                .vault
+                .get_optional(&inst.backup_reference)
+                .unwrap()
+                .unwrap(),
+            before
+        );
+        assert!(f.activate(b"upgrade", &|_| Ok(())).unwrap().ready);
+    }
+}
+
+#[test]
+fn interrupted_cutover_recovers_by_generation_before_automatic_retry() {
+    for point in [
+        "prepared",
+        "prior_saved",
+        "vault_published",
+        "helper_replaced",
+        "committed",
+    ] {
+        let f = Fixture::new();
+        let inst = f.existing();
+        let first = f.activate(b"first", &|_| Ok(())).unwrap();
+        assert!(first.ready);
+        first.vault.put(&inst.backup_reference, &[91; 32]).unwrap();
+        drop(first);
+        f.legacy.deny.store(true, Ordering::SeqCst);
+        let old_id = f.store.meta("vault_activation_v1").unwrap().unwrap();
+        let old_db = fs::read(f.store.root.join("vault/vault.sqlite3")).unwrap();
+        let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = f.activate(b"second", &|stage| {
+                if stage == point {
+                    panic!("synthetic crash at {point}");
+                }
+                Ok(())
+            });
+        }));
+        assert!(crash.is_err(), "{point}");
+        assert!(f.store.root.join(".vault-cutover/plan.json").exists());
+        let reopened = Store::open(&f.store.root).unwrap();
+        let retried = activation::exercise(
+            &reopened,
+            b"second",
+            f.hardware.clone(),
+            f.legacy.clone(),
+            &|stage| {
+                assert_ne!(
+                    point, "committed",
+                    "a committed migration cannot be replayed"
+                );
+                if stage == "imported" {
+                    assert_eq!(f.helper(), b"first");
+                    assert_eq!(
+                        reopened.meta("vault_activation_v1").unwrap().as_ref(),
+                        Some(&old_id)
+                    );
+                    assert_eq!(
+                        fs::read(f.store.root.join("vault/vault.sqlite3")).unwrap(),
+                        old_db
+                    );
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(retried.ready);
+        assert_eq!(f.helper(), b"second");
+        assert!(!f.store.root.join(".vault-cutover").exists());
+        assert_eq!(
+            retried
+                .vault
+                .get(&inst.backup_reference)
+                .unwrap()
+                .as_slice(),
+            &[91; 32]
+        );
+        assert_ne!(
+            reopened.meta("vault_activation_v1").unwrap().unwrap(),
+            old_id
+        );
+    }
+}
+
+#[test]
+fn a_late_metadata_change_rolls_back_cutover_without_undoing_the_change() {
+    let f = Fixture::new();
+    f.existing();
+    let activation = f
+        .activate(b"upgrade", &|stage| {
+            if stage == "helper_replaced" {
+                f.store.set_meta("test_revocation", "persist")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert!(!activation.ready);
+    assert_eq!(
+        f.store.meta("test_revocation").unwrap().as_deref(),
+        Some("persist")
+    );
+    f.assert_original();
+}
+
+#[test]
+fn a_partial_encrypted_vault_never_falls_back_to_stale_legacy_values() {
+    let f = Fixture::new();
+    let inst = f.existing();
+    let partial = f.open().unwrap();
+    partial.put(&inst.backup_reference, &[57; 32]).unwrap();
+    drop(partial);
+    f.legacy.deny.store(true, Ordering::SeqCst);
+    let previous = f.activate(b"upgrade", &|_| Ok(())).unwrap();
+    assert!(!previous.ready);
+    assert_eq!(
+        previous
+            .vault
+            .get(&inst.backup_reference)
+            .unwrap()
+            .as_slice(),
+        &[57; 32]
+    );
+    drop(previous);
+    f.legacy.deny.store(false, Ordering::SeqCst);
+    let next = f.activate(b"upgrade", &|_| Ok(())).unwrap();
+    assert!(next.ready);
+    assert_eq!(
+        next.vault.get(&inst.backup_reference).unwrap().as_slice(),
+        &[57; 32]
+    );
+    drop(next);
+    fs::remove_file(f.store.root.join("vault/vault.key")).unwrap();
+    assert!(f.activate(b"another", &|_| Ok(())).is_err());
+    assert_eq!(f.helper(), b"upgrade");
+}
+
+#[test]
+fn an_invalid_active_grant_blocks_the_switch_but_retired_grants_do_not() {
+    let f = Fixture::new();
+    let b = make_binding(&f.existing());
+    f.store.put("binding", &b.id, &b.account_id, &b).unwrap();
+    let epoch = authorization_epoch_reference(&b.origin, &b.installation_id, &b.account_id);
+    f.store.set_meta(&epoch, "3").unwrap();
+    f.legacy
+        .items
+        .put(&b.secret_reference, b"malformed")
+        .unwrap();
+    assert!(!f.activate(b"upgrade", &|_| Ok(())).unwrap().ready);
+    f.assert_original();
+    f.store.set_meta(&epoch, "4").unwrap();
+    assert!(f.activate(b"upgrade", &|_| Ok(())).unwrap().ready);
+    assert_eq!(
+        fs::read_dir(f.store.root.join("vault/grants"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
 fn active_legacy_binding_migrates_into_a_scoped_tamper_evident_grant() {
     let f = Fixture::new();
     let inst = f.existing();
@@ -265,7 +530,9 @@ fn active_legacy_binding_migrates_into_a_scoped_tamper_evident_grant() {
             "3",
         )
         .unwrap();
-    let vault = f.open().unwrap();
+    let deployment = f.activate(b"test-helper", &|_| Ok(())).unwrap();
+    assert!(deployment.ready);
+    let vault = deployment.vault;
     let reader = |b| GrantReader::new(&f.store.root, b, false, f.hardware.clone()).unwrap();
     assert_eq!(reader(&b).get(reference).unwrap().as_slice(), value);
     assert!(reader(&b).get(&inst.signing_reference).is_err());

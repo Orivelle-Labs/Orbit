@@ -86,6 +86,19 @@ struct Journal {
     #[serde(default)]
     retirement: Option<Retirement>,
 }
+impl Journal {
+    // Keep the v1 wire format readable by the installed legacy helper. A
+    // pre-swap abort has no publication. An abort *with* a validated upgrade
+    // publication leaves the new GUI on the previous credential provider
+    // until activation succeeds. Do not replay the old business DB on retry.
+    fn awaiting_activation(&self) -> bool {
+        self.phase == Phase::Aborted
+            && self
+                .publication
+                .as_ref()
+                .is_some_and(|p| p.purpose == "upgrade")
+    }
+}
 struct Layout {
     root: PathBuf,
     current: PathBuf,
@@ -1142,19 +1155,34 @@ fn rollback(
 /// Called after GUI RuntimeLock acquisition and before ordinary Store::open.
 /// The sole helper exclusive lock is released before normal helper deployment.
 pub fn boot(root: &Path, current: Option<&Path>, running_version: &str) -> Result<BootDisposition> {
-    if load(root)?.is_none() {
+    boot_for_activation(root, current, running_version, false)
+}
+
+pub fn boot_for_activation(
+    root: &Path,
+    current: Option<&Path>,
+    running_version: &str,
+    native: bool,
+) -> Result<BootDisposition> {
+    let Some(journal) = load(root)? else {
         return Ok(BootDisposition::Ready);
-    }
-    let _helper = updates::exclusive_helper_lock(root)?;
-    boot_with(
+    };
+    let _helper = if journal.phase.terminal() && !journal.retiring {
+        None
+    } else {
+        Some(updates::exclusive_helper_lock(root)?)
+    };
+    boot_transaction(
         root,
         current,
         running_version,
         &NativeInstaller,
         &NoFaults,
         &validate_working,
+        native,
     )
 }
+#[cfg(test)]
 fn boot_with(
     root: &Path,
     current: Option<&Path>,
@@ -1162,6 +1190,25 @@ fn boot_with(
     installer: &dyn Installer,
     fault: &dyn Faults,
     validate: &dyn Fn(&Layout) -> Result<PathBuf>,
+) -> Result<BootDisposition> {
+    boot_transaction(
+        root,
+        current,
+        running_version,
+        installer,
+        fault,
+        validate,
+        false,
+    )
+}
+fn boot_transaction(
+    root: &Path,
+    current: Option<&Path>,
+    running_version: &str,
+    installer: &dyn Installer,
+    fault: &dyn Faults,
+    validate: &dyn Fn(&Layout) -> Result<PathBuf>,
+    native: bool,
 ) -> Result<BootDisposition> {
     let Some(mut journal) = load(root)? else {
         return Ok(BootDisposition::Ready);
@@ -1175,7 +1222,8 @@ fn boot_with(
         return Err(fail("update_recovery_conflict"));
     }
     if journal.phase.terminal() {
-        let expected = if journal.phase == Phase::Committed {
+        let upgraded = journal.phase == Phase::Committed || journal.awaiting_activation();
+        let expected = if upgraded {
             &journal.new_tree
         } else {
             &journal.old_tree
@@ -1183,7 +1231,7 @@ fn boot_with(
         if tree_digest(&layout.current)? != *expected {
             return Err(fail("update_recovery_conflict"));
         }
-        let expected_version = if journal.phase == Phase::Committed {
+        let expected_version = if upgraded {
             &journal.to_version
         } else {
             &journal.from_version
@@ -1221,9 +1269,19 @@ fn boot_with(
                 return Err(fail("update_recovery_conflict"));
             }
             publish(&layout, &mut journal, &output, "upgrade", fault)?;
-            journal.phase = Phase::Committed;
+            // The pre-upgrade helper must remain usable if credential access
+            // is denied. The GUI finalizes this only after durable activation.
+            journal.phase = if native {
+                Phase::Aborted
+            } else {
+                Phase::Committed
+            };
             layout.save(&journal)?;
-            fault.checkpoint("committed")?;
+            fault.checkpoint(if native {
+                "awaiting_activation"
+            } else {
+                "committed"
+            })?;
             return Ok(BootDisposition::Ready);
         }
     }
@@ -1234,6 +1292,36 @@ fn boot_with(
     fault.checkpoint("rolling_back")?;
     rollback(&layout, &mut journal, installer, fault)?;
     Ok(BootDisposition::RestartRequired)
+}
+
+pub fn finish_activation(
+    store: &Store,
+    current: Option<&Path>,
+    running_version: &str,
+    helper_hash: &str,
+) -> Result<()> {
+    let Some(mut journal) = load(&store.root)? else {
+        return Ok(());
+    };
+    if !journal.awaiting_activation() {
+        return Ok(());
+    }
+    let layout = Layout::new(
+        &store.root,
+        current.ok_or_else(|| fail("update_recovery_conflict"))?,
+        &journal.operation_id,
+    )?;
+    if journal.to_version != running_version
+        || journal.registration.app_hash != sha256(layout.current.to_string_lossy().as_bytes())
+        || store.meta("vault_activation_v1")?.is_none()
+        || store.meta("helper_deployed_sha256")?.as_deref() != Some(helper_hash)
+        || store.meta("helper_deployed_version")?.as_deref() != Some(running_version)
+        || store.meta("helper_deployment_status")?.as_deref() != Some("ready")
+    {
+        return Err(fail("update_recovery_conflict"));
+    }
+    journal.phase = Phase::Committed;
+    layout.save(&journal)
 }
 
 fn verify_quarantine(layout: &Layout, publication: &Publication, complete: bool) -> Result<()> {
@@ -1384,7 +1472,7 @@ fn retire_completed(root: &Path, current: &Path, fault: &dyn Faults) -> Result<(
     let Some(mut journal) = load(root)? else {
         return Ok(());
     };
-    if !journal.phase.terminal() {
+    if !journal.phase.terminal() || journal.awaiting_activation() {
         return Err(fail("update_recovery_pending"));
     }
     let layout = Layout::new(root, current, &journal.operation_id)?;
@@ -1645,6 +1733,63 @@ mod tests {
                 .is_err()
         );
         assert_eq!(vault.0.load(Ordering::SeqCst), 0);
+    }
+    #[test]
+    fn credential_retry_keeps_helper_and_session_usable_until_final_commit() {
+        let (f, store) = fixture();
+        let update = prepared(&f, &store);
+        drop(store);
+        let swap = FakeInstaller::new();
+        update.swap_with(&swap, &NoFaults).unwrap();
+        let launch = || {
+            boot_transaction(
+                &f.root,
+                Some(&f.app),
+                "0.2.0",
+                &swap,
+                &NoFaults,
+                &validate_working,
+                true,
+            )
+        };
+        assert_eq!(launch().unwrap(), BootDisposition::Ready);
+        assert!(load(&f.root).unwrap().unwrap().awaiting_activation());
+        let store = Store::open(&f.root).unwrap();
+        let helper = Store::open_readonly(&f.root).unwrap();
+        assert!(
+            helper
+                .get::<HelperBinding>("binding", &f.binding.id)
+                .unwrap()
+                .unwrap()
+                .enabled
+        );
+        assert_eq!(
+            helper.meta("active_connection").unwrap().as_ref(),
+            Some(&f.id)
+        );
+        assert!(finish_activation(&store, Some(&f.app), "0.2.0", "hash").is_err());
+        assert!(retire_completed(&f.root, &f.app, &NoFaults).is_err());
+        store.set_meta("post_failure_change", "kept").unwrap();
+        drop(helper);
+        drop(store);
+        assert_eq!(launch().unwrap(), BootDisposition::Ready);
+        let store = Store::open(&f.root).unwrap();
+        assert_eq!(
+            store.meta("post_failure_change").unwrap().as_deref(),
+            Some("kept")
+        );
+        assert!(load(&f.root).unwrap().unwrap().awaiting_activation());
+        store
+            .set_meta_batch(&[
+                ("helper_deployed_sha256", "hash"),
+                ("vault_activation_v1", &uuid()),
+                ("helper_deployment_status", "ready"),
+                ("helper_deployed_version", "0.2.0"),
+            ])
+            .unwrap();
+        finish_activation(&store, Some(&f.app), "0.2.0", "hash").unwrap();
+        assert_eq!(load(&f.root).unwrap().unwrap().phase, Phase::Committed);
+        assert_eq!(launch().unwrap(), BootDisposition::Ready);
     }
     #[test]
     fn prepared_before_swap_aborts_and_after_swap_boot_observes_without_blind_reswap() {

@@ -552,12 +552,36 @@ impl Store {
         Ok(())
     }
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
-        if key == "state_revision" {
+        self.set_meta_batch(&[(key, value)])
+    }
+    pub(crate) fn set_meta_batch(&self, values: &[(&str, &str)]) -> Result<()> {
+        self.set_meta_batch_at(None, values)
+    }
+    pub(crate) fn set_meta_batch_at(
+        &self,
+        revision: Option<&str>,
+        values: &[(&str, &str)],
+    ) -> Result<()> {
+        if values.iter().any(|(key, _)| *key == "state_revision") {
             return Err(fail("invalid_metadata_key"));
         }
         let mut db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
         let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
-        tx.execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value]).map_err(|_|fail("database_unavailable"))?;
+        if let Some(expected) = revision {
+            let current: String = tx
+                .query_row(
+                    "SELECT value FROM meta WHERE key='state_revision'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|_| fail("database_unavailable"))?;
+            if current != expected {
+                return Err(fail("vault_activation_conflict"));
+            }
+        }
+        for (key, value) in values {
+            tx.execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value]).map_err(|_|fail("database_unavailable"))?;
+        }
         Self::advance(&tx)?;
         tx.commit().map_err(|_| fail("database_unavailable"))?;
         Ok(())

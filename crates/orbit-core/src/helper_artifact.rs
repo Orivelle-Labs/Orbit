@@ -38,21 +38,43 @@ fn validate_architecture(bytes: &[u8]) -> Result<()> {
     }
     Ok(())
 }
-/// `bytes` and its digest are compiled into the GUI, never supplied by IPC or a
-/// mutable download path. The GUI's reviewed signing chain covers both values.
-pub fn deploy_embedded(
-    store: &Store,
-    bytes: &[u8],
-    expected_sha256: &str,
-    version: &str,
-) -> Result<PathBuf> {
+pub(crate) fn validate_embedded(bytes: &[u8], expected_sha256: &str, version: &str) -> Result<()> {
     if bytes.len() as u64 > MAX_HELPER_BYTES
         || sha256(bytes) != expected_sha256
         || version != env!("CARGO_PKG_VERSION")
     {
         return Err(fail("helper_artifact_invalid"));
     }
-    validate_architecture(bytes)?;
+    validate_architecture(bytes)
+}
+
+/// Prepare the executable with its final permissions before a single rename.
+pub(crate) fn stage(path: &std::path::Path, bytes: &[u8], expected_sha256: &str) -> Result<()> {
+    atomic_write(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|_| fail("helper_deployment_failed"))?;
+    }
+    if sha256(&crate::images::bounded_read(path, MAX_HELPER_BYTES)?) != expected_sha256 {
+        return Err(fail("helper_deployment_failed"));
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.sync_all())
+        .map_err(|_| fail("helper_deployment_failed"))
+}
+
+/// Fixture installer. Desktop startup always uses DeviceVault::activate.
+pub fn deploy_embedded(
+    store: &Store,
+    bytes: &[u8],
+    expected_sha256: &str,
+    version: &str,
+) -> Result<PathBuf> {
+    validate_embedded(bytes, expected_sha256, version)?;
     let _lock = exclusive_helper_lock(&store.root)?;
     let bin = store.root.join("bin");
     private_directory(&bin)?;
@@ -64,23 +86,16 @@ pub fn deploy_embedded(
         && crate::images::bounded_read(&path, MAX_HELPER_BYTES)
             .is_ok_and(|current| sha256(&current) == expected_sha256);
     if !matches {
-        atomic_write(&path, bytes)?;
+        let dir = tempfile::tempdir_in(&bin).map_err(|_| fail("helper_deployment_failed"))?;
+        let staged = dir.path().join(binary_name());
+        stage(&staged, bytes, expected_sha256)?;
+        fs::rename(staged, &path).map_err(|_| fail("helper_deployment_failed"))?;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
-            .map_err(|_| fail("helper_deployment_failed"))?;
-    }
-    if sha256(&crate::images::bounded_read(&path, MAX_HELPER_BYTES)?) != expected_sha256 {
-        return Err(fail("helper_deployment_failed"));
-    }
-    fs::File::open(&path)
-        .and_then(|f| f.sync_all())
-        .map_err(|_| fail("helper_deployment_failed"))?;
-    store.set_meta("helper_deployed_version", version)?;
-    store.set_meta("helper_deployed_sha256", expected_sha256)?;
-    store.set_meta("helper_contract_version", "1")?;
+    store.set_meta_batch(&[
+        ("helper_deployed_version", version),
+        ("helper_deployed_sha256", expected_sha256),
+        ("helper_contract_version", "1"),
+    ])?;
     Ok(path)
 }
 #[cfg(test)]

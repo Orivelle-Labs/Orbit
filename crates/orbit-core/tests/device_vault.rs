@@ -4,12 +4,12 @@
 
 use orbit_core::{
     dto::ClientKind,
-    helper_artifact::deploy_embedded,
+    helper_artifact::{binary_name, deploy_embedded},
     identity::{
         HelperBinding, InferenceSecret, Installation, authorization_epoch_reference, sha256, uuid,
     },
     store::Store,
-    vault::{DeviceVault, Vault},
+    vault::DeviceVault,
 };
 use std::{fs, path::PathBuf, process::Command};
 
@@ -29,9 +29,11 @@ fn device_round_trip_and_standalone_helper() {
     let bytes = fs::read(&source).unwrap();
     let hash = sha256(&bytes);
     let store = Store::open(root).unwrap();
-    let exe = deploy_embedded(&store, &bytes, &hash, env!("CARGO_PKG_VERSION")).unwrap();
-    let vault = DeviceVault::open(&store, hash.clone()).unwrap();
-    let installation = Installation::create("https://orbit-test.invalid", &vault).unwrap();
+    let exe = root.join("bin").join(binary_name());
+    let activation = DeviceVault::activate(&store, &bytes, &hash).unwrap();
+    assert!(activation.ready);
+    let vault = activation.vault;
+    let installation = Installation::create("https://orbit-test.invalid", vault.as_ref()).unwrap();
     store
         .put(
             "installation",
@@ -105,7 +107,7 @@ fn device_round_trip_and_standalone_helper() {
     let store = Store::open(root).unwrap();
     // Optional upgrade check. Replace the executable while the desktop key
     // is still unavailable. No reissue of the original grant is possible.
-    let hash = if let Some(replacement) = std::env::var_os("ORBIT_REPLACEMENT_HELPER_PATH") {
+    let upgrade = if let Some(replacement) = std::env::var_os("ORBIT_REPLACEMENT_HELPER_PATH") {
         let replacement = PathBuf::from(replacement).canonicalize().unwrap();
         assert!(replacement.starts_with(&project));
         let bytes = fs::read(replacement).unwrap();
@@ -119,13 +121,46 @@ fn device_round_trip_and_standalone_helper() {
             String::from_utf8_lossy(&upgraded.stderr)
         );
         assert_eq!(upgraded.stdout, output.stdout);
-        updated
+        Some((bytes, updated))
     } else {
-        hash
+        None
     };
-    assert!(DeviceVault::open(&store, hash.clone()).is_err());
+    assert!(DeviceVault::activate(&store, &bytes, &hash).is_err());
     fs::rename(&moved, &key).unwrap();
-    let vault = DeviceVault::open(&store, hash).unwrap();
+    let activation = if let Some((new_bytes, next)) = upgrade {
+        // Now exercise the production upgrade and a failed metadata commit
+        // after real executable replacement. No test hook in native code.
+        deploy_embedded(&store, &bytes, &hash, env!("CARGO_PKG_VERSION")).unwrap();
+        let db = rusqlite::Connection::open(root.join("orbit.sqlite3")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER deny_commit BEFORE UPDATE OF value ON meta
+            WHEN NEW.key='helper_deployed_sha256' BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+        )
+        .unwrap();
+        let prior = DeviceVault::activate(&store, &new_bytes, &next).unwrap();
+        assert!(!prior.ready);
+        assert_eq!(sha256(&fs::read(&exe).unwrap()), hash);
+        assert_eq!(
+            store.meta("helper_deployed_sha256").unwrap().as_deref(),
+            Some(hash.as_str())
+        );
+        assert_eq!(prior.vault.get(&reference).unwrap().as_slice(), value);
+        assert_eq!(invoke("codex").stdout, output.stdout);
+        drop(prior);
+        db.execute_batch("DROP TRIGGER deny_commit").unwrap();
+        drop(db);
+        drop(store);
+        let reopened = Store::open(root).unwrap();
+        let activation = DeviceVault::activate(&reopened, &new_bytes, &next).unwrap();
+        assert_eq!(sha256(&fs::read(&exe).unwrap()), next);
+        assert_eq!(invoke("codex").stdout, output.stdout);
+        activation
+    } else {
+        DeviceVault::activate(&store, &bytes, &hash).unwrap()
+    };
+    assert!(activation.ready);
+    let store = Store::open(root).unwrap();
+    let vault = activation.vault;
     assert_eq!(vault.get(&reference).unwrap().as_slice(), value);
     assert_eq!(vault.get(&installation.backup_reference).unwrap().len(), 32);
     store.set_meta(&epoch, "8").unwrap();

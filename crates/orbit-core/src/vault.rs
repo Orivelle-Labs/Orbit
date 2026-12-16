@@ -9,7 +9,7 @@ pub const LEGACY_CREDENTIAL_SERVICE: &str = "io.orivelle.orbit";
 mod device;
 mod grants;
 mod protector;
-pub use device::DeviceVault;
+pub use device::{Activation, DeviceVault};
 pub use grants::GrantReader;
 
 #[cfg(any(target_os = "macos", windows, test))]

@@ -176,40 +176,86 @@ impl DeviceVault {
         if sha256(&bytes) != self.helper_hash {
             return Err(fail("helper_artifact_invalid"));
         }
-        let packet = reader.seal(&value)?;
-        if reader.open(&packet)? != value {
-            return Err(fail("vault_unavailable"));
-        }
-        self.commit_grant(&binding.secret_reference, &reader.reference, &value, || {
-            atomic_write(&reader.path, &packet)
+        self.write_verified_grant(binding, &reader, &value)
+    }
+
+    fn write_verified_grant(
+        &self,
+        binding: &HelperBinding,
+        reader: &GrantReader,
+        value: &[u8],
+    ) -> Result<()> {
+        let packet = reader.seal(value)?;
+        self.commit_grant(&binding.secret_reference, &reader.reference, value, || {
+            atomic_write(&reader.path, &packet)?;
+            if reader.get(&reader.reference)?.as_slice() != value {
+                return Err(fail("vault_unavailable"));
+            }
+            Ok(())
         })
     }
-    // Upgrade active, previously deployed bindings after validating the same
-    // authority as the helper. Stale bindings must not block unrelated logins.
-    pub(super) fn reconcile_helpers(&self, store: &Store) -> Result<()> {
+
+    /// A disabled or retired binding is not part of the cutover. An error
+    /// reading an otherwise live grant, however, must abort the entire batch.
+    fn active_grants(&self, store: &Store) -> Result<Vec<(HelperBinding, GrantReader, bool)>> {
+        use crate::identity::{authorization_epoch_reference, credential_disabled_reference};
+        let mut active = Vec::new();
         let now = chrono::Utc::now().timestamp();
         for b in store.list::<HelperBinding>("binding", None)? {
-            if !b.enabled || b.expires_at.is_some_and(|at| at <= now) {
+            if !b.enabled
+                || b.expires_at.is_some_and(|at| at <= now)
+                || store
+                    .meta(&credential_disabled_reference(&b.secret_reference))?
+                    .as_deref()
+                    == Some("1")
+                || store
+                    .meta(&format!("installation_forgetting/{}", b.installation_id))?
+                    .as_deref()
+                    == Some("1")
+                || store
+                    .meta(&authorization_epoch_reference(
+                        &b.origin,
+                        &b.installation_id,
+                        &b.account_id,
+                    ))?
+                    .and_then(|s| s.parse::<u64>().ok())
+                    != Some(b.authorization_epoch)
+            {
                 continue;
             }
             let mapped = is_mapped(store, &b)?;
-            let Ok(reader) = GrantReader::new(&self.root, &b, mapped, self.protector.clone())
-            else {
-                continue;
-            };
-            if reader.path.try_exists().map_err(unavailable)? {
-                continue;
-            }
-            let valid = if mapped {
-                mapped_helper_token(&b.id, store, self, now)
-            } else {
-                unmapped_helper_token(&b, b.client, &b.id, store, self, now)
-            };
-            if valid.is_ok()
-                && let Err(error) = self.publish_helper(store, &b)
+            let reader = GrantReader::new(&self.root, &b, mapped, self.protector.clone())?;
+            active.push((b, reader, mapped));
+        }
+        Ok(active)
+    }
+
+    pub(super) fn grants_present(&self, store: &Store) -> Result<bool> {
+        Ok(self.active_grants(store)?.iter().all(|(_, reader, _)| {
+            fs::symlink_metadata(&reader.path)
+                .is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= LIMIT)
+        }))
+    }
+
+    /// Only the unpublished candidate directory is writable here. The old
+    /// executable remains available until every grant has passed readback.
+    pub(super) fn stage_grants(&self, store: &Store) -> Result<()> {
+        for (b, reader, mapped) in self.active_grants(store)? {
+            let now = chrono::Utc::now().timestamp();
+            if store
+                .installation(&b.origin)?
+                .is_none_or(|i| i.id != b.installation_id)
             {
-                eprintln!("Orbit helper grant migration: {}", error.code);
+                return Err(fail("binding_disabled"));
             }
+            if mapped {
+                crate::identity::bound_helper_token(&b, b.client, &b.id, store, self, now)?;
+                mapped_helper_token(&b.id, store, self, now)?;
+            } else {
+                unmapped_helper_token(&b, b.client, &b.id, store, self, now)?;
+            }
+            let value = self.get(&reader.reference)?;
+            self.write_verified_grant(&b, &reader, &value)?;
         }
         Ok(())
     }
