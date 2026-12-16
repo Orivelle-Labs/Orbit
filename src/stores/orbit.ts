@@ -36,7 +36,7 @@ import {
 import type { PackageReadStart } from "../shared/session-packages";
 import { locale, t } from "../shared/i18n";
 import {
-  firstImageToReview,
+  canRetryImageSave,
   imageInProgress,
   needsImageAttention,
 } from "../shared/image-task";
@@ -331,12 +331,12 @@ export const useOrbitStore = defineStore("orbit", () => {
       (task) => task.connection_id === activeConnection.value?.id,
     ),
   );
-  const imageTaskOpenRevision = ref(0);
+  const imageTaskOpenRequested = ref(false);
   function openImageTask(id: string) {
     // A tray event may arrive after an account or connection switch.
     if (!connectionTasks.value.some((task) => task.id === id)) return;
     imagePreviewTaskId.value = id;
-    imageTaskOpenRevision.value++;
+    imageTaskOpenRequested.value = true;
   }
   const imageTasksToReview = computed(() =>
     connectionTasks.value.filter(
@@ -351,7 +351,11 @@ export const useOrbitStore = defineStore("orbit", () => {
       connectionTasks.value.find(
         (task) => task.id === imagePreviewTaskId.value,
       ) ??
-      firstImageToReview(connectionTasks.value) ??
+      // A failed request can still have an unconfirmed platform result.
+      // Keep it in the picker, but only resume live work and pending recovery.
+      connectionTasks.value.find(imageInProgress) ??
+      connectionTasks.value.find(canRetryImageSave) ??
+      connectionTasks.value.find((task) => task.state === "unconfirmed") ??
       null,
   );
   const history = computed(() =>
@@ -531,6 +535,7 @@ export const useOrbitStore = defineStore("orbit", () => {
       loginOpen.value = false;
     if (scope.value !== before) {
       imagePreviewTaskId.value = null;
+      imageTaskOpenRequested.value = false;
       modelGeneration++;
       modelScopeGeneration++;
       clearModelPriceTimer();
@@ -1616,7 +1621,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     imagePreviewTask,
     imageTasksToReview,
     openImageTask,
-    imageTaskOpenRevision,
+    imageTaskOpenRequested,
     busy,
     update,
     updateOperation,
