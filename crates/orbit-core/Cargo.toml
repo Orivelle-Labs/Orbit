@@ -43,5 +43,6 @@ security-framework.workspace = true
 core-foundation.workspace = true
 libc.workspace = true
 [target.'cfg(target_os = "windows")'.dependencies]
+rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }
+windows-sys = { workspace = true, features = ["Win32_Security_Cryptography"] }
 windows-native-keyring-store.workspace = true
-windows-sys.workspace = true

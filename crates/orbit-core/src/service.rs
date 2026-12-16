@@ -76,6 +76,39 @@ struct ConnectionRecord {
     #[serde(default)]
     cleanup_references: Vec<String>,
 }
+
+/// Freeze the legacy lookup set once. Neither new accounts nor arbitrary
+/// future reference misses should cause a Keychain or Credential Manager read.
+pub(crate) fn legacy_vault_references(store: &Store) -> Result<HashSet<String>> {
+    let mut refs = HashSet::new();
+    for installation in store.list::<Installation>("installation", None)? {
+        refs.insert(installation.signing_reference);
+        refs.insert(installation.backup_reference);
+    }
+    for journal in store.list::<Journal>("journal", None)? {
+        refs.insert(journal.installation.backup_reference);
+    }
+    for account in store.list::<ConnectionRecord>("connection", None)? {
+        if account.session_status != "logged_out" {
+            refs.insert(account.session_reference);
+            refs.extend(account.credential_reference);
+        }
+        refs.extend(account.cleanup_references);
+    }
+    for key in store.list::<api_keys::KeyCredential>("api-key-credential", None)? {
+        refs.insert(key.secret_reference);
+    }
+    for binding in store.list::<HelperBinding>("binding", None)? {
+        refs.insert(binding.secret_reference);
+    }
+    for record in store.list::<crate::claude_mapping::MappingRecord>("claude-mapping", None)? {
+        refs.insert(format!("claude-map/{}", record.context.binding_id));
+    }
+    for task in store.list::<TaskSnapshot>("task-snapshot", None)? {
+        refs.insert(task.secret_reference);
+    }
+    Ok(refs)
+}
 #[derive(Clone, Serialize, Deserialize)]
 struct AccountCache {
     account: AccountView,
@@ -1789,7 +1822,11 @@ impl Service {
                     && Some(&binding.credential_revision)
                         == record.view.credential_revision.as_ref()
                 {
+                    let changed = binding.expires_at != key.expires_at;
                     binding.expires_at = key.expires_at;
+                    if changed && binding.enabled {
+                        self.vault.prepare_helper(&self.store, &binding)?;
+                    }
                     self.store
                         .put("binding", &binding.id, &binding.account_id, &binding)?;
                 }
@@ -3896,6 +3933,8 @@ impl Service {
             self.vault.as_ref(),
             chrono::Utc::now().timestamp(),
         )?;
+        guard()?;
+        self.vault.prepare_helper(&self.store, &binding)?;
         guard()?;
         crate::config::atomic_write(&destination, &bytes)?;
         guard()?;

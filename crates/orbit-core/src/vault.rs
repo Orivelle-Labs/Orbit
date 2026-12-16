@@ -6,11 +6,17 @@ use zeroize::Zeroizing;
 pub const CREDENTIAL_SERVICE: &str = "io.powerbyte.orivelle.orbit";
 pub const LEGACY_CREDENTIAL_SERVICE: &str = "io.orivelle.orbit";
 
+mod device;
+mod grants;
+mod protector;
+pub use device::DeviceVault;
+pub use grants::GrantReader;
+
 #[cfg(any(target_os = "macos", windows, test))]
 mod entries;
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 mod macos_mapping_access;
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 mod windows_mapping_access;
 
 /// Only native services and the narrowly scoped helper can access this trait.
@@ -22,31 +28,43 @@ pub trait Vault: Send + Sync {
         self.get(reference).map(Some)
     }
     fn put(&self, reference: &str, value: &[u8]) -> Result<()>;
-    /// Create one new mapping token, with no generic put or ACL-update fallback.
+    /// Create one new mapping token, with no generic put or overwrite fallback.
     /// Readers and legacy adapters do not acquire this capability implicitly.
     fn create_claude_mapping_secret(&self, _: &str, _: &[u8]) -> Result<()> {
         Err(fail("vault_unavailable"))
     }
     fn delete(&self, reference: &str) -> Result<()>;
+    /// Called by the GUI before publishing an enabled binding. Test and
+    /// legacy adapters already supply their own reader.
+    fn prepare_helper(
+        &self,
+        _: &crate::store::Store,
+        _: &crate::identity::HelperBinding,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
+/// Legacy OS credential adapter. Production code uses it only for migration
+/// and cleanup of references discovered when the encrypted store was created.
 pub struct NativeVault {
     lock: Mutex<()>,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(test, target_os = "macos"))]
     mapping_creator: Option<macos_mapping_access::MappingSecretCreator>,
-    #[cfg(windows)]
+    #[cfg(all(test, windows))]
     mapping_creator: Option<windows_mapping_access::MappingSecretCreator>,
 }
 impl Default for NativeVault {
     fn default() -> Self {
         Self {
             lock: Mutex::new(()),
-            #[cfg(target_os = "macos")]
+            #[cfg(all(test, target_os = "macos"))]
             mapping_creator: None,
-            #[cfg(windows)]
+            #[cfg(all(test, windows))]
             mapping_creator: None,
         }
     }
 }
+#[cfg(test)]
 impl NativeVault {
     #[cfg(windows)]
     pub fn with_claude_mapping_creator(root: std::path::PathBuf, helper_sha256: String) -> Self {
@@ -123,6 +141,7 @@ impl Vault for NativeVault {
             Err(fail("vault_unavailable"))
         }
     }
+    #[cfg(test)]
     fn create_claude_mapping_secret(&self, binding_id: &str, value: &[u8]) -> Result<()> {
         let _guard = self.lock.lock().map_err(|_| fail("vault_unavailable"))?;
         #[cfg(any(target_os = "macos", windows))]

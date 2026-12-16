@@ -240,15 +240,32 @@ Codex 只取支持 `openai.responses` 的文本模型，Claude 只取支持 `ant
 
 ## vault、本地存储与启动恢复
 
-[vault](../../crates/orbit-core/src/vault.rs)使用 macOS Keychain 或 Windows 凭据管理器，
-保存签名私钥、会话、推理凭据、备份密钥及 Claude 本地 token。普通 DTO 不含机密；唯一例外是主窗口主动调用的单次 Key 揭示响应，组件在关闭、失焦、切换账户或 30 秒后清空。复制响应不含密钥，最终原生剪贴板写入与登出持有同一账户锁。
-helper 只有对应读取路径，Claude 映射 secret 的新建能力单独注入 GUI，不开放通用 ACL 更新。
+[凭据库](../../crates/orbit-core/src/vault/device.rs)在私有目录 `vault/vault.sqlite3` 中使用
+SQLCipher 保存签名私钥、会话、推理凭据、备份密钥和 Claude 本地 token。随机 256 位密钥
+经系统封装后保存在 `vault/vault.key`。首次创建先在同一文件系统验证解封和读库，再发布整个目录。
+业务库只记密钥封装的摘要。缺少已登记的库、密钥不匹配或无法解密时保留现场并停止访问。
+仅复制目录到其他设备无法恢复凭据。常规业务库备份与更新回滚不包含凭据库。
 
-两端新写入的凭据使用服务名 `io.powerbyte.orivelle.orbit`。应用标识和数据目录仍沿用
-`io.orivelle.orbit`。Windows 使用 `Local` 持久化的通用凭据，在同一台电脑上对当前用户生效。
-[凭据读取](../../crates/orbit-core/src/vault/entries.rs)优先查新服务名，只有系统确认条目不存在时，
-才按同一引用查旧服务名 `io.orivelle.orbit`。读取不会复制凭据或修改访问权限。
-删除时先清理旧条目，成功或确认不存在后再清理新条目，避免清理中断后读到旧值。
+- macOS 通过 [CryptoKit](../../crates/orbit-core/src/vault/DeviceKey.swift) 使用 Secure Enclave
+  P-256 密钥协商、HKDF-SHA256 和 AES Key Wrap。仅限本机首次解锁后使用，禁用交互认证。
+  本地保存的是硬件密钥的封装表示，正常路径无需创建或查找 Keychain 条目。
+- Windows 通过[当前用户 DPAPI](../../crates/orbit-core/src/vault/protector.rs)封装密钥，
+  加解密都禁止 UI。两端都不要求用户另设密码，也没有明文或软件密钥回退。
+
+应用标识和数据目录仍沿用 `io.orivelle.orbit`。首次初始化时从已有记录冻结迁移清单。
+仅限清单中的引用，GUI 首次需要时通过[兼容读取](../../crates/orbit-core/src/vault/entries.rs)
+先查 `io.powerbyte.orivelle.orbit`，系统确认没有条目后再查 `io.orivelle.orbit`。
+访问旧 macOS 条目仍可能出现原钥匙串授权提示。读取失败保留待迁移状态，成功后只读新库。
+旧副本保留至对应凭据撤销或清理。删除先在加密库停用，再清除相关授权文件和旧系统条目，
+清理失败可重试，旧副本不会自动恢复。
+
+[helper](../../crates/orbit-core/src/vault/grants.rs)只读取 `vault/grants` 下对应绑定的授权文件。
+每个文件有独立随机密钥，用设备封装保护，并用 XChaCha20-Poly1305 认证绑定信息和凭据。
+GUI 发布前在部署锁内核对 helper 摘要。helper 复核绑定、授权代次和有效期，无需打开凭据库。
+文件权限和设备保护不能隔离已经控制同一登录用户的其他程序。
+
+普通 DTO 不含机密。唯一例外是主窗口主动调用的单次 Key 揭示响应，组件在关闭、失焦、
+切换账户或 30 秒后清空。复制响应不含密钥，最终原生剪贴板写入与登出持有同一账户锁。
 
 [Store](../../crates/orbit-core/src/store.rs)使用私有应用目录和 SQLite WAL，保存连接/安装
 元数据、设置、任务及文件索引。图片任务包含本地提示词等业务资料，参考图、原图和预览
@@ -367,9 +384,8 @@ Claude 的配置库、活动索引和必要主设置由[Claude 协调器](../../
 每次转发有有界并发/体积/期限和原生 permit；不跟随重定向、不自动重试已发送请求，不开放
 通用代理。Orbit 必须持续运行；重启后只为经重新核验的当前活动配置恢复映射。
 
-Windows 映射 token 使用 Credential Manager 的用户作用域存储。新建绑定入口仅由 GUI
-注入，并锁定私有目录、helper 摘要及协作锁后检查不存在与写后回读；helper 不具备创建入口。
-这些检查不构成 Windows 同一用户内的应用隔离，不能将其描述为 Keychain 的应用 ACL。
+两端的映射授权文件都只含本地 token 和校验信息。GUI 独占创建入口，已有 token 不能覆盖。
+映射绑定拒绝直接调用推理凭据模式，helper 不取得真实推理密钥。
 
 ## 图片任务与平台用量
 

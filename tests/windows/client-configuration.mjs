@@ -284,7 +284,7 @@ export async function exerciseClientConfiguration(
         "guarded preview and save",
         "GUI helper with piped stdout",
         kind === "claude"
-          ? "installed Claude GUI invoked helper; Credential Manager mapping and controlled HTTPS forward"
+          ? "installed Claude GUI invoked helper with a device-protected mapping and controlled HTTPS forward"
           : "installed CLI loaded catalog and authenticated helper-backed Responses request",
         kind === "claude"
           ? "exact library restore and current client settings preserved"
@@ -300,7 +300,7 @@ export async function exerciseClientConfiguration(
     state = await invoke(page, "bootstrap");
   }
   receipt.checks.push(
-    "actual installed clients: configuration, Windows Credential Manager helper, native mapping, exact restore and revocation",
+    "installed clients, configuration, device-protected helper grants, native mapping, exact restore and revocation",
   );
   receipt.client_configuration = results;
   await writeFile(

@@ -48,7 +48,9 @@ Rust 使用已有的 1.98.0。安装语言使用锁定 Tauri CLI 2.12.2 schema�
 - [真实本地 Panel](../../crates/orbit-core/src/service/tests/panel_acceptance.rs)：受保护的独立 Panel/MySQL/TLS 与私有输入，包含 Key 管理和结果未知后的核对。
 - [合成图片/只读用量](../../crates/orbit-core/src/service/tests/release_check.rs)：真实原生消费者与本地组件，合成会话/内存 Vault。证据目录以 create_new 防止同一用例原地重放。
 - [真实图片上游](../../crates/orbit-core/src/service/tests/image_live_demo.rs)：当前明确预算与专属 fixture；重建目录不增加付款授权。
-- [Codex/Keychain roundtrip](../../crates/orbit-core/src/service/tests/macos_config_roundtrip.rs)、[NativeVault](../../crates/orbit-core/tests/macos_native_preflight.rs)和 [CLI signer](../../crates/orbit-core/tests/updater_cli.rs)：各有独立 ignored 入口，不能计入普通合成通过。
+- [设备凭据库和独立 helper](../../crates/orbit-core/tests/device_vault.rs)使用项目内临时目录、合成凭据和真实 Secure Enclave / DPAPI。在对应原生系统用 `system-integration` 构建 helper 后，将 `ORBIT_BUNDLED_HELPER_PATH` 指向项目内可执行文件，运行 `cargo test --locked -p orbit-core --test device_vault -- --ignored --exact device_round_trip_and_standalone_helper`。检查关闭桌面端连接、移走主库密钥后 helper 仍能读取指定凭据，错误模式和撤销后无输出。此检查不覆盖系统重启或正式签名升级。
+- 设置 `ORBIT_REPLACEMENT_HELPER_PATH` 指向项目内另一份不同的 helper 构建，可加测替换二进制后、主库密钥未恢复时读取同一授权。用新版 helper 运行 `cargo test --locked -p orbit-core --lib -- --ignored device_vault_migrates_a_live_claude_mapping` 验证合成旧映射的迁移、模式隔离和撤销。Windows 常规单测另覆盖当前用户 DPAPI 封装、错误上下文和篡改。
+- 旧系统存储的 [Codex/Keychain roundtrip](../../crates/orbit-core/src/service/tests/macos_config_roundtrip.rs)、[NativeVault](../../crates/orbit-core/tests/macos_native_preflight.rs)和 [CLI signer](../../crates/orbit-core/tests/updater_cli.rs)各有独立 ignored 入口，不能计入普通合成通过。
 
 未运行与 ignored 分开记录；历史预算、凭据及真实客户端写入授权不延续。Windows 真实多屏/DPI、全新 WebView2 引导和 macOS 完整签名包安装/在线更新等，须按实际候选另行提供证据。
 
