@@ -2,7 +2,7 @@
 
 use fs2::FileExt;
 use keyring_core::api::CredentialStoreApi;
-use orbit_core::vault::{NativeVault, Vault};
+use orbit_core::vault::{CREDENTIAL_SERVICE, LEGACY_CREDENTIAL_SERVICE, NativeVault, Vault};
 use rand::{RngCore, rngs::OsRng};
 use serde::Serialize;
 use std::{
@@ -15,7 +15,6 @@ use std::{
 use zeroize::Zeroizing;
 
 type ProbeResult<T> = Result<T, &'static str>;
-const SERVICE: &str = "io.orivelle.orbit";
 const PROBE_PREFIX: &str = "macos-native-preflight-20261021-";
 const STEPS: [&str; 10] = [
     "reference_absent",
@@ -222,17 +221,20 @@ fn exact_reference_absent(reference: &str) -> ProbeResult<()> {
     // no store enumeration, attributes or other references are queried.
     let store = apple_native_keyring_store::keychain::Store::new()
         .map_err(|_| "native_keychain_absence_store_failed")?;
-    let entry = store
-        .build(SERVICE, reference, Some(&HashMap::new()))
-        .map_err(|_| "native_keychain_absence_entry_failed")?;
-    match entry.get_secret() {
-        Err(keyring_core::Error::NoEntry) => Ok(()),
-        Ok(value) => {
-            drop(Zeroizing::new(value));
-            Err("native_keychain_reference_not_absent")
+    for service in [CREDENTIAL_SERVICE, LEGACY_CREDENTIAL_SERVICE] {
+        let entry = store
+            .build(service, reference, Some(&HashMap::new()))
+            .map_err(|_| "native_keychain_absence_entry_failed")?;
+        match entry.get_secret() {
+            Err(keyring_core::Error::NoEntry) => {}
+            Ok(value) => {
+                drop(Zeroizing::new(value));
+                return Err("native_keychain_reference_not_absent");
+            }
+            Err(_) => return Err("native_keychain_absence_unverified"),
         }
-        Err(_) => Err("native_keychain_absence_unverified"),
     }
+    Ok(())
 }
 
 fn run_probe() -> ProbeResult<()> {

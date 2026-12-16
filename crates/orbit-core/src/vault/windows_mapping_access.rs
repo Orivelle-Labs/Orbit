@@ -1,12 +1,11 @@
 //! GUI-only creation of new Windows Credential Manager mapping tokens.
 //! Windows credentials are scoped to the user, not to a per-application ACL.
-use super::NativeVault;
+use super::entries::Entries;
 use crate::{
     error::{Result, fail},
     identity::sha256,
 };
 use std::path::PathBuf;
-use zeroize::Zeroizing;
 
 pub(super) struct MappingSecretCreator {
     root: PathBuf,
@@ -43,18 +42,6 @@ impl MappingSecretCreator {
             return Err(fail("helper_artifact_invalid"));
         }
         let reference = format!("claude-map/{binding_id}");
-        let entry = NativeVault::entry(&reference)?;
-        match entry.get_secret() {
-            Err(keyring_core::Error::NoEntry) => {}
-            _ => return Err(fail("vault_unavailable")),
-        }
-        entry
-            .set_secret(value)
-            .map_err(|_| fail("vault_unavailable"))?;
-        let readback = Zeroizing::new(entry.get_secret().map_err(|_| fail("vault_unavailable"))?);
-        if readback.as_slice() != value {
-            return Err(fail("vault_unavailable"));
-        }
-        Ok(())
+        Entries::native(&reference)?.create_windows_mapping(value)
     }
 }

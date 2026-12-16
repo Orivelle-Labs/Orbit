@@ -1,5 +1,6 @@
 //! Create-only ACLs for new Claude mapping local tokens. No existing item ACL
 //! is changed, and no helper path, service, account or ACL arrives through IPC.
+use super::{CREDENTIAL_SERVICE as SERVICE, entries::Entries};
 use crate::{
     error::{Result, fail},
     helper_artifact::{MAX_HELPER_BYTES, binary_name},
@@ -32,7 +33,6 @@ use std::{
     ptr,
 };
 
-const SERVICE: &str = "io.orivelle.orbit";
 const GENERIC_PASSWORD: u32 = u32::from_be_bytes(*b"genp");
 const SERVICE_ATTRIBUTE: u32 = u32::from_be_bytes(*b"svce");
 const ACCOUNT_ATTRIBUTE: u32 = u32::from_be_bytes(*b"acct");
@@ -816,6 +816,7 @@ impl MappingSecretCreator {
         let reader = helper.trusted_application()?;
         let writer = TrustedApplication::create(None)?;
         let access = MappingAccess::create(&writer, &reader)?;
+        Entries::native(&scope.account)?.require_unused()?;
         // Cooperative deployment is excluded until creation and readback end.
         // The public path-based OS APIs still cannot make this atomic against
         // a non-cooperating same-UID attacker; this is not an updater identity

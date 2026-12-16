@@ -3,7 +3,7 @@
 //! Desktop may observe the temporary shared defaults. No helper/client is run.
 
 use super::*;
-use crate::vault::NativeVault;
+use crate::vault::{CREDENTIAL_SERVICE, LEGACY_CREDENTIAL_SERVICE, NativeVault};
 use fs2::FileExt;
 use futures_util::FutureExt;
 use std::{
@@ -17,7 +17,6 @@ use std::{
 };
 
 type ProbeResult<T> = std::result::Result<T, &'static str>;
-const SERVICE: &str = "io.orivelle.orbit";
 const OPT_IN: &str = "CONFIRM_SHARED_CODEX_CONFIG_WRITE_AND_RESTORE";
 
 // Locked apple-native-keyring-store 1.0.2 inherits keyring-core 1.0.1's
@@ -70,7 +69,13 @@ unsafe extern "C" {
     static kSecUseAuthenticationUIFail: Ref;
 }
 fn exact_absence(reference: &str) -> ProbeResult<()> {
-    let service = CString::new(SERVICE).map_err(|_| "absence_input_invalid")?;
+    for service in [CREDENTIAL_SERVICE, LEGACY_CREDENTIAL_SERVICE] {
+        service_absence(service, reference)?;
+    }
+    Ok(())
+}
+fn service_absence(service: &str, reference: &str) -> ProbeResult<()> {
+    let service = CString::new(service).map_err(|_| "absence_input_invalid")?;
     let account = CString::new(reference).map_err(|_| "absence_input_invalid")?;
     let mut keychain = ptr::null();
     let status = unsafe { SecKeychainCopyDomainDefault(0, &mut keychain) };
@@ -172,7 +177,7 @@ fn record_step(record: &SharedRecord, step: &'static str, state: &'static str) -
 }
 
 /// No namespace access is permitted. Every API access must name one of four
-/// predeclared refs; all four raw absence checks finish before any native put.
+/// predeclared refs; check both service names for every ref before any native put.
 struct OwnedNativeVault {
     native: NativeVault,
     record: SharedRecord,
