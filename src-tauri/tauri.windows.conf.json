@@ -4,6 +4,9 @@
       {
         "label": "main",
         "title": "Orivelle Orbit",
+        "visible": false,
+        "transparent": true,
+        "shadow": false,
         "width": 1120,
         "height": 780,
         "minWidth": 640,

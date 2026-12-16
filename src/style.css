@@ -5,7 +5,6 @@
     -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Microsoft YaHei", sans-serif;
   color: #24372f;
-  background: #f8faf8;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -40,7 +39,6 @@
   --danger: #f4a09b;
   --success: #9bd8b2;
   color: var(--text);
-  background: var(--page);
   color-scheme: dark;
 }
 * {
@@ -88,6 +86,10 @@ html:not(.menubar-window) #app {
 html:not(.menubar-window) #app {
   display: grid;
   grid-template-rows: var(--topbar-height) minmax(0, 1fr);
+}
+/* Clip the page color together with the window during the desktop reveal. */
+html:not(.menubar-window) #app:not(:empty) {
+  background: var(--page);
 }
 button,
 input,

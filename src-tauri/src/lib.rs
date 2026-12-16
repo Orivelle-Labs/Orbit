@@ -256,6 +256,7 @@ pub fn run() {
                 app.manage(native);
                 observe_native(app.handle(), service)?;
             }
+            desktop::launch_main(app)?;
             if let Err(error) = desktop::setup(app) {
                 eprintln!("Orbit tray setup failed: {error}");
             }

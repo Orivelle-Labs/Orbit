@@ -15,6 +15,9 @@
       {
         "label": "main",
         "title": "Orivelle Orbit",
+        "visible": false,
+        "transparent": true,
+        "shadow": false,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "trafficLightPosition": {
