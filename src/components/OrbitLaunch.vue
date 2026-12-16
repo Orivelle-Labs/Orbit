@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from "vue";
 
 const emit = defineEmits<{ done: [] }>();
 const logo = ref<SVGSVGElement>();
+const drawMs = 1720;
 const finish = () => emit("done");
 const media = window.matchMedia("(prefers-reduced-motion: reduce)");
 const events = ["pointerdown", "keydown", "resize", "blur"] as const;
@@ -26,7 +27,6 @@ onMounted(() => {
   const start = logo.value.getBoundingClientRect();
   const x = mark.left + mark.width / 2 - bounds.left;
   const y = mark.top + mark.height / 2 - bounds.top;
-  const drawMs = 760;
   const dockMs = 480;
   const revealMs = 480;
   app.inert = true;
@@ -85,6 +85,7 @@ onUnmounted(() => {
     <svg
       ref="logo"
       class="orbit-launch"
+      :style="{ '--orbit-draw-time': `${drawMs}ms` }"
       aria-hidden="true"
       viewBox="0 0 256 256"
       width="144"
@@ -114,11 +115,13 @@ onUnmounted(() => {
 }
 .orbit-launch path {
   stroke-dasharray: 1;
-  animation: orbit-draw 620ms 80ms cubic-bezier(0.25, 0.5, 0.5, 1) both;
+  animation: orbit-draw calc(var(--orbit-draw-time) - 80ms) 80ms
+    cubic-bezier(0.25, 0.5, 0.5, 1) both;
 }
 .orbit-launch circle {
   transform-origin: 128px 128px;
-  animation: orbit-trace 682ms 48ms cubic-bezier(0.25, 0.5, 0.5, 1) both;
+  animation: orbit-trace calc(var(--orbit-draw-time) - 48ms) 48ms
+    cubic-bezier(0.25, 0.5, 0.5, 1) both;
 }
 @keyframes orbit-trace {
   from {

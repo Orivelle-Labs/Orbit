@@ -18,7 +18,8 @@ test.describe("desktop launch", () => {
       const logo = document.querySelector(".orbit-launch")!;
       const dock = logo.getAnimations()[0]!;
       const reveal = app.getAnimations()[0]!;
-      const landing = Number(dock.effect!.getComputedTiming().endTime);
+      const movement = dock.effect!.getComputedTiming();
+      const landing = Number(movement.endTime);
       const opening = reveal.effect!.getComputedTiming();
       reveal.currentTime = 0;
       const initialClip = getComputedStyle(app).clipPath;
@@ -43,7 +44,12 @@ test.describe("desktop launch", () => {
         dx: landed.x - mark.x,
         dy: landed.y - mark.y,
         sizeDelta: landed.width - mark.width,
-        afterLanding: Number(opening.delay) >= landing,
+        drawingEnds: Array.from(logo.querySelectorAll("path, circle"), (part) =>
+          Number(part.getAnimations()[0]!.effect!.getComputedTiming().endTime),
+        ),
+        movementStart: movement.delay,
+        landing,
+        revealStart: opening.delay,
         duration: Number(opening.endTime),
       };
     });
@@ -52,13 +58,16 @@ test.describe("desktop launch", () => {
       inert: true,
       outsideClip: true,
       collapsed: true,
-      afterLanding: true,
+      movementStart: 1720,
+      landing: 2200,
+      revealStart: 2200,
+      duration: 2680,
     });
     expect(frame.dx).toBeCloseTo(0);
     expect(frame.dy).toBeCloseTo(0);
     expect(frame.sizeDelta).toBeCloseTo(0);
-    expect(frame.duration).toBeGreaterThanOrEqual(1600);
-    expect(frame.duration).toBeLessThanOrEqual(1900);
+    expect(frame.drawingEnds).toHaveLength(2);
+    for (const end of frame.drawingEnds) expect(end).toBeCloseTo(1720);
     expect(await calls(page, "refresh_account")).toBe(1);
     await expect(page.locator(".orbit-launch")).toHaveCount(0);
     await expect(page.locator("#app")).toHaveCSS("clip-path", "none");
