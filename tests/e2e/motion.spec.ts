@@ -31,9 +31,8 @@ test.describe("desktop launch", () => {
       const initialMark = logo.getBoundingClientRect();
       const initialName = name.getBoundingClientRect();
       const glow = getComputedStyle(halo);
-      const visibleGlow =
-        glow.backgroundImage.includes("radial-gradient") &&
-        Number(glow.opacity) > 0.9;
+      const initialOpacity = Number(glow.opacity);
+      const glowWidth = halo.getBoundingClientRect().width;
       for (const animation of animations) animation.currentTime = landing;
       reveal.currentTime = Number(opening.delay);
       const mark = app.querySelector(".brand-mark")!.getBoundingClientRect();
@@ -54,8 +53,10 @@ test.describe("desktop launch", () => {
         brand: name.textContent,
         startSize: initialMark.width,
         stacked: initialName.y > initialMark.y + initialMark.height / 2,
-        visibleGlow,
-        glowFading: landingOpacity > 0 && landingOpacity < 0.9,
+        radialGlow: glow.backgroundImage.includes("radial-gradient"),
+        initialOpacity,
+        glowWidth,
+        glowFading: landingOpacity > 0 && landingOpacity < initialOpacity,
         revealedGlow: glow.opacity,
         sidebarHidden: getComputedStyle(app.querySelector(".brand")!).opacity,
         nameDx: landedName.x - word.x,
@@ -85,7 +86,8 @@ test.describe("desktop launch", () => {
       brand: "Orivelle Orbit",
       startSize: 184,
       stacked: true,
-      visibleGlow: true,
+      radialGlow: true,
+      initialOpacity: 0.66,
       glowFading: true,
       revealedGlow: "0",
       sidebarHidden: "0",
@@ -94,6 +96,7 @@ test.describe("desktop launch", () => {
       revealStart: 1720,
       duration: 2200,
     });
+    expect(frame.glowWidth).toBeCloseTo(frame.startSize * 1.7, 1);
     expect(frame.dx).toBeCloseTo(0);
     expect(frame.dy).toBeCloseTo(0);
     expect(frame.sizeDelta).toBeCloseTo(0);
