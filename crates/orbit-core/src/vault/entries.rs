@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 /// Two exact service names for a single reference. Building an entry does not
-/// read its secret. The helper shares this lookup and must never migrate on read.
+/// read its secret. Only the GUI migrates a previously recorded reference.
 pub(super) struct Entries {
     current: Entry,
     legacy: Entry,
@@ -83,7 +83,7 @@ impl Entries {
         Ok(())
     }
 
-    /// Called under the deployment lock before creating a Claude mapping.
+    #[cfg(test)]
     pub(super) fn require_unused(&self) -> Result<()> {
         match self.get_optional() {
             Ok(None) => Ok(()),
@@ -91,7 +91,7 @@ impl Entries {
         }
     }
 
-    #[cfg(any(windows, test))]
+    #[cfg(test)]
     pub(super) fn create_windows_mapping(&self, value: &[u8]) -> Result<()> {
         self.require_unused()?;
         self.put(value)?;

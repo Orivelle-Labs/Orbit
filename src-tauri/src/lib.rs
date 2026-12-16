@@ -19,7 +19,7 @@ use orbit_core::{
     service::Service,
     store::Store,
     system::SystemPaths,
-    vault::{DeniedVault, NativeVault, Vault},
+    vault::{DeniedVault, DeviceVault, Vault},
 };
 use std::{path::PathBuf, sync::Arc};
 use tauri::{Emitter, Manager};
@@ -80,16 +80,13 @@ fn prepare_native(
         paths
     };
     let vault: Arc<dyn Vault> = if authorized {
-        #[cfg(any(target_os = "macos", windows))]
-        let native = NativeVault::with_claude_mapping_creator(
-            root.clone(),
+        let native = DeviceVault::open(
+            &store,
             paths
                 .helper_expected_sha256
                 .clone()
                 .ok_or_else(|| fail("helper_artifact_invalid"))?,
-        );
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let native = NativeVault::default();
+        )?;
         Arc::new(native)
     } else {
         Arc::new(DeniedVault)

@@ -1658,6 +1658,9 @@ impl ConfigEngine<'_> {
                     return Err(fail("credential_missing"));
                 }
             }
+            if current.enabled {
+                self.vault.prepare_helper(self.store, &current)?;
+            }
             grants.push(current);
         }
         // Inspect every file before any repair write. External changes stop the whole recovery.
@@ -1727,6 +1730,7 @@ impl ConfigEngine<'_> {
                 .get::<HelperBinding>("binding", id)?
                 .ok_or_else(|| fail("binding_disabled"))?;
             b.enabled = true;
+            self.vault.prepare_helper(self.store, &b)?;
             self.check_policy()?;
             self.check_context(journal, operation)?;
             self.store.put("binding", id, &b.account_id, &b)?;
@@ -1978,7 +1982,8 @@ impl ConfigEngine<'_> {
                             (Some(a), Some(b)) => Some(a.min(b)),
                             (Some(a), None) | (None, Some(a)) => Some(a),
                             (None, None) => None,
-                        }
+                        };
+                        self.vault.prepare_helper(self.store, &next)?;
                     }
                     Err(_) if operation.restore => next.enabled = false,
                     Err(error) => return Err(error),

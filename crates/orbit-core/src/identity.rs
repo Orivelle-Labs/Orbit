@@ -159,7 +159,7 @@ pub fn sign_proof(
             .to_bytes(),
     ))
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HelperBinding {
     pub id: String,
