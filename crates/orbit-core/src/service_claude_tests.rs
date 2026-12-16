@@ -341,7 +341,7 @@ fn mapping_fixture() -> tests::PolicyFixture {
 #[tokio::test]
 #[ignore = "requires Secure Enclave or DPAPI and ORBIT_BUNDLED_HELPER_PATH"]
 async fn device_vault_migrates_a_live_claude_mapping_without_exporting_the_upstream_key() {
-    use crate::{helper_artifact::deploy_embedded, vault::DeviceVault};
+    use crate::{helper_artifact::binary_name, vault::DeviceVault};
     let source = PathBuf::from(std::env::var_os("ORBIT_BUNDLED_HELPER_PATH").unwrap())
         .canonicalize()
         .unwrap();
@@ -354,7 +354,41 @@ async fn device_vault_migrates_a_live_claude_mapping_without_exporting_the_upstr
     let hash = sha256(&bytes);
     // The original installation, journal and profile use synthetic paths.
     // The injected legacy adapter cannot read the user's system credentials.
-    let f = mapping_fixture();
+    let mut f = mapping_fixture();
+    // The general policy fixture uses non-production shorthand references.
+    // Give this migration fixture the exact historical names and payloads.
+    let origin = &f.record.view.panel_origin;
+    let mut installation = f.service.store.installation(origin).unwrap().unwrap();
+    let backup = f.vault.get(&installation.backup_reference).unwrap();
+    installation.backup_reference = format!("installation/{}/backup", installation.id);
+    f.vault
+        .put(&installation.backup_reference, &backup)
+        .unwrap();
+    f.service
+        .store
+        .put(
+            "installation",
+            &sha256(origin.as_bytes()),
+            origin,
+            &installation,
+        )
+        .unwrap();
+    let session = f.vault.get(&f.record.session_reference).unwrap();
+    f.record.session_reference = format!(
+        "account/{}/{}/session",
+        installation.id,
+        sha256(f.record.view.account_id.as_bytes())
+    );
+    f.vault.put(&f.record.session_reference, &session).unwrap();
+    f.service
+        .store
+        .put(
+            "connection",
+            &f.record.view.id,
+            &f.record.view.account_id,
+            &f.record,
+        )
+        .unwrap();
     let preview = automatic_preview(&f.service, &f);
     let context = mapping_context(&f.service, &preview);
     f.service
@@ -362,7 +396,7 @@ async fn device_vault_migrates_a_live_claude_mapping_without_exporting_the_upstr
         .unwrap();
     f.service.stop_claude_mappings();
     let store = &f.service.store;
-    let exe = deploy_embedded(store, &bytes, &hash, env!("CARGO_PKG_VERSION")).unwrap();
+    let exe = store.root.join("bin").join(binary_name());
     let id = &context.binding_id;
     let local = crate::claude_mapping::mapped_helper_token(
         id,
@@ -371,7 +405,10 @@ async fn device_vault_migrates_a_live_claude_mapping_without_exporting_the_upstr
         chrono::Utc::now().timestamp(),
     )
     .unwrap();
-    let vault = DeviceVault::open_with_legacy(store, hash, f.vault.clone()).unwrap();
+    let activation =
+        DeviceVault::activate_with_legacy(store, &bytes, &hash, f.vault.clone()).unwrap();
+    assert!(activation.ready);
+    let vault = activation.vault;
     let invoke = |mode: &str| {
         std::process::Command::new(&exe)
             .args([mode, id])

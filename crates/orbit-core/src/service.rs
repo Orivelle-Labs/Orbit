@@ -109,6 +109,108 @@ pub(crate) fn legacy_vault_references(store: &Store) -> Result<HashSet<String>> 
     }
     Ok(refs)
 }
+
+/// Stale history can outlive a deleted item. Live identities and sessions
+/// must still be usable after reading the staged database from disk.
+pub(crate) fn validate_migrated_credentials(store: &Store, vault: &dyn Vault) -> Result<()> {
+    for installation in store.list::<Installation>("installation", None)? {
+        if store
+            .meta(&format!("installation_forgetting/{}", installation.id))?
+            .as_deref()
+            == Some("1")
+        {
+            continue;
+        }
+        crate::identity::installation_key(&installation, vault)?;
+        if installation.backup_reference != format!("installation/{}/backup", installation.id)
+            || vault.get(&installation.backup_reference)?.len() != 32
+        {
+            return Err(fail("backup_invalid"));
+        }
+    }
+    for account in store.list::<ConnectionRecord>("connection", None)? {
+        if !matches!(
+            account.session_status.as_str(),
+            "authenticated" | "refreshing"
+        ) {
+            continue;
+        }
+        read_session(&account, vault)?;
+        if let Some(reference) = &account.credential_reference {
+            validate_migrated_inference(
+                vault,
+                reference,
+                &account.view.panel_origin,
+                &account.installation_id,
+                &account.view.account_id,
+                account.authorization_epoch,
+                account.view.credential_revision.as_deref(),
+            )?;
+        }
+    }
+    for key in store.list::<api_keys::KeyCredential>("api-key-credential", None)? {
+        if key.enabled
+            && store
+                .meta(&crate::identity::credential_disabled_reference(
+                    &key.secret_reference,
+                ))?
+                .as_deref()
+                != Some("1")
+        {
+            validate_migrated_inference(
+                vault,
+                &key.secret_reference,
+                &key.origin,
+                &key.installation_id,
+                &key.account_id,
+                key.authorization_epoch,
+                Some(&key.key_revision),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_migrated_inference(
+    vault: &dyn Vault,
+    reference: &str,
+    origin: &str,
+    installation: &str,
+    account: &str,
+    epoch: u64,
+    revision: Option<&str>,
+) -> Result<()> {
+    let secret: InferenceSecret =
+        serde_json::from_slice(&vault.get(reference)?).map_err(|_| fail("credential_missing"))?;
+    if secret.origin != origin
+        || secret.installation_id != installation
+        || secret.account_id != account
+        || secret.authorization_epoch != epoch
+        || Some(secret.credential_revision.as_str()) != revision
+        || !secret.token.starts_with("orv_sk_")
+        || secret.token.len() > 4096
+        || secret.token.chars().any(char::is_whitespace)
+    {
+        return Err(fail("credential_missing"));
+    }
+    Ok(())
+}
+
+fn read_session(record: &ConnectionRecord, vault: &dyn Vault) -> Result<ProofSession> {
+    let bytes = vault.get(&record.session_reference)?;
+    let envelope: SessionEnvelope =
+        serde_json::from_slice(&bytes).map_err(|_| fail("credential_missing"))?;
+    if envelope.origin != record.view.panel_origin
+        || envelope.account_id != record.view.account_id
+        || envelope.installation_id != record.installation_id
+    {
+        return Err(fail("account_scope_mismatch"));
+    }
+    let serialized = Zeroizing::new(
+        serde_json::to_vec(&envelope.session).map_err(|_| fail("serialization_failed"))?,
+    );
+    serde_json::from_slice(&serialized).map_err(|_| fail("credential_missing"))
+}
 #[derive(Clone, Serialize, Deserialize)]
 struct AccountCache {
     account: AccountView,
@@ -830,19 +932,7 @@ impl Service {
     }
     fn session(&self, record: &ConnectionRecord) -> Result<ProofSession> {
         self.http.require_panel_origin(&record.view.panel_origin)?;
-        let bytes = self.vault.get(&record.session_reference)?;
-        let envelope: SessionEnvelope =
-            serde_json::from_slice(&bytes).map_err(|_| fail("credential_missing"))?;
-        if envelope.origin != record.view.panel_origin
-            || envelope.account_id != record.view.account_id
-            || envelope.installation_id != record.installation_id
-        {
-            return Err(fail("account_scope_mismatch"));
-        }
-        let serialized = Zeroizing::new(
-            serde_json::to_vec(&envelope.session).map_err(|_| fail("serialization_failed"))?,
-        );
-        serde_json::from_slice(&serialized).map_err(|_| fail("credential_missing"))
+        read_session(record, self.vault.as_ref())
     }
     fn save_session(&self, record: &ConnectionRecord, session: ProofSession) -> Result<()> {
         let bytes = Zeroizing::new(

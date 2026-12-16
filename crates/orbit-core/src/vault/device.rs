@@ -23,6 +23,8 @@ const MARKER: &str = "device_vault_v1";
 const KEY: &str = "vault.key";
 const DB: &str = "vault.sqlite3";
 const PURPOSE: &[u8] = b"io.powerbyte.orivelle.orbit/sqlcipher/v1";
+mod activation;
+pub use activation::Activation;
 #[cfg(test)]
 mod tests;
 pub(super) const MAX_SECRET: usize = 64 * 1024;
@@ -144,7 +146,7 @@ fn initialize(store: &Store, dir: &Path, protector: &dyn Protector) -> Result<()
     let pending = crate::service::legacy_vault_references(store)?;
     let stage = tempfile::Builder::new()
         .prefix(".vault-")
-        .tempdir_in(&store.root)
+        .tempdir_in(dir.parent().ok_or_else(|| fail("vault_unavailable"))?)
         .map_err(unavailable)?;
     private_directory(stage.path())?;
     let key = random_key()?;
@@ -178,7 +180,7 @@ fn initialize(store: &Store, dir: &Path, protector: &dyn Protector) -> Result<()
     drop(open_existing(stage.path(), None, protector)?);
     fs::rename(stage.path(), dir).map_err(unavailable)?;
     #[cfg(unix)]
-    fs::File::open(&store.root)
+    fs::File::open(dir.parent().ok_or_else(|| fail("vault_unavailable"))?)
         .and_then(|f| f.sync_all())
         .map_err(unavailable)?;
     Ok(())
@@ -193,16 +195,8 @@ pub struct DeviceVault {
 }
 
 impl DeviceVault {
-    pub fn open(store: &Store, helper_hash: String) -> Result<Self> {
-        Self::open_with_legacy(store, helper_hash, Arc::new(NativeVault::default()))
-    }
-    pub(crate) fn open_with_legacy(
-        store: &Store,
-        helper_hash: String,
-        legacy: Arc<dyn Vault>,
-    ) -> Result<Self> {
-        Self::with_backends(store, helper_hash, Arc::new(Device), legacy)
-    }
+    // Construct a partially migrated v1 database for compatibility tests.
+    #[cfg(test)]
     fn with_backends(
         store: &Store,
         helper_hash: String,
@@ -223,15 +217,13 @@ impl DeviceVault {
             store.set_meta(MARKER, &digest)?;
         }
         private_directory(&dir.join("grants"))?;
-        let vault = Self {
+        Ok(Self {
             root: store.root.clone(),
             helper_hash,
             protector,
             legacy,
             db: Mutex::new(db),
-        };
-        vault.reconcile_helpers(store)?;
-        Ok(vault)
+        })
     }
 
     /// Hardware operations run outside the connection lock. Serialize the
