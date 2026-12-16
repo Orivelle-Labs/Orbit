@@ -182,17 +182,19 @@ onUnmounted(() => {
   width: max-content;
   height: max-content;
   white-space: nowrap;
+  text-shadow: 0 0 3px color-mix(in srgb, var(--page) 75%, transparent);
   animation: orbit-name-in 340ms 180ms ease-out backwards;
 }
 .orbit-launch .launch-glow {
   position: absolute;
-  inset: -45%;
-  opacity: 0.96;
+  inset: -35%;
+  opacity: 0.66;
   background: radial-gradient(
     closest-side,
-    var(--page) 48%,
-    color-mix(in srgb, var(--page) 88%, transparent) 61%,
-    color-mix(in srgb, var(--page) 12%, transparent) 90%,
+    var(--page) 0%,
+    color-mix(in srgb, var(--page) 86%, transparent) 41%,
+    color-mix(in srgb, var(--page) 56%, transparent) 65%,
+    color-mix(in srgb, var(--page) 13%, transparent) 86%,
     transparent
   );
   animation:
