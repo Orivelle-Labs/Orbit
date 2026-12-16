@@ -180,6 +180,17 @@ export async function fixture(
           }
           if (command === "plugin:event|unlisten") return;
           const control = testWindow.__ORBIT_TEST__;
+          if (command === "plugin:event|emit_to") {
+            if (
+              (args.target as { label?: string })?.label === "main" &&
+              args.event === "orbit://launch-finished"
+            ) {
+              control.counts[args.event] =
+                (control.counts[args.event] ?? 0) + 1;
+              return;
+            }
+            throw { code: "unsupported_fixture_event" };
+          }
           control.counts[command] = (control.counts[command] ?? 0) + 1;
           const request = (args.request ?? {}) as Record<string, unknown>;
           control.lastRequests[command] = structuredClone(request);

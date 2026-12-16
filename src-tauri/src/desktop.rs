@@ -4,7 +4,7 @@ use crate::commands::Native;
 use orbit_core::dto::{BootstrapView, SettingsView};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
-    App, AppHandle, Emitter, Manager,
+    App, AppHandle, Emitter, Listener, Manager,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -90,6 +90,55 @@ fn current_labels(app: &AppHandle) -> &'static Labels {
         .and_then(|native| native.service.store.settings().ok())
         .map(|settings| labels(&settings.locale))
         .unwrap_or(&ZH)
+}
+
+#[cfg(target_os = "macos")]
+fn hide_title_buttons(window: &tauri::WebviewWindow, hidden: bool) -> tauri::Result<()> {
+    use objc2_app_kit::{NSWindow, NSWindowButton};
+    // Called only in setup or on the AppKit main thread while the window is
+    // alive. Keep the overlay title bar and its configured button positions.
+    let native = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
+    for kind in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(button) = native.standardWindowButton(kind) {
+            button.setHidden(hidden);
+        }
+    }
+    // Unhiding the buttons resets their inset in AppKit. Wry reapplies the
+    // configured trafficLightPosition when its content view redraws.
+    if !hidden && let Some(content) = native.contentView() {
+        content.setNeedsDisplay(true);
+    }
+    Ok(())
+}
+
+pub(crate) fn launch_main(app: &App) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    #[cfg(target_os = "macos")]
+    hide_title_buttons(&window, true)?;
+    let (finished, completion) = tokio::sync::oneshot::channel();
+    let listener = window.once("orbit://launch-finished", move |_| {
+        let _ = finished.send(());
+    });
+    window.show()?;
+    tauri::async_runtime::spawn(async move {
+        // Recover the native controls even if the WebView fails to signal.
+        // Never show or focus the window again if the user hid it mid-launch.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), completion).await;
+        window.unlisten(listener);
+        let main = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            #[cfg(target_os = "macos")]
+            let _ = hide_title_buttons(&main, false);
+            let _ = main.set_shadow(true);
+        });
+    });
+    Ok(())
 }
 
 pub(crate) fn setup(app: &mut App) -> tauri::Result<()> {

@@ -48,29 +48,8 @@
   :root {
     --ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
   }
-  .launching .brand {
+  .launching .brand-mark {
     opacity: 0;
-  }
-  .launching
-    .page-container
-    > :is(
-      .page-heading,
-      .field-hint,
-      .account-strip,
-      .client-list,
-      .home-footnote,
-      .image-entry
-    ) {
-    animation: orbit-enter 160ms 836ms var(--ease-out) backwards;
-  }
-  .launching .page-container > .account-strip {
-    animation-delay: 850ms;
-  }
-  .launching .page-container > .client-list {
-    animation-delay: 865ms;
-  }
-  .launching .page-container > :is(.home-footnote, .image-entry) {
-    animation-delay: 880ms;
   }
   .sidebar nav::before {
     transition:
@@ -178,6 +157,7 @@
     rotate: 180deg;
   }
   :root.changing-theme,
+  .changing-theme #app,
   .changing-theme .sidebar nav::before,
   .changing-theme
     :is(

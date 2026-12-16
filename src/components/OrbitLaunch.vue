@@ -2,49 +2,94 @@
 import { onMounted, onUnmounted, ref } from "vue";
 
 const emit = defineEmits<{ done: [] }>();
-const launch = ref<HTMLElement>();
+const logo = ref<SVGSVGElement>();
 const finish = () => emit("done");
-let timeout: number;
-const events = [
-  "pointerdown",
-  "keydown",
-  "resize",
-  "blur",
-  "visibilitychange",
-] as const;
 const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+const events = ["pointerdown", "keydown", "resize", "blur"] as const;
+function onVisibilityChange() {
+  if (document.hidden) finish();
+}
+let app: HTMLElement | null;
+let dock: Animation | undefined;
+let reveal: Animation | undefined;
+let timeout: number;
 
 onMounted(() => {
-  // Land on the live brand, including the narrow horizontal navigation layout.
-  const target = document.querySelector<HTMLElement>(".brand-mark");
-  const word = document.querySelector<HTMLElement>(".brand-name");
-  if (!launch.value || !target || !word || media.matches) return finish();
+  app = document.getElementById("app");
+  const target = app?.querySelector<HTMLElement>(".brand-mark");
+  if (!app?.animate || !logo.value || !target || media.matches) return finish();
+
+  // The real page stays mounted and initializes behind the clip. Measure its
+  // brand so the same handoff works with the narrow horizontal navigation.
+  const bounds = app.getBoundingClientRect();
   const mark = target.getBoundingClientRect();
-  const name = word.getBoundingClientRect();
-  const style = launch.value.style;
-  style.setProperty("--mark-x", mark.left + mark.width / 2 + "px");
-  style.setProperty("--mark-y", mark.top + mark.height / 2 + "px");
-  style.setProperty("--mark-scale", String(mark.width / 132));
-  style.setProperty("--name-x", name.left + name.width / 2 + "px");
-  style.setProperty("--name-y", name.top + name.height / 2 + "px");
+  const start = logo.value.getBoundingClientRect();
+  const x = mark.left + mark.width / 2 - bounds.left;
+  const y = mark.top + mark.height / 2 - bounds.top;
+  const drawMs = 760;
+  const dockMs = 480;
+  const revealMs = 480;
+  app.inert = true;
+  dock = logo.value.animate(
+    [
+      { transform: "none" },
+      {
+        transform: `translate(${x - bounds.width / 2}px, ${y - bounds.height / 2}px) scale(${mark.width / start.width})`,
+        filter: "none",
+      },
+    ],
+    {
+      delay: drawMs,
+      duration: dockMs,
+      easing: "cubic-bezier(.45,0,.18,1)",
+      fill: "both",
+    },
+  );
+  reveal = app.animate(
+    [
+      {
+        clipPath: `inset(${y}px ${bounds.width - x}px ${bounds.height - y}px ${x}px round 28px)`,
+      },
+      // Clear the near edges first so the title and navigation settle early.
+      {
+        offset: 0.4,
+        clipPath: `inset(0px ${(bounds.width - x) * 0.6}px ${(bounds.height - y) * 0.6}px 0px round 18px)`,
+      },
+      { clipPath: "inset(0px 0px 0px 0px round 0px)" },
+    ],
+    {
+      delay: drawMs + dockMs,
+      duration: revealMs,
+      easing: "cubic-bezier(.32,0,.16,1)",
+      fill: "both",
+    },
+  );
+  reveal.onfinish = finish;
   for (const type of events) window.addEventListener(type, finish, true);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   media.addEventListener("change", finish);
-  timeout = window.setTimeout(finish, 1150);
+  timeout = window.setTimeout(finish, drawMs + dockMs + revealMs + 250);
 });
 onUnmounted(() => {
   window.clearTimeout(timeout);
   for (const type of events) window.removeEventListener(type, finish, true);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   media.removeEventListener("change", finish);
+  dock?.cancel();
+  reveal?.cancel();
+  if (app) app.inert = false;
 });
 </script>
 <template>
-  <div
-    ref="launch"
-    class="orbit-launch"
-    aria-hidden="true"
-    @animationend.self="finish"
-  >
-    <svg viewBox="0 0 256 256" width="132" height="132">
+  <Teleport to="body">
+    <svg
+      ref="logo"
+      class="orbit-launch"
+      aria-hidden="true"
+      viewBox="0 0 256 256"
+      width="144"
+      height="144"
+    >
       <path
         pathLength="1"
         d="M205.274 107.294 A80 80 0 1 1 148.706 50.726"
@@ -54,56 +99,26 @@ onUnmounted(() => {
       />
       <circle cx="208" cy="128" r="18" fill="currentColor" />
     </svg>
-    <span class="brand-name">Orivelle <strong>Orbit</strong></span>
-  </div>
+  </Teleport>
 </template>
 
 <style>
 .orbit-launch {
   position: fixed;
   inset: 0;
+  margin: auto;
   z-index: 20;
-  pointer-events: none;
-}
-.orbit-launch::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(
-      ellipse at 50% 47%,
-      color-mix(in srgb, var(--accent-soft) 57%, var(--page)),
-      transparent 56%
-    ),
-    var(--page);
-  animation: orbit-clear 360ms 680ms ease-in-out both;
-}
-.orbit-launch svg,
-.orbit-launch .brand-name {
-  position: absolute;
-  top: 0;
-  left: 0;
-  white-space: nowrap;
-  animation: orbit-dock 314ms 602ms cubic-bezier(0.42, 0, 0.58, 1) both;
-}
-.orbit-launch svg {
   color: var(--accent);
+  filter: drop-shadow(0 0 2px var(--page)) drop-shadow(0 4px 10px #0c2c2240);
+  pointer-events: none;
 }
 .orbit-launch path {
   stroke-dasharray: 1;
-  animation: orbit-draw 452ms 88ms cubic-bezier(0.25, 0.5, 0.5, 1) both;
+  animation: orbit-draw 620ms 80ms cubic-bezier(0.25, 0.5, 0.5, 1) both;
 }
 .orbit-launch circle {
   transform-origin: 128px 128px;
-  animation: orbit-trace 486ms 70ms cubic-bezier(0.25, 0.5, 0.5, 1) both;
-}
-.orbit-launch .brand-name {
-  animation-name: orbit-word, orbit-appear;
-  animation-delay: 602ms, 398ms;
-  animation-duration: 314ms, 185ms;
-}
-.orbit-launch .brand-name strong {
-  font-weight: 650;
+  animation: orbit-trace 682ms 48ms cubic-bezier(0.25, 0.5, 0.5, 1) both;
 }
 @keyframes orbit-trace {
   from {
@@ -123,35 +138,6 @@ onUnmounted(() => {
   }
   to {
     stroke-dashoffset: 0;
-  }
-}
-@keyframes orbit-dock {
-  from {
-    transform: translate(calc(50vw - 50%), calc(50vh - 50% - 20px)) scale(1);
-  }
-  to {
-    transform: translate(calc(var(--mark-x) - 50%), calc(var(--mark-y) - 50%))
-      scale(var(--mark-scale));
-  }
-}
-@keyframes orbit-word {
-  from {
-    transform: translate(calc(50vw - 50%), calc(50vh + 55px)) scale(1.58);
-  }
-  to {
-    transform: translate(calc(var(--name-x) - 50%), calc(var(--name-y) - 50%))
-      scale(1);
-  }
-}
-@keyframes orbit-clear {
-  66%,
-  to {
-    opacity: 0;
-  }
-}
-@keyframes orbit-appear {
-  from {
-    opacity: 0;
   }
 }
 </style>

@@ -1,6 +1,90 @@
 import { expect, test } from "@playwright/test";
 import { bootstrap, task } from "../fixtures";
-import { fixture, pushState } from "./native-fixture";
+import { calls, fixture, pushState } from "./native-fixture";
+
+test.describe("desktop launch", () => {
+  test.use({
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    reducedMotion: "no-preference",
+  });
+  test("the floating logo docks before revealing the initialized window", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 700, height: 640 });
+    await fixture(page);
+    await page.goto("/#/");
+    const frame = await page.evaluate(() => {
+      const app = document.getElementById("app")!;
+      const logo = document.querySelector(".orbit-launch")!;
+      const dock = logo.getAnimations()[0]!;
+      const reveal = app.getAnimations()[0]!;
+      const landing = Number(dock.effect!.getComputedTiming().endTime);
+      const opening = reveal.effect!.getComputedTiming();
+      reveal.currentTime = 0;
+      const initialClip = getComputedStyle(app).clipPath;
+      dock.currentTime = landing;
+      reveal.currentTime = Number(opening.delay);
+      const mark = document
+        .querySelector(".brand-mark")!
+        .getBoundingClientRect();
+      const landed = logo.getBoundingClientRect();
+      const x = mark.x + mark.width / 2;
+      const y = mark.y + mark.height / 2;
+      return {
+        transparent: [document.documentElement, document.body].every(
+          (el) => getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)",
+        ),
+        inert: app.inert,
+        outsideClip: !app.contains(logo),
+        collapsed:
+          initialClip.startsWith(
+            `inset(${y}px ${innerWidth - x}px ${innerHeight - y}px ${x}px`,
+          ) && getComputedStyle(app).clipPath === initialClip,
+        dx: landed.x - mark.x,
+        dy: landed.y - mark.y,
+        sizeDelta: landed.width - mark.width,
+        afterLanding: Number(opening.delay) >= landing,
+        duration: Number(opening.endTime),
+      };
+    });
+    expect(frame).toMatchObject({
+      transparent: true,
+      inert: true,
+      outsideClip: true,
+      collapsed: true,
+      afterLanding: true,
+    });
+    expect(frame.dx).toBeCloseTo(0);
+    expect(frame.dy).toBeCloseTo(0);
+    expect(frame.sizeDelta).toBeCloseTo(0);
+    expect(frame.duration).toBeGreaterThanOrEqual(1600);
+    expect(frame.duration).toBeLessThanOrEqual(1900);
+    expect(await calls(page, "refresh_account")).toBe(1);
+    await expect(page.locator(".orbit-launch")).toHaveCount(0);
+    await expect(page.locator("#app")).toHaveCSS("clip-path", "none");
+    await expect(page.locator("#app")).toHaveJSProperty("inert", false);
+    await expect(
+      page.locator(".topbar-windows .window-controls button"),
+    ).toHaveCount(3);
+    expect(await calls(page, "orbit://launch-finished")).toBe(1);
+  });
+
+  test("skipping launch and reduced motion both restore window controls", async ({
+    page,
+  }) => {
+    await fixture(page);
+    await page.goto("/");
+    await expect(page.locator(".orbit-launch")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#app")).toHaveJSProperty("inert", false);
+    expect(await calls(page, "orbit://launch-finished")).toBe(1);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.reload();
+    await expect(page.locator(".orbit-launch")).toHaveCount(0);
+    await expect(page.locator("#app")).toHaveCSS("clip-path", "none");
+    expect(await calls(page, "orbit://launch-finished")).toBe(1);
+  });
+});
 
 test("stream frames hand off on load and the result zoom returns to the same button", async ({
   page,
