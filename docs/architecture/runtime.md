@@ -240,9 +240,15 @@ Codex 只取支持 `openai.responses` 的文本模型，Claude 只取支持 `ant
 
 ## vault、本地存储与启动恢复
 
-[vault](../../crates/orbit-core/src/vault.rs)使用 macOS Keychain 或 Windows 原生凭据存储，
+[vault](../../crates/orbit-core/src/vault.rs)使用 macOS Keychain 或 Windows 凭据管理器，
 保存签名私钥、会话、推理凭据、备份密钥及 Claude 本地 token。普通 DTO 不含机密；唯一例外是主窗口主动调用的单次 Key 揭示响应，组件在关闭、失焦、切换账户或 30 秒后清空。复制响应不含密钥，最终原生剪贴板写入与登出持有同一账户锁。
 helper 只有对应读取路径，Claude 映射 secret 的新建能力单独注入 GUI，不开放通用 ACL 更新。
+
+两端新写入的凭据使用服务名 `io.powerbyte.orivelle.orbit`。应用标识和数据目录仍沿用
+`io.orivelle.orbit`。Windows 使用 `Local` 持久化的通用凭据，在同一台电脑上对当前用户生效。
+[凭据读取](../../crates/orbit-core/src/vault/entries.rs)优先查新服务名，只有系统确认条目不存在时，
+才按同一引用查旧服务名 `io.orivelle.orbit`。读取不会复制凭据或修改访问权限。
+删除时先清理旧条目，成功或确认不存在后再清理新条目，避免清理中断后读到旧值。
 
 [Store](../../crates/orbit-core/src/store.rs)使用私有应用目录和 SQLite WAL，保存连接/安装
 元数据、设置、任务及文件索引。图片任务包含本地提示词等业务资料，参考图、原图和预览

@@ -2,6 +2,12 @@ use crate::error::{Result, fail};
 use std::sync::Mutex;
 use zeroize::Zeroizing;
 
+/// Credential services are independent of the desktop application identifier.
+pub const CREDENTIAL_SERVICE: &str = "io.powerbyte.orivelle.orbit";
+pub const LEGACY_CREDENTIAL_SERVICE: &str = "io.orivelle.orbit";
+
+#[cfg(any(target_os = "macos", windows, test))]
+mod entries;
 #[cfg(target_os = "macos")]
 mod macos_mapping_access;
 #[cfg(windows)]
@@ -64,40 +70,13 @@ impl NativeVault {
             )),
         }
     }
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    fn entry(reference: &str) -> Result<keyring_core::Entry> {
-        use keyring_core::api::CredentialStoreApi;
-        if reference.is_empty() || reference.len() > 240 || reference.chars().any(char::is_control)
-        {
-            return Err(fail("invalid_vault_reference"));
-        }
-        #[cfg(target_os = "macos")]
-        let store = apple_native_keyring_store::keychain::Store::new()
-            .map_err(|_| fail("vault_unavailable"))?;
-        #[cfg(target_os = "windows")]
-        let store =
-            windows_native_keyring_store::Store::new().map_err(|_| fail("vault_unavailable"))?;
-        #[cfg(target_os = "windows")]
-        let modifiers = std::collections::HashMap::from([("persistence", "Local")]);
-        #[cfg(target_os = "macos")]
-        let modifiers = std::collections::HashMap::new();
-        store
-            .build("io.orivelle.orbit", reference, Some(&modifiers))
-            .map_err(|_| fail("vault_unavailable"))
-    }
 }
 impl Vault for NativeVault {
     fn get(&self, reference: &str) -> Result<Zeroizing<Vec<u8>>> {
         let _guard = self.lock.lock().map_err(|_| fail("vault_unavailable"))?;
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
-            let value = Self::entry(reference)?
-                .get_secret()
-                .map_err(|_| fail("credential_missing"))?;
-            if value.is_empty() {
-                return Err(fail("credential_missing"));
-            }
-            Ok(Zeroizing::new(value))
+            entries::Entries::native(reference)?.get()
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
@@ -109,12 +88,7 @@ impl Vault for NativeVault {
         let _guard = self.lock.lock().map_err(|_| fail("vault_unavailable"))?;
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
-            match Self::entry(reference)?.get_secret() {
-                Ok(value) if value.is_empty() => Err(fail("credential_missing")),
-                Ok(value) => Ok(Some(Zeroizing::new(value))),
-                Err(keyring_core::Error::NoEntry) => Ok(None),
-                Err(_) => Err(fail("vault_unavailable")),
-            }
+            entries::Entries::native(reference)?.get_optional()
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
@@ -129,9 +103,7 @@ impl Vault for NativeVault {
         }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
-            Self::entry(reference)?
-                .set_secret(value)
-                .map_err(|_| fail("vault_unavailable"))
+            entries::Entries::native(reference)?.put(value)
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
@@ -143,10 +115,7 @@ impl Vault for NativeVault {
         let _guard = self.lock.lock().map_err(|_| fail("vault_unavailable"))?;
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
-            match Self::entry(reference)?.delete_credential() {
-                Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-                Err(_) => Err(fail("vault_unavailable")),
-            }
+            entries::Entries::native(reference)?.delete()
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
