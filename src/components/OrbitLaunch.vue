@@ -2,8 +2,13 @@
 import { onMounted, onUnmounted, ref } from "vue";
 
 const emit = defineEmits<{ done: [] }>();
-const logo = ref<SVGSVGElement>();
-const drawMs = 1720;
+const launch = ref<HTMLElement>();
+const landingMs = 1720;
+const dockMs = 480;
+const drawMs = landingMs - dockMs;
+const revealMs = 480;
+const centerX = (rect: DOMRect) => rect.left + rect.width / 2;
+const centerY = (rect: DOMRect) => rect.top + rect.height / 2;
 const finish = () => emit("done");
 const media = window.matchMedia("(prefers-reduced-motion: reduce)");
 const events = ["pointerdown", "keydown", "resize", "blur"] as const;
@@ -11,39 +16,88 @@ function onVisibilityChange() {
   if (document.hidden) finish();
 }
 let app: HTMLElement | null;
-let dock: Animation | undefined;
+const docking: Animation[] = [];
 let reveal: Animation | undefined;
 let timeout: number;
 
 onMounted(() => {
   app = document.getElementById("app");
   const target = app?.querySelector<HTMLElement>(".brand-mark");
-  if (!app?.animate || !logo.value || !target || media.matches) return finish();
+  const targetName = app?.querySelector<HTMLElement>(".brand-name");
+  const group = launch.value;
+  const logo = group?.querySelector("svg");
+  const glow = group?.querySelector<HTMLElement>(".launch-glow");
+  const name = group?.querySelector<HTMLElement>(".brand-name");
+  if (
+    !app?.animate ||
+    !group ||
+    !logo ||
+    !glow ||
+    !name ||
+    !target ||
+    !targetName ||
+    media.matches
+  )
+    return finish();
 
   // The real page stays mounted and initializes behind the clip. Measure its
   // brand so the same handoff works with the narrow horizontal navigation.
   const bounds = app.getBoundingClientRect();
   const mark = target.getBoundingClientRect();
-  const start = logo.value.getBoundingClientRect();
-  const x = mark.left + mark.width / 2 - bounds.left;
-  const y = mark.top + mark.height / 2 - bounds.top;
-  const dockMs = 480;
-  const revealMs = 480;
+  const word = targetName.getBoundingClientRect();
+  const start = group.getBoundingClientRect();
+  const x = centerX(mark) - bounds.left;
+  const y = centerY(mark) - bounds.top;
+  const nameX = centerX(word) - centerX(mark);
+  const nameY = centerY(word) - centerY(mark);
+  const timing = {
+    delay: drawMs,
+    duration: dockMs,
+    easing: "cubic-bezier(.45,0,.18,1)",
+    fill: "both",
+  } as const;
   app.inert = true;
-  dock = logo.value.animate(
-    [
-      { transform: "none" },
-      {
-        transform: `translate(${x - bounds.width / 2}px, ${y - bounds.height / 2}px) scale(${mark.width / start.width})`,
-        filter: "none",
-      },
-    ],
-    {
-      delay: drawMs,
-      duration: dockMs,
-      easing: "cubic-bezier(.45,0,.18,1)",
-      fill: "both",
-    },
+  docking.push(
+    group.animate(
+      [
+        { transform: "none" },
+        {
+          transform: `translate(${centerX(mark) - centerX(start)}px, ${centerY(mark) - centerY(start)}px)`,
+        },
+      ],
+      timing,
+    ),
+    // Keep one soft backdrop behind both elements while their layout changes.
+    glow.animate(
+      [
+        { transform: "translateY(24px)" },
+        {
+          offset: 0.6,
+          transform: `translate(${nameX * 0.85}px, 12px) scale(1, .6)`,
+        },
+        { transform: `translateX(${nameX * 0.7}px) scale(.62, .27)` },
+      ],
+      timing,
+    ),
+    logo.animate(
+      [
+        { transform: "none", filter: "drop-shadow(0 5px 9px #0c2c2221)" },
+        { transform: `scale(${mark.width / start.width})`, filter: "none" },
+      ],
+      timing,
+    ),
+    // Swing the name around the ring as the stacked brand becomes one row.
+    name.animate(
+      [
+        { transform: "translate(0, 100px) scale(1.9)" },
+        {
+          offset: 0.6,
+          transform: `translate(${nameX * 1.4}px, 44px) scale(1.36)`,
+        },
+        { transform: `translate(${nameX}px, ${nameY}px)` },
+      ],
+      timing,
+    ),
   );
   reveal = app.animate(
     [
@@ -58,7 +112,7 @@ onMounted(() => {
       { clipPath: "inset(0px 0px 0px 0px round 0px)" },
     ],
     {
-      delay: drawMs + dockMs,
+      delay: landingMs,
       duration: revealMs,
       easing: "cubic-bezier(.32,0,.16,1)",
       fill: "both",
@@ -68,50 +122,99 @@ onMounted(() => {
   for (const type of events) window.addEventListener(type, finish, true);
   document.addEventListener("visibilitychange", onVisibilityChange);
   media.addEventListener("change", finish);
-  timeout = window.setTimeout(finish, drawMs + dockMs + revealMs + 250);
+  timeout = window.setTimeout(finish, landingMs + revealMs + 250);
 });
 onUnmounted(() => {
   window.clearTimeout(timeout);
   for (const type of events) window.removeEventListener(type, finish, true);
   document.removeEventListener("visibilitychange", onVisibilityChange);
   media.removeEventListener("change", finish);
-  dock?.cancel();
+  for (const animation of docking) animation.cancel();
   reveal?.cancel();
   if (app) app.inert = false;
 });
 </script>
 <template>
   <Teleport to="body">
-    <svg
-      ref="logo"
+    <div
+      ref="launch"
       class="orbit-launch"
-      :style="{ '--orbit-draw-time': `${drawMs}ms` }"
+      :style="{
+        '--orbit-draw-time': `${drawMs}ms`,
+        '--orbit-dock-time': `${dockMs}ms`,
+      }"
       aria-hidden="true"
-      viewBox="0 0 256 256"
-      width="144"
-      height="144"
     >
-      <path
-        pathLength="1"
-        d="M205.274 107.294 A80 80 0 1 1 148.706 50.726"
-        stroke="currentColor"
-        stroke-width="24"
-        fill="none"
-      />
-      <circle cx="208" cy="128" r="18" fill="currentColor" />
-    </svg>
+      <div class="launch-glow"></div>
+      <svg viewBox="0 0 256 256" width="184" height="184">
+        <path
+          pathLength="1"
+          d="M205.274 107.294 A80 80 0 1 1 148.706 50.726"
+          stroke="currentColor"
+          stroke-width="24"
+          fill="none"
+        />
+        <circle cx="208" cy="128" r="18" fill="currentColor" />
+      </svg>
+      <span class="brand-name">Orivelle <strong>Orbit</strong></span>
+    </div>
   </Teleport>
 </template>
 
 <style>
 .orbit-launch {
   position: fixed;
+  inset: 0 0 48px;
+  margin: auto;
+  width: max-content;
+  height: max-content;
+  z-index: 20;
+  pointer-events: none;
+}
+.orbit-launch svg {
+  position: relative;
+  color: var(--accent);
+}
+.orbit-launch .brand-name {
+  position: absolute;
   inset: 0;
   margin: auto;
-  z-index: 20;
-  color: var(--accent);
-  filter: drop-shadow(0 0 2px var(--page)) drop-shadow(0 4px 10px #0c2c2240);
-  pointer-events: none;
+  width: max-content;
+  height: max-content;
+  white-space: nowrap;
+  animation: orbit-name-in 340ms 180ms ease-out backwards;
+}
+.orbit-launch .launch-glow {
+  position: absolute;
+  inset: -45%;
+  opacity: 0.96;
+  background: radial-gradient(
+    closest-side,
+    var(--page) 48%,
+    color-mix(in srgb, var(--page) 88%, transparent) 61%,
+    color-mix(in srgb, var(--page) 12%, transparent) 90%,
+    transparent
+  );
+  animation:
+    orbit-glow-in 340ms ease-out backwards,
+    orbit-glow-out calc(var(--orbit-dock-time) + 120ms) var(--orbit-draw-time)
+      cubic-bezier(0.65, 0, 1, 0.6) forwards;
+}
+@keyframes orbit-name-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes orbit-glow-in {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+@keyframes orbit-glow-out {
+  to {
+    opacity: 0;
+  }
 }
 .orbit-launch path {
   stroke-dasharray: 1;
