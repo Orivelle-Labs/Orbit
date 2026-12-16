@@ -327,11 +327,28 @@ const taskOptions = computed(() =>
     detail: task.started_at ? formatUpdatedAt(task.started_at) : undefined,
   })),
 );
+// A failed selection belongs to this visit. The tray can explicitly target
+// a task before the router mounts this page or while History is selected.
 watch(
-  () => store.imageTaskOpenRevision,
-  () => {
-    tab.value = "create";
+  tab,
+  (current) => {
+    if (
+      current === "create" &&
+      !store.imageTaskOpenRequested &&
+      activeTask.value?.state === "failed"
+    )
+      store.imagePreviewTaskId = null;
   },
+  { immediate: true, flush: "sync" },
+);
+watch(
+  () => store.imageTaskOpenRequested,
+  (requested) => {
+    if (!requested) return;
+    tab.value = "create";
+    store.imageTaskOpenRequested = false;
+  },
+  { immediate: true },
 );
 const requestedModelLabel = computed(
   () =>
@@ -1274,13 +1291,17 @@ function copyLabel(image: HistoryImage) {
         </div>
       </form>
       <section class="image-result" :aria-label="t('images.empty')">
-        <div v-if="taskOptions.length > 1" class="field">
+        <div
+          v-if="taskOptions.length > 1 || (!activeTask && taskOptions.length)"
+          class="field"
+        >
           <label for="image-task" class="field-label">{{
             t("images.taskPicker")
           }}</label>
           <OrbitSelect
             id="image-task"
             :model-value="activeTask?.id ?? ''"
+            :placeholder="t('images.taskPlaceholder')"
             :options="taskOptions"
             @update:model-value="store.openImageTask"
           />
