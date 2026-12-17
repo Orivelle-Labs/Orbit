@@ -572,6 +572,16 @@ pub async fn release_image_inputs(
     .map_err(|_| fail("image_worker_failed"))?
 }
 #[tauri::command]
+pub async fn list_image_history(
+    native: State<'_, Native>,
+    request: ImagePageRequest,
+) -> Result<ImageHistoryPage> {
+    let service = native.service.clone();
+    tauri::async_runtime::spawn_blocking(move || service.list_image_history(&request))
+        .await
+        .map_err(|_| fail("image_worker_failed"))?
+}
+#[tauri::command]
 pub async fn image_storage_usage(
     native: State<'_, Native>,
     request: Empty,

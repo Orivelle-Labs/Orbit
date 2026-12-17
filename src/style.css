@@ -1164,6 +1164,9 @@ textarea::placeholder {
   gap: 5px;
   padding: 0 6px 6px;
 }
+.image-page-more {
+  margin: 14px auto;
+}
 .history-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));

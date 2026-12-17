@@ -585,7 +585,19 @@ export type SettingsView = {
   preview_cache_limit_bytes: number;
   check_updates_on_start: boolean;
 };
-export type BootstrapView = {
+export type ImagePageKind = "tasks" | "images";
+export type ImageHistoryPage = {
+  tasks: TaskView[];
+  image_history: HistoryImage[];
+  image_page: {
+    key: string;
+    next_tasks: string | null;
+    next_images: string | null;
+    related_tasks: TaskView[];
+    related_images: HistoryImage[];
+  };
+};
+export type BootstrapView = ImageHistoryPage & {
   schema_version: 1;
   state_revision: number;
   source: "local" | "remote" | "synthetic";
@@ -599,8 +611,6 @@ export type BootstrapView = {
   active_connection_id: string | null;
   clients: ClientView[];
   settings: SettingsView;
-  tasks: TaskView[];
-  image_history: HistoryImage[];
   switch_snapshots: SwitchSnapshot[];
 };
 type ConfigPreviewBase = {
@@ -808,6 +818,10 @@ export interface IpcCommands {
   image_storage_usage: {
     args: Record<string, never>;
     result: ImageStorageUsage;
+  };
+  list_image_history: {
+    args: { kind: ImagePageKind; key: string; cursor: string };
+    result: ImageHistoryPage;
   };
   create_image_task: {
     args: {

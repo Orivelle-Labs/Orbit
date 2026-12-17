@@ -1,4 +1,11 @@
-import { computed, onScopeDispose, reactive, ref, watch } from "vue";
+import {
+  computed,
+  onScopeDispose,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import { defineStore } from "pinia";
 import {
   call,
@@ -20,6 +27,8 @@ import type {
   ModelView,
   SessionPackageStatusView,
   ImageInput,
+  ImageHistoryPage,
+  ImagePageKind,
   ImageParameters,
   ScopedErrorEvent,
   SettingsView,
@@ -113,6 +122,13 @@ export function emptyState(): BootstrapView {
     settings: { ...defaultSettings },
     tasks: [],
     image_history: [],
+    image_page: {
+      key: "",
+      next_tasks: null,
+      next_images: null,
+      related_tasks: [],
+      related_images: [],
+    },
     switch_snapshots: [],
   };
 }
@@ -313,19 +329,82 @@ export const useOrbitStore = defineStore("orbit", () => {
       activeConnection.value?.permission_state === "allowed" &&
       !!activeConnection.value.node_id,
   );
-  // The native layer enforces ownership too. Rendering is restricted again so stale results cannot appear in another account.
-  const tasks = computed(() =>
-    state.value.tasks.filter(
-      (task) =>
-        task.account_id === account.value?.id &&
-        state.value.connections.some(
-          (connection) =>
-            connection.id === task.connection_id &&
-            connection.account_id === task.account_id &&
-            connection.panel_origin === activeConnection.value?.panel_origin,
-        ),
-    ),
+  const taskPages = shallowRef<ImageHistoryPage[]>([]);
+  const imagePages = shallowRef<ImageHistoryPage[]>([]);
+  let pageGeneration = 0;
+  const nextTasks = computed(
+    () => (taskPages.value.at(-1) ?? state.value).image_page?.next_tasks,
   );
+  const nextImages = computed(
+    () => (imagePages.value.at(-1) ?? state.value).image_page?.next_images,
+  );
+  const pages = computed(() => [
+    state.value,
+    ...taskPages.value,
+    ...imagePages.value,
+  ]);
+  async function loadImagePage(kind: ImagePageKind) {
+    const next = kind === "tasks" ? nextTasks : nextImages;
+    const target = kind === "tasks" ? taskPages : imagePages;
+    const cursor = next.value;
+    const key = state.value.image_page?.key;
+    const captured = scope.value;
+    const generation = pageGeneration;
+    if (!key || !cursor || !activeConnection.value) return;
+    const current = () =>
+      !disposed &&
+      pageGeneration === generation &&
+      scope.value === captured &&
+      key === state.value.image_page?.key &&
+      cursor === next.value;
+    const result = await perform(
+      `image-page-${kind}`,
+      "list_image_history",
+      { kind, key, cursor },
+      {
+        onError(error) {
+          if (!current()) return;
+          if (
+            error instanceof OrbitError &&
+            error.code === "image_history_changed"
+          ) {
+            void refresh();
+            return;
+          }
+          report(error);
+        },
+      },
+    );
+    if (result && current() && result.image_page.key === key)
+      target.value = [...target.value, result];
+  }
+  // A gallery page can supply the parent of an image before its task page.
+  // Keep primary ordering and deduplicate those related records by identity.
+  const tasksById = computed(() => {
+    const allowed = new Set(
+      state.value.connections
+        .filter(
+          (connection) =>
+            connection.account_id === account.value?.id &&
+            connection.panel_origin === activeConnection.value?.panel_origin,
+        )
+        .map((connection) => connection.id),
+    );
+    const result = new Map<string, TaskView>();
+    for (const task of [
+      ...pages.value.flatMap((page) => page.tasks),
+      ...pages.value.flatMap((page) => page.image_page?.related_tasks ?? []),
+    ]) {
+      if (
+        task.account_id === account.value?.id &&
+        allowed.has(task.connection_id) &&
+        !result.has(task.id)
+      )
+        result.set(task.id, task);
+    }
+    return result;
+  });
+  const tasks = computed(() => [...tasksById.value.values()]);
   const connectionTasks = computed(() =>
     tasks.value.filter(
       (task) => task.connection_id === activeConnection.value?.id,
@@ -341,6 +420,8 @@ export const useOrbitStore = defineStore("orbit", () => {
   const imageTasksToReview = computed(() =>
     connectionTasks.value.filter(
       (task) =>
+        !!nextTasks.value ||
+        taskPages.value.length > 0 ||
         imageInProgress(task) ||
         needsImageAttention(task) ||
         task.id === imagePreviewTaskId.value,
@@ -358,13 +439,26 @@ export const useOrbitStore = defineStore("orbit", () => {
       connectionTasks.value.find((task) => task.state === "unconfirmed") ??
       null,
   );
-  const history = computed(() =>
-    state.value.image_history.filter(
-      (image) =>
-        image.account_id === account.value?.id &&
-        tasks.value.some((task) => task.id === image.task_id),
-    ),
-  );
+  const scopedImages = (related: boolean) => {
+    const seen = new Set<string>();
+    let rows = pages.value.flatMap((page) => page.image_history);
+    if (related)
+      rows = rows.concat(
+        pages.value.flatMap((page) => page.image_page?.related_images ?? []),
+      );
+    return rows.filter((image) => {
+      if (
+        image.account_id !== account.value?.id ||
+        !tasksById.value.has(image.task_id) ||
+        seen.has(image.id)
+      )
+        return false;
+      seen.add(image.id);
+      return true;
+    });
+  };
+  const history = computed(() => scopedImages(false));
+  const taskImages = computed(() => scopedImages(true));
   const switchSnapshots = computed(() =>
     state.value.switch_snapshots.filter(
       (backup) =>
@@ -512,7 +606,17 @@ export const useOrbitStore = defineStore("orbit", () => {
       (client) => client.client === "codex",
     )?.catalog_sync;
     const previousAccountId = account.value?.id;
+    const previousPageKey = state.value.image_page?.key;
     state.value = next;
+    if (
+      !previousPageKey ||
+      next.image_page?.key !== previousPageKey ||
+      scope.value !== before
+    ) {
+      pageGeneration++;
+      taskPages.value = [];
+      imagePages.value = [];
+    }
     if (imageDraftScope.value !== beforeDraftScope) {
       ++imageDraftGeneration;
       imageDraftRefreshing.value = false;
@@ -1644,7 +1748,12 @@ export const useOrbitStore = defineStore("orbit", () => {
     scope,
     ready,
     tasks,
+    tasksById,
     history,
+    taskImages,
+    nextTasks,
+    nextImages,
+    loadImagePage,
     switchSnapshots,
     textModels,
     imageModels,

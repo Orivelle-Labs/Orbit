@@ -53,7 +53,10 @@ export function useMenubar() {
       : "none",
   );
   const tasks = computed(() =>
-    state.value.tasks.filter(
+    [
+      ...state.value.tasks,
+      ...(state.value.image_page?.related_tasks ?? []),
+    ].filter(
       (task) =>
         task.account_id === account.value?.id &&
         task.connection_id === connection.value?.id,

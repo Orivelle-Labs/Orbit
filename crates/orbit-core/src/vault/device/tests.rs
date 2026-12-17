@@ -124,6 +124,55 @@ impl Fixture {
 }
 
 #[test]
+fn long_task_history_migrates_each_reference_once_and_retries_after_denial() {
+    let f = Fixture::new();
+    let inst = f.existing();
+    let reference = format!(
+        "inference/{}/{}/{}",
+        inst.id,
+        sha256(b"actor"),
+        sha256(b"revision")
+    );
+    f.legacy.items.put(&reference, b"history-only").unwrap();
+    let snapshot = serde_json::json!({
+        "task": {
+            "id": uuid(), "account_id": "actor", "connection_id": uuid(), "connection_revision": 1,
+            "credential_revision": sha256(b"revision"), "node_id": "node", "kind": "generation",
+            "requested_model": "image", "prompt": "a".repeat(crate::images::MAX_PROMPT_BYTES),
+            "parameters": {}, "state": "completed", "result_state": "confirmed",
+            "charge_state": "charged", "charges": [], "image_ids": []
+        },
+        "panel_origin": inst.origin, "edge_base_url": "https://synthetic.invalid",
+        "provider_id": "openai", "installation_id": inst.id, "secret_reference": reference,
+        "model_revision": "one", "maximum_request_bytes": 1024, "maximum_results": 1, "inputs": []
+    });
+    let payload = snapshot.to_string();
+    serde_json::from_str::<crate::images::TaskSnapshot>(&payload).unwrap();
+    assert!(payload.len() * 2049 > 64 * 1024 * 1024);
+    let db = Connection::open(f.store.root.join("orbit.sqlite3")).unwrap();
+    db.execute(
+        "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<2049)
+         INSERT INTO records SELECT 'task-snapshot',cast(n AS TEXT),'actor',
+         json_set(?1,'$.task.id',cast(n AS TEXT)) FROM ids",
+        [&payload],
+    )
+    .unwrap();
+    drop(db);
+    f.legacy.deny.store(true, Ordering::SeqCst);
+    assert!(!f.activate(b"upgrade", &|_| Ok(())).unwrap().ready);
+    f.assert_original();
+    f.legacy.deny.store(false, Ordering::SeqCst);
+    f.legacy.accesses.store(0, Ordering::SeqCst);
+    let activated = f.activate(b"upgrade", &|_| Ok(())).unwrap();
+    assert!(activated.ready);
+    assert_eq!(
+        activated.vault.get(&reference).unwrap().as_slice(),
+        b"history-only"
+    );
+    assert_eq!(f.legacy.accesses.load(Ordering::SeqCst), 3);
+}
+
+#[test]
 fn fresh_database_is_encrypted_and_never_looks_up_new_references() {
     let f = Fixture::new();
     f.legacy.deny.store(true, Ordering::SeqCst);

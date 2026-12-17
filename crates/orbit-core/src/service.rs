@@ -104,9 +104,11 @@ pub(crate) fn legacy_vault_references(store: &Store) -> Result<HashSet<String>> 
     for record in store.list::<crate::claude_mapping::MappingRecord>("claude-mapping", None)? {
         refs.insert(format!("claude-map/{}", record.context.binding_id));
     }
-    for task in store.list::<TaskSnapshot>("task-snapshot", None)? {
+    // Keep full typed validation, but retain only the distinct references. Both
+    // initial activation and the retry path must tolerate a long image history.
+    store.visit_records("task-snapshot", |task: TaskSnapshot| {
         refs.insert(task.secret_reference);
-    }
+    })?;
     Ok(refs)
 }
 
@@ -967,9 +969,12 @@ impl Service {
         }
         Ok(())
     }
+    pub fn list_image_history(&self, request: &ImagePageRequest) -> Result<ImageHistoryPage> {
+        self.store.image_history_page(request)
+    }
     pub fn bootstrap(&self) -> Result<BootstrapView> {
         // All actor data and its revision are read from the same SQLite transaction.
-        let (snapshot, actor_tasks, actor_history) = self.store.bootstrap_snapshot()?;
+        let (snapshot, mut page) = self.store.bootstrap_snapshot()?;
         let records = snapshot.list::<ConnectionRecord>("connection", None)?;
         let active = snapshot
             .meta
@@ -979,8 +984,6 @@ impl Service {
             .cloned();
         let mut session = SessionView::default();
         let mut nodes = vec![];
-        let mut tasks = vec![];
-        let mut history = vec![];
         let mut switch_snapshots = vec![];
         if let Some(record) = &active {
             session.status = record.session_status.clone();
@@ -1015,54 +1018,8 @@ impl Service {
                 }
                 .into();
             }
-            if matches!(session.status.as_str(), "authenticated" | "refreshing") {
-                tasks = actor_tasks;
-                let task_ids: HashSet<String> =
-                    tasks.iter().map(|t: &TaskView| t.id.clone()).collect();
-                history = actor_history
-                    .into_iter()
-                    .filter(|i| task_ids.contains(&i.task_id))
-                    .map(|mut i| {
-                        let animated = i.mime == "image/gif"
-                            && self
-                                .store
-                                .root
-                                .join("previews")
-                                .join(format!("{}.gif", i.id))
-                                .is_file();
-                        let extension = if animated { "gif" } else { "png" };
-                        if !self
-                            .store
-                            .root
-                            .join("previews")
-                            .join(format!("{}.{extension}", i.id))
-                            .exists()
-                        {
-                            i.preview_url = None;
-                        } else {
-                            i.preview_url =
-                                snapshot
-                                    .meta
-                                    .get("preview_runtime_nonce")
-                                    .and_then(|nonce| {
-                                        images::media_preview_url_with_token(
-                                            &i.id,
-                                            &crate::store::preview_scope_token(
-                                                nonce,
-                                                &record.view.panel_origin,
-                                                &record.view.account_id,
-                                                &record.installation_id,
-                                                &record.view.id,
-                                                record.view.revision,
-                                            ),
-                                            animated,
-                                        )
-                                        .ok()
-                                    });
-                        }
-                        i
-                    })
-                    .collect();
+            if !matches!(session.status.as_str(), "authenticated" | "refreshing") {
+                page = ImageHistoryPage::default();
             }
         } else if self.paths.isolated {
             session.status = "vault_unavailable".into();
@@ -1164,8 +1121,9 @@ impl Service {
             active_connection_id: active.map(|r| r.view.id),
             clients,
             settings: snapshot.get("settings", "local")?.unwrap_or_default(),
-            tasks,
-            image_history: history,
+            tasks: page.tasks,
+            image_history: page.image_history,
+            image_page: page.image_page,
             switch_snapshots,
         })
     }
@@ -5426,7 +5384,7 @@ impl Service {
                 "native/fail-closed"
             },
             bootstrap.connections.len(),
-            bootstrap.tasks.len(),
+            self.store.diagnostic_task_count(&bootstrap)?,
             bootstrap
                 .clients
                 .iter()

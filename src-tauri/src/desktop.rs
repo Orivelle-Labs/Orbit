@@ -298,6 +298,7 @@ pub(crate) fn update_tray(app: &AppHandle, state: &BootstrapView) {
     } else if state
         .tasks
         .iter()
+        .chain(&state.image_page.related_tasks)
         .any(|task| ["queued", "sending", "waiting", "saving"].contains(&task.state.as_str()))
     {
         text.working
