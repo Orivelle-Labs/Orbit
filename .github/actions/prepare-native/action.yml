@@ -56,7 +56,7 @@ runs:
           if ($errors.Count) { throw ($errors | Out-String) }
         }
 
-    - name: Check Orbit
+    - name: Check frontend and build scripts
       if: inputs.validate == 'true'
       shell: bash
       run: |
@@ -68,7 +68,12 @@ runs:
         else
           node --test tests/build/*.test.mjs
         fi
-        node scripts/native-workflow.mjs check
+
+    - name: Check native code
+      if: inputs.validate == 'true'
+      # Git Bash puts its minimal MSYS Perl ahead of the Windows Perl needed by OpenSSL.
+      shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+      run: node scripts/native-workflow.mjs check
 
     - name: Run Windows browser workflow tests
       if: inputs.validate == 'true' && runner.os == 'Windows'
