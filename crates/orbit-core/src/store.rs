@@ -28,6 +28,9 @@ enum SnapshotKind {
     Control,
     Activation,
 }
+const RETIRE_BACKUPS: &str = "migration/retire_configuration_backups/v1";
+const SCOPED_LIST: &str =
+    "SELECT payload FROM records WHERE kind=?1 AND scope=?2 ORDER BY rowid DESC";
 pub struct PreviewScope {
     pub token: String,
     pub origin: String,
@@ -357,21 +360,34 @@ impl Store {
     pub(crate) fn retire_configuration_backups(&self) -> Result<()> {
         let mut db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
         let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
-        let mut changed = tx
-            .execute("DELETE FROM records WHERE kind='backup'", [])
+        // The cleanup and its versioned marker must either both commit or both retry.
+        let completed: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM meta WHERE key=?1)",
+                [RETIRE_BACKUPS],
+                |row| row.get(0),
+            )
             .map_err(|_| fail("database_unavailable"))?;
-        changed += tx.execute(
+        if completed {
+            return Ok(());
+        }
+        tx.execute("DELETE FROM records WHERE kind='backup'", [])
+            .map_err(|_| fail("database_unavailable"))?;
+        tx.execute(
             "DELETE FROM records WHERE kind='journal'
              AND COALESCE(json_extract(payload,'$.purpose'),'historical') IN ('historical','manual_backup','manual_restore')
              AND json_extract(payload,'$.phase') IN ('prepared','committed','restored')", [],
         ).map_err(|_| fail("database_unavailable"))?;
-        changed += tx.execute(
+        tx.execute(
             "UPDATE records SET payload=json_remove(payload,'$.backup_retention_days','$.backup_max_groups')
              WHERE kind='settings' AND (json_type(payload,'$.backup_retention_days') IS NOT NULL OR json_type(payload,'$.backup_max_groups') IS NOT NULL)", [],
         ).map_err(|_| fail("database_unavailable"))?;
-        if changed > 0 {
-            Self::advance(&tx)?;
-        }
+        tx.execute(
+            "INSERT INTO meta(key,value) VALUES(?1,'1')",
+            [RETIRE_BACKUPS],
+        )
+        .map_err(|_| fail("database_unavailable"))?;
+        Self::advance(&tx)?;
         tx.commit().map_err(|_| fail("database_unavailable"))
     }
     pub fn commit_configuration(
@@ -435,11 +451,17 @@ impl Store {
     }
     pub fn list<T: DeserializeOwned>(&self, kind: &str, scope: Option<&str>) -> Result<Vec<T>> {
         let db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
-        let mut stmt=db.prepare("SELECT payload FROM records WHERE kind=?1 AND (?2 IS NULL OR scope=?2) ORDER BY rowid DESC").map_err(|_| fail("database_unavailable"))?;
+        let sql = if scope.is_some() {
+            SCOPED_LIST
+        } else {
+            "SELECT payload FROM records WHERE kind=?1 ORDER BY rowid DESC"
+        };
+        let mut stmt = db.prepare(sql).map_err(|_| fail("database_unavailable"))?;
+        let args = rusqlite::params_from_iter(std::iter::once(kind).chain(scope));
         let mut size = 0usize;
         let mut values = vec![];
         for row in stmt
-            .query_map(params![kind, scope], |r| r.get::<_, String>(0))
+            .query_map(args, |r| r.get::<_, String>(0))
             .map_err(|_| fail("database_unavailable"))?
         {
             let row = row.map_err(|_| fail("database_unavailable"))?;
@@ -893,6 +915,72 @@ mod tests {
             .unwrap();
         assert!(settings.get("backup_retention_days").is_none());
         assert!(settings.get("backup_max_groups").is_none());
+    }
+    #[test]
+    fn backup_retirement_is_atomic_and_read_only_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store.put("backup", "old", "actor", &true).unwrap();
+        store
+            .db
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_marker BEFORE INSERT ON meta
+             BEGIN SELECT RAISE(ABORT, 'simulated interruption'); END;",
+            )
+            .unwrap();
+        assert!(store.retire_configuration_backups().is_err());
+        assert_eq!(store.get::<bool>("backup", "old").unwrap(), Some(true));
+        assert!(store.meta(RETIRE_BACKUPS).unwrap().is_none());
+        drop(store);
+        let store = Store::open(dir.path()).unwrap();
+        store.retire_configuration_backups().unwrap();
+        assert_eq!(store.meta(RETIRE_BACKUPS).unwrap().as_deref(), Some("1"));
+        assert!(store.get::<bool>("backup", "old").unwrap().is_none());
+        let revision = store.meta("state_revision").unwrap();
+        drop(store);
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .db
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only=ON")
+            .unwrap();
+        store.retire_configuration_backups().unwrap();
+        assert_eq!(store.meta("state_revision").unwrap(), revision);
+    }
+    #[test]
+    fn scoped_list_uses_both_index_columns_and_preserves_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        for (id, scope) in [("a", "A"), ("b", "B"), ("c", "A")] {
+            store.put("example", id, scope, &id).unwrap();
+        }
+        assert_eq!(
+            store.list::<String>("example", Some("A")).unwrap(),
+            ["c", "a"]
+        );
+        assert_eq!(
+            store.list::<String>("example", None).unwrap(),
+            ["c", "b", "a"]
+        );
+        let plan = store
+            .db
+            .lock()
+            .unwrap()
+            .prepare(&format!("EXPLAIN QUERY PLAN {SCOPED_LIST}"))
+            .unwrap()
+            .query_map(["example", "A"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(" ");
+        assert!(
+            plan.contains("records_scope (kind=? AND scope=?)"),
+            "{plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
     #[test]
     fn migration_and_scope_isolation_survive_reopen() {
