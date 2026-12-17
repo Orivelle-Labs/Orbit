@@ -19,7 +19,10 @@ use windows_sys::{
         Storage::FileSystem::{FILE_DIRECTORY_FILE, FILE_OPEN_REPARSE_POINT, NtOpenFile},
     },
     Win32::{
-        Foundation::{CloseHandle, HANDLE, LocalFree, OBJ_CASE_INSENSITIVE, UNICODE_STRING},
+        Foundation::{
+            CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree, OBJ_CASE_INSENSITIVE,
+            UNICODE_STRING,
+        },
         Security::{Authorization::*, *},
         Storage::FileSystem::*,
         System::{
@@ -347,6 +350,46 @@ pub(crate) fn create_directory(path: &Path) -> Result<()> {
     identity(&directory(path)?, true)?;
     Ok(())
 }
+
+/// The caller holds the parent directory locks through publication. An elevated
+/// token can default to a group owner, and Modify does not grant WRITE_OWNER.
+/// Set the user owner and protected DACL when creating the file, before writing.
+pub(crate) fn private_tempfile(parent: &Path) -> Result<tempfile::NamedTempFile> {
+    let unavailable = |_| fail("local_storage_unavailable");
+    let descriptor = descriptor(false).map_err(unavailable)?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
+    };
+    let staged = tempfile::Builder::new()
+        .make_in(parent, |path| {
+            let name = wide(path.as_os_str());
+            let handle = unsafe {
+                CreateFileW(
+                    name.as_ptr(),
+                    FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    &attributes,
+                    CREATE_NEW,
+                    FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_OPEN_REPARSE_POINT,
+                    null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                return Err(std::io::Error::last_os_error());
+            }
+            // CreateFileW returned a new owned handle. NamedTempFile handles cleanup.
+            Ok(unsafe { File::from_raw_handle(handle) })
+        })
+        .map_err(|_| fail("local_save_failed"))?;
+    let created = identity(staged.as_file(), true).map_err(unavailable)?;
+    if created.owner_sid != current_sid().map_err(unavailable)? {
+        return Err(fail("local_storage_unavailable"));
+    }
+    Ok(staged)
+}
+
 /// Apply a protected user/SYSTEM DACL through a verified handle, without spawning
 /// PowerShell. The owner is set to the current user, including when an elevated
 /// creator initially assigned ownership to Administrators.
@@ -482,6 +525,13 @@ mod tests {
         );
         crate::config::atomic_write(&destination, b"replacement bytes").unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"replacement bytes");
+        assert_eq!(
+            identity(&file(&destination).unwrap(), true)
+                .unwrap()
+                .owner_sid,
+            user
+        );
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
     }
     #[test]
     fn junctions_and_unprivileged_write_grants_are_rejected() {

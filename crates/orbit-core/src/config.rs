@@ -5,7 +5,7 @@ use crate::{
     },
     error::{Result, fail},
     identity::{HelperBinding, Installation, sha256, uuid},
-    store::{Store, private_file},
+    store::Store,
     system::{ClaudeConfigurationTarget, CodexConfigurationTarget},
     vault::Vault,
 };
@@ -360,9 +360,15 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(fail("configuration_conflict"));
     }
-    let mut staged =
-        tempfile::NamedTempFile::new_in(parent).map_err(|_| fail("local_save_failed"))?;
-    private_file(staged.path())?;
+    #[cfg(windows)]
+    let mut staged = crate::windows_fs::private_tempfile(parent)?;
+    #[cfg(not(windows))]
+    let mut staged = {
+        let file =
+            tempfile::NamedTempFile::new_in(parent).map_err(|_| fail("local_save_failed"))?;
+        crate::store::private_file(file.path())?;
+        file
+    };
     staged
         .write_all(bytes)
         .and_then(|_| staged.as_file().sync_all())
