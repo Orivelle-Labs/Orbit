@@ -240,9 +240,42 @@ Codex 只取支持 `openai.responses` 的文本模型，Claude 只取支持 `ant
 
 ## vault、本地存储与启动恢复
 
-[vault](../../crates/orbit-core/src/vault.rs)使用 macOS Keychain 或 Windows 原生凭据存储，
-保存签名私钥、会话、推理凭据、备份密钥及 Claude 本地 token。普通 DTO 不含机密；唯一例外是主窗口主动调用的单次 Key 揭示响应，组件在关闭、失焦、切换账户或 30 秒后清空。复制响应不含密钥，最终原生剪贴板写入与登出持有同一账户锁。
-helper 只有对应读取路径，Claude 映射 secret 的新建能力单独注入 GUI，不开放通用 ACL 更新。
+[凭据库](../../crates/orbit-core/src/vault/device.rs)在私有目录 `vault/vault.sqlite3` 中使用
+SQLCipher 保存签名私钥、会话、推理凭据、备份密钥和 Claude 本地 token。随机 256 位密钥
+经系统封装后保存在 `vault/vault.key`。首次创建先在同一文件系统验证解封和读库，再发布整个目录。
+业务库记录密钥封装摘要、迁移批次及 helper 部署信息。缺少已登记的库、密钥不匹配或无法解密时保留现场并停止访问。
+仅复制目录到其他设备无法恢复凭据。常规业务库备份与更新回滚不包含凭据库。
+
+- macOS 通过 [CryptoKit](../../crates/orbit-core/src/vault/DeviceKey.swift) 使用 Secure Enclave
+  P-256 密钥协商、HKDF-SHA256 和 AES Key Wrap。仅限本机首次解锁后使用，禁用交互认证。
+  本地保存的是硬件密钥的封装表示，正常路径无需创建或查找 Keychain 条目。
+- Windows 通过[当前用户 DPAPI](../../crates/orbit-core/src/vault/protector.rs)封装密钥，
+  加解密都禁止 UI。两端都不要求用户另设密码，也没有明文或软件密钥回退。
+
+应用标识和数据目录仍沿用 `io.orivelle.orbit`。[启动迁移](../../crates/orbit-core/src/vault/device/activation.rs)
+按以下顺序切换凭据库和 helper。
+
+1. 从已有记录收集引用。仅对待迁移条目执行[兼容读取](../../crates/orbit-core/src/vault/entries.rs)，先查
+   `io.powerbyte.orivelle.orbit`，系统确认没有条目后再查 `io.orivelle.orbit`。访问旧 macOS 条目仍可能出现授权提示。
+   等待授权期间，原 helper 可继续使用。已有加密库的用户沿用本机密钥和已写入的值。
+2. GUI 在私有暂存目录导入，关闭数据库后用落盘的密钥重新解密，核对导入值、安装身份、会话及有效推理凭据。
+   逐个生成并回读有效绑定的授权文件。已撤销、已停用或已过期的绑定不重新授权。
+3. 取得 helper 独占锁，复核状态版本和部署文件。保存旧库和原 helper，先发布新库再替换可执行文件。
+   业务库在一个事务中写入批次、密钥摘要、helper 版本及摘要。批次提交后才清理旧文件。
+4. 提交前失败时撤销文件替换，沿用原存储，下次启动自动按最新状态重试。进程中断后，GUI 按
+   `.vault-cutover/plan.json` 和业务库批次恢复。已提交的批次只做清理，不重新导入。
+   遇到无法核对的文件冲突时停止，保留恢复材料。已登记的加密库无法解锁时禁止改读旧系统存储。
+
+旧副本保留至对应凭据撤销或清理。删除先在加密库停用，再清除相关授权文件和旧系统条目，
+清理失败可重试，旧副本不会自动恢复。
+
+[helper](../../crates/orbit-core/src/vault/grants.rs)只读取 `vault/grants` 下对应绑定的授权文件。
+每个文件有独立随机密钥，用设备封装保护，并用 XChaCha20-Poly1305 认证绑定信息和凭据。
+GUI 发布前在部署锁内核对 helper 摘要。helper 复核绑定、授权代次和有效期，无需打开凭据库。
+文件权限和设备保护不能隔离已经控制同一登录用户的其他程序。
+
+普通 DTO 不含机密。唯一例外是主窗口主动调用的单次 Key 揭示响应，组件在关闭、失焦、
+切换账户或 30 秒后清空。复制响应不含密钥，最终原生剪贴板写入与登出持有同一账户锁。
 
 [Store](../../crates/orbit-core/src/store.rs)使用私有应用目录和 SQLite WAL，保存连接/安装
 元数据、设置、任务及文件索引。图片任务包含本地提示词等业务资料，参考图、原图和预览
@@ -361,9 +394,8 @@ Claude 的配置库、活动索引和必要主设置由[Claude 协调器](../../
 每次转发有有界并发/体积/期限和原生 permit；不跟随重定向、不自动重试已发送请求，不开放
 通用代理。Orbit 必须持续运行；重启后只为经重新核验的当前活动配置恢复映射。
 
-Windows 映射 token 使用 Credential Manager 的用户作用域存储。新建绑定入口仅由 GUI
-注入，并锁定私有目录、helper 摘要及协作锁后检查不存在与写后回读；helper 不具备创建入口。
-这些检查不构成 Windows 同一用户内的应用隔离，不能将其描述为 Keychain 的应用 ACL。
+两端的映射授权文件都只含本地 token 和校验信息。GUI 独占创建入口，已有 token 不能覆盖。
+映射绑定拒绝直接调用推理凭据模式，helper 不取得真实推理密钥。
 
 ## 图片任务与平台用量
 
@@ -442,15 +474,17 @@ Orbit 不决定平台价格、余额、预算或结算，也不以本地图片�
 未确认的 `prepared` 配置预览尚未写入客户端文件，保留或过期都不阻止更新，也不会因更新而删除。
 `publishing`、`conflict` 及未知配置状态仍阻止安装；真实配置写入在持久化 `publishing` 后才开始。
 安装失败原因保留在设置页和确认窗口中，用户处理后可重试已验证的下载包。
-[macOS 恢复事务](../../crates/orbit-core/src/update_recovery.rs)封存旧包/数据库基线，替换应用后
-重启；下次启动在暴露 Service 前验证并提交数据，失败按 journal 恢复旧包和受控数据状态。
-恢复后要求重启或发现篡改冲突时，不继续用已映射的新二进制提供普通服务；不借数据库回退
-恢复旧凭据有效性，也不回放模型请求。
+[macOS 恢复事务](../../crates/orbit-core/src/update_recovery.rs)封存旧包和数据库基线，替换应用后
+重启。业务库校验失败时按 journal 恢复旧包和受控数据状态，保留原有的登出及撤销保护。
+业务库校验通过后，原生更新等待凭据切换成功才记录 `committed`。为兼容已安装的 v1 helper，
+等待状态编码为 `aborted` 加已发布的 `upgrade` 记录。替换应用前中止的事务没有该发布记录。
+仅凭据迁移失败时，新 GUI 使用原存储，保留现有会话及绑定，重试时不重放旧业务快照。
+恢复后要求重启或发现篡改冲突时，不继续用已映射的新二进制提供普通服务。
 
 Windows 的 [NSIS 交接](../../crates/orbit-core/src/update_windows.rs)重新核对本地包摘要和版本签名，
 只从已安装的 NSIS 程序交接到原目录。私有暂存包和当前 EXE 由句柄禁止写入/替换，成功启动
 passive/update/restart 安装器后才退出，NSIS 更新并重新启动应用；启动失败则保持当前应用可用。
-新进程沿现有启动路径重新部署内嵌 helper、清除维护标记。Windows 使用 NSIS 的安装和错误处理。
+新进程执行相同的凭据及 helper 切换事务，Windows 安装包的错误恢复仍由 NSIS 负责。
 
 [窗口/托盘生命周期](../../src-tauri/src/desktop.rs)与 Service 分离：默认关闭窗口只收起，
 后台图片任务和 Claude 映射继续；真正退出停止映射，未确认图片按上述状态保留。

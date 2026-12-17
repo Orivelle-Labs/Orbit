@@ -546,7 +546,7 @@ struct LocalSecret {
     journal_id: String,
 }
 
-fn binding_digest(binding: &HelperBinding) -> Result<String> {
+pub(crate) fn binding_digest(binding: &HelperBinding) -> Result<String> {
     let mut binding = binding.clone();
     binding.enabled = true;
     Ok(sha256(

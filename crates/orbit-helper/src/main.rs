@@ -13,7 +13,7 @@ use orbit_core::{
     error::{Result, fail},
     identity::{HelperBinding, validate_uuid},
     store::Store,
-    vault::{DeniedVault, NativeVault, Vault},
+    vault::{DeniedVault, GrantReader, Vault},
 };
 use std::{fs::OpenOptions, io::Write, path::PathBuf};
 fn arguments(args: impl IntoIterator<Item = String>) -> Result<(ClientKind, String)> {
@@ -65,7 +65,7 @@ fn run() -> Result<()> {
         return Err(fail("binding_disabled"));
     }
     let vault: Box<dyn Vault> = if cfg!(feature = "system-integration") {
-        Box::new(NativeVault::default())
+        Box::new(GrantReader::for_binding(&root, &binding, mapped)?)
     } else {
         Box::new(DeniedVault)
     };
@@ -82,6 +82,11 @@ fn run() -> Result<()> {
         )?
     };
     orbit_core::update_recovery::ensure_ready(&root)?;
+    if store.get::<HelperBinding>("binding", &id)?.as_ref() != Some(&binding)
+        || binding.expires_at.is_some_and(|at| at <= chrono_now())
+    {
+        return Err(fail("binding_disabled"));
+    }
     let mut stdout = std::io::stdout().lock();
     stdout
         .write_all(token.as_bytes())

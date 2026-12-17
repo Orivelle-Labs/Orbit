@@ -8,7 +8,8 @@
 
 - Node 精确版本为 [.node-version](../../.node-version) 中的 `24.18.0`，npm 为 `11.16.0`，Rust/Cargo/rustfmt 为 `1.97.1`。package engines 是允许范围，原生包装脚本另检查精确版本。
 - 当前原生目标为 macOS arm64（`aarch64-apple-darwin`，最低 macOS 15）和 Windows x64（`x86_64-pc-windows-msvc`）。必须使用对应原生宿主；交叉编译不作为平台验证。
-- macOS 需要已有 Command Line Tools/SDK；脚本默认选 `MacOSX15.4.sdk`，可用 `ORBIT_DEVELOPER_DIR` / `ORBIT_MAC_SDK` 指向已准备环境。Windows 需要可用的 MSVC 构建环境，原生运行还需 WebView2。
+- macOS 需要已有 Command Line Tools、Swift 编译器和 SDK。脚本默认选 `MacOSX15.4.sdk`，可用 `ORBIT_DEVELOPER_DIR` / `ORBIT_MAC_SDK` 指向已准备环境。Windows 需要可用的 MSVC 构建环境，原生运行还需 WebView2。
+- SQLCipher 源码由 Cargo 锁定。macOS 使用系统加密库，原生凭据库运行需要 Secure Enclave。Windows 从锁定源码构建 OpenSSL，需要 nmake 和包含 `IPC::Cmd`、`Locale::Maketext::Simple` 的原生 Windows Perl。请在 PowerShell 中运行原生检查，避免 Git Bash 优先选用精简版 Perl。
 - [npm 项目配置](../../.npmrc)优先使用 npmmirror，[Cargo 项目配置](../../.cargo/config.toml)使用 rsproxy。依赖按锁文件准备，不能为运行检查擅自升级版本或修改宿主配置。
 
 [native-workflow.mjs](../../scripts/native-workflow.mjs)只使用已有工具，不安装工具链。它将 Cargo home/target、临时文件及日志放在项目 `runtime/`，npm 缓存在 `.cache/npm/`，并清理继承的构建/签名覆盖变量。`ORBIT_RUST_BIN` 可指向已有锁定 Rust 工具目录；缺少前置条件时先准备环境。

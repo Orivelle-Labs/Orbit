@@ -8,6 +8,52 @@ import {
   type FixtureControl,
 } from "./native-fixture";
 
+test("a past request failure is available on demand without taking over the workbench", async ({
+  page,
+}) => {
+  const state = bootstrap();
+  const failed = task("failed");
+  failed.id = "33333333-3333-4333-8333-333333333333";
+  failed.request_id = "past-failed-request";
+  failed.charge_state = "unavailable";
+  failed.error = {
+    code: "image_api_pricing_unavailable",
+    message: "",
+    retryable: false,
+  };
+  state.tasks = [task("completed"), failed];
+  await fixture(page, { state });
+  await page.goto("/#/images");
+  const result = page.locator(".image-result");
+  const picker = page.locator("#image-task");
+  await expect(picker).toHaveText("选择要查看的任务");
+  await expect(result).toContainText("结果将在这里预览");
+  await expect(result).not.toContainText("请求失败");
+  await expect(page.locator(".generate-button")).toHaveText("生成图片");
+  await picker.click();
+  await page.getByRole("option", { name: /33333333.*请求失败/ }).click();
+  await expect(result.locator(".error-text")).toContainText("价格尚未配置完整");
+  await expect(result).toContainText(failed.request_id);
+
+  const navigation = page.getByRole("navigation");
+  const home = navigation.getByRole("link", { name: "首页", exact: true });
+  await home.click();
+  await navigation.getByRole("link", { name: "图片工作台" }).click();
+  await expect(result).toContainText("结果将在这里预览");
+  await expect(result).not.toContainText("请求失败");
+  await home.click();
+  await page.evaluate((id) => {
+    (
+      window as unknown as { __ORBIT_TEST__: FixtureControl }
+    ).__ORBIT_TEST__.openImageTask(id);
+  }, failed.id);
+  await expect(result.locator(".task-header")).toContainText("请求失败");
+  await page.getByRole("tab", { name: "本地历史" }).click();
+  await page.getByRole("tab", { name: "创作", exact: true }).click();
+  await expect(result).toContainText("结果将在这里预览");
+  expect(await calls(page, "create_image_task")).toBe(0);
+});
+
 test("creation previews survive navigation but are empty in a new app session with the same saved history", async ({
   page,
   context,

@@ -339,6 +339,98 @@ fn mapping_fixture() -> tests::PolicyFixture {
 }
 
 #[tokio::test]
+#[ignore = "requires Secure Enclave or DPAPI and ORBIT_BUNDLED_HELPER_PATH"]
+async fn device_vault_migrates_a_live_claude_mapping_without_exporting_the_upstream_key() {
+    use crate::{helper_artifact::binary_name, vault::DeviceVault};
+    let source = PathBuf::from(std::env::var_os("ORBIT_BUNDLED_HELPER_PATH").unwrap())
+        .canonicalize()
+        .unwrap();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    assert!(source.starts_with(project));
+    let bytes = fs::read(source).unwrap();
+    let hash = sha256(&bytes);
+    // The original installation, journal and profile use synthetic paths.
+    // The injected legacy adapter cannot read the user's system credentials.
+    let mut f = mapping_fixture();
+    // The general policy fixture uses non-production shorthand references.
+    // Give this migration fixture the exact historical names and payloads.
+    let origin = &f.record.view.panel_origin;
+    let mut installation = f.service.store.installation(origin).unwrap().unwrap();
+    let backup = f.vault.get(&installation.backup_reference).unwrap();
+    installation.backup_reference = format!("installation/{}/backup", installation.id);
+    f.vault
+        .put(&installation.backup_reference, &backup)
+        .unwrap();
+    f.service
+        .store
+        .put(
+            "installation",
+            &sha256(origin.as_bytes()),
+            origin,
+            &installation,
+        )
+        .unwrap();
+    let session = f.vault.get(&f.record.session_reference).unwrap();
+    f.record.session_reference = format!(
+        "account/{}/{}/session",
+        installation.id,
+        sha256(f.record.view.account_id.as_bytes())
+    );
+    f.vault.put(&f.record.session_reference, &session).unwrap();
+    f.service
+        .store
+        .put(
+            "connection",
+            &f.record.view.id,
+            &f.record.view.account_id,
+            &f.record,
+        )
+        .unwrap();
+    let preview = automatic_preview(&f.service, &f);
+    let context = mapping_context(&f.service, &preview);
+    f.service
+        .apply_client_config(&preview.id, true, false)
+        .unwrap();
+    f.service.stop_claude_mappings();
+    let store = &f.service.store;
+    let exe = store.root.join("bin").join(binary_name());
+    let id = &context.binding_id;
+    let local = crate::claude_mapping::mapped_helper_token(
+        id,
+        store,
+        f.vault.as_ref(),
+        chrono::Utc::now().timestamp(),
+    )
+    .unwrap();
+    let activation =
+        DeviceVault::activate_with_legacy(store, &bytes, &hash, f.vault.clone()).unwrap();
+    assert!(activation.ready);
+    let vault = activation.vault;
+    let invoke = |mode: &str| {
+        std::process::Command::new(&exe)
+            .args([mode, id])
+            .output()
+            .unwrap()
+    };
+    let mapped = invoke("claude-map");
+    assert!(
+        mapped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&mapped.stderr)
+    );
+    assert!(local.starts_with("orbt_map_"));
+    assert_eq!(mapped.stdout, format!("{}\n", local.as_str()).as_bytes());
+    let direct = invoke("claude");
+    assert!(!direct.status.success() && direct.stdout.is_empty());
+    vault.delete(&format!("claude-map/{id}")).unwrap();
+    let revoked = invoke("claude-map");
+    assert!(!revoked.status.success() && revoked.stdout.is_empty());
+}
+
+#[tokio::test]
 async fn claude_client_activation_requires_the_bound_local_mapping_to_be_running() {
     use crate::{client_process::Process, dto::ClientActivationState as State};
     let f = mapping_fixture();

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { emitTo } from "@tauri-apps/api/event";
 import { useOrbitStore } from "./stores/orbit";
 import { t } from "./shared/i18n";
 import { useAppearance } from "./composables/useAppearance";
@@ -15,6 +16,16 @@ const router = useRouter();
 const route = useRoute();
 const launching = ref(
   store.native && !reducedMotion() && ["", "#/"].includes(window.location.hash),
+);
+watch(
+  launching,
+  (active) => {
+    if (!active && store.native) {
+      // The native window also restores its controls on a timeout.
+      void emitTo("main", "orbit://launch-finished").catch(() => {});
+    }
+  },
+  { immediate: true, flush: "post" },
 );
 const menu = ref<HTMLElement>();
 const content = ref<HTMLElement>();

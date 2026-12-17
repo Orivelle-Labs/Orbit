@@ -298,6 +298,26 @@ it.each(["key", "account"])(
   },
 );
 
+it("keeps failed requests selectable while restoring only work that needs recovery", () => {
+  const store = useOrbitStore();
+  const failed = task("failed");
+  const pending = { ...task("unconfirmed"), id: "pending" };
+  const save = { ...task("save_failed"), id: "save" };
+  const running = { ...task("waiting"), id: "running" };
+  const state = bootstrap();
+  state.tasks = [failed];
+  store.acceptState(structuredClone(state));
+  expect(store.imagePreviewTask).toBeNull();
+  expect(store.imageTasksToReview).toEqual([failed]);
+  for (const next of [pending, save, running]) {
+    state.tasks.push(next);
+    state.state_revision++;
+    store.acceptState(structuredClone(state));
+    expect(store.imagePreviewTask?.id).toBe(next.id);
+  }
+  expect(store.imageTasksToReview).toContainEqual(failed);
+});
+
 it("shows a platform success without inventing a local image or retaining the unconfirmed warning", async () => {
   const store = useOrbitStore();
   const state = bootstrap();

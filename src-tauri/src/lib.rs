@@ -19,7 +19,7 @@ use orbit_core::{
     service::Service,
     store::Store,
     system::SystemPaths,
-    vault::{DeniedVault, NativeVault, Vault},
+    vault::{DeniedVault, Vault},
 };
 use std::{path::PathBuf, sync::Arc};
 use tauri::{Emitter, Manager};
@@ -37,7 +37,12 @@ fn prepare_native(
     let bundle = executable
         .ancestors()
         .find(|p| p.extension().is_some_and(|e| e == "app"));
-    match orbit_core::update_recovery::boot(&root, bundle, env!("CARGO_PKG_VERSION"))? {
+    match orbit_core::update_recovery::boot_for_activation(
+        &root,
+        bundle,
+        env!("CARGO_PKG_VERSION"),
+        authorized,
+    )? {
         orbit_core::update_recovery::BootDisposition::Ready => {}
         orbit_core::update_recovery::BootDisposition::RestartRequired => {
             // Recovery closed all DB handles and restored the old bundle.
@@ -60,39 +65,24 @@ fn prepare_native(
     };
     #[cfg(windows)]
     orbit_core::updates::windows::cleanup(&root);
+    let vault: Arc<dyn Vault> = Arc::new(DeniedVault);
     #[cfg(feature = "system-integration")]
-    let paths = {
+    let (paths, vault) = if authorized {
         let mut paths = paths;
-        paths.helper_expected_sha256 = Some(env!("ORBIT_BUNDLED_HELPER_SHA256").into());
-        let status = if orbit_core::helper_artifact::deploy_embedded(
-            &store,
-            BUNDLED_HELPER,
-            env!("ORBIT_BUNDLED_HELPER_SHA256"),
-            env!("CARGO_PKG_VERSION"),
-        )
-        .is_ok()
-        {
-            "ready"
-        } else {
-            "blocked"
-        };
-        store.set_meta("helper_deployment_status", status)?;
-        paths
-    };
-    let vault: Arc<dyn Vault> = if authorized {
-        #[cfg(any(target_os = "macos", windows))]
-        let native = NativeVault::with_claude_mapping_creator(
-            root.clone(),
-            paths
-                .helper_expected_sha256
-                .clone()
-                .ok_or_else(|| fail("helper_artifact_invalid"))?,
-        );
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let native = NativeVault::default();
-        Arc::new(native)
+        let hash = env!("ORBIT_BUNDLED_HELPER_SHA256");
+        let activation = orbit_core::vault::DeviceVault::activate(&store, BUNDLED_HELPER, hash)?;
+        if activation.ready {
+            orbit_core::update_recovery::finish_activation(
+                &store,
+                bundle,
+                env!("CARGO_PKG_VERSION"),
+                hash,
+            )?;
+        }
+        paths.helper_expected_sha256 = activation.helper_hash;
+        (paths, activation.vault)
     } else {
-        Arc::new(DeniedVault)
+        (paths, vault)
     };
     let service = Service::new(store, vault, paths)?;
     Ok(Native {
@@ -256,6 +246,7 @@ pub fn run() {
                 app.manage(native);
                 observe_native(app.handle(), service)?;
             }
+            desktop::launch_main(app)?;
             if let Err(error) = desktop::setup(app) {
                 eprintln!("Orbit tray setup failed: {error}");
             }

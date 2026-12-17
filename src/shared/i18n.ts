@@ -813,6 +813,7 @@ const zh = {
   "images.partiallyCompleted": "已保存部分结果，其余以平台记录为准",
   "images.savedCount": "已保存成品",
   "images.taskPicker": "切换图片任务",
+  "images.taskPlaceholder": "选择要查看的任务",
   "images.platformResult": "平台结果",
   "images.chargeStatus": "费用状态",
   "images.confirmed": "已确认",
@@ -874,7 +875,7 @@ const zh = {
   "settings.cache": "预览缓存上限",
   "settings.security": "安全存储",
   "settings.securityHint":
-    "账户会话、推理凭据、安装身份和配置恢复密钥分别保存在原生系统安全存储。拒绝访问时操作会明确失败。",
+    "账户会话、推理凭据、安装身份和配置恢复密钥保存在本机加密库中。系统负责保护解密密钥，无法解锁时会停止访问。",
   "settings.logoutHint":
     "退出清除账户和推理凭据，保留安装证明和配置恢复密钥。目标应用可能缓存凭据。",
   "settings.window": "窗口行为",
@@ -1843,6 +1844,7 @@ const en: Record<keyof typeof zh, string> = {
     "Partial results saved; check platform records for the remainder",
   "images.savedCount": "Saved final images",
   "images.taskPicker": "Switch image task",
+  "images.taskPlaceholder": "Choose a task to view",
   "images.platformResult": "Platform result",
   "images.chargeStatus": "Billing status",
   "images.confirmed": "Confirmed",
@@ -1910,7 +1912,7 @@ const en: Record<keyof typeof zh, string> = {
   "settings.cache": "Preview cache limit",
   "settings.security": "Secure storage",
   "settings.securityHint":
-    "Account sessions, inference credentials, installation identity and configuration recovery keys use separate native secure-storage entries. Denied access fails explicitly.",
+    "Sessions, inference credentials, installation identity and recovery keys are stored in an encrypted local vault. The system protects the vault key. Access stops if the vault cannot be unlocked.",
   "settings.logoutHint":
     "Signing out clears account and inference credentials, retaining installation identity and configuration recovery keys. Target applications may cache credentials.",
   "settings.window": "Window behavior",
