@@ -30,6 +30,7 @@ on:
       - ".github/workflows/windows-integration.yml"
       - ".github/actions/prepare-native/action.yml"
       - "crates/orbit-core/src/**"
+      - "scripts/native-registries.mjs"
       - "scripts/native-workflow.mjs"
       - "src-tauri/src/**"
       - "src/**"

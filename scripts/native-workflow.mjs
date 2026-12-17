@@ -13,6 +13,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { nativeRegistries } from "./native-registries.mjs";
 import {
   digest as fileDigest,
   freezeSource,
@@ -134,7 +135,7 @@ const env = {
   TEMP: path.join(root, "runtime", "tmp"),
   TMP: path.join(root, "runtime", "tmp"),
   NPM_CONFIG_CACHE: path.join(root, ".cache", "npm"),
-  NPM_CONFIG_REGISTRY: "https://registry.npmmirror.com/",
+  ...nativeRegistries,
   NPM_CONFIG_UPDATE_NOTIFIER: "false",
   NPM_CONFIG_USERCONFIG: os.devNull,
   NPM_CONFIG_GLOBALCONFIG: npmGlobalConfig,
