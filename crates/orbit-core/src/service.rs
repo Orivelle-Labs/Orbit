@@ -104,9 +104,11 @@ pub(crate) fn legacy_vault_references(store: &Store) -> Result<HashSet<String>> 
     for record in store.list::<crate::claude_mapping::MappingRecord>("claude-mapping", None)? {
         refs.insert(format!("claude-map/{}", record.context.binding_id));
     }
-    for task in store.list::<TaskSnapshot>("task-snapshot", None)? {
+    // Keep full typed validation, but retain only the distinct references. Both
+    // initial activation and the retry path must tolerate a long image history.
+    store.visit_records("task-snapshot", |task: TaskSnapshot| {
         refs.insert(task.secret_reference);
-    }
+    })?;
     Ok(refs)
 }
 

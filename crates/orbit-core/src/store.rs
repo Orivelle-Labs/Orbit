@@ -453,8 +453,13 @@ impl Store {
         }
         Ok(values)
     }
-    /// Validate every historical record during upgrade without collecting the entire table.
-    pub(crate) fn validate_records<T: DeserializeOwned>(&self, kind: &str) -> Result<()> {
+    /// Process one typed row at a time, including histories beyond the list budget.
+    /// The visitor runs under the connection lock and must not re-enter the store.
+    pub(crate) fn visit_records<T: DeserializeOwned>(
+        &self,
+        kind: &str,
+        mut visit: impl FnMut(T),
+    ) -> Result<()> {
         let db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
         let mut stmt = db
             .prepare("SELECT payload FROM records WHERE kind=?1")
@@ -464,9 +469,12 @@ impl Store {
             .map_err(|_| fail("database_unavailable"))?;
         for row in rows {
             let payload = row.map_err(|_| fail("database_unavailable"))?;
-            serde_json::from_str::<T>(&payload).map_err(|_| fail("local_metadata_invalid"))?;
+            visit(serde_json::from_str(&payload).map_err(|_| fail("local_metadata_invalid"))?);
         }
         Ok(())
+    }
+    pub(crate) fn validate_records<T: DeserializeOwned>(&self, kind: &str) -> Result<()> {
+        self.visit_records(kind, |_: T| {})
     }
     fn query_strings(&self, sql: &str, args: impl rusqlite::Params) -> Result<Vec<String>> {
         let db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
