@@ -38,7 +38,7 @@ const task = computed(() =>
 );
 const store = useOrbitStore();
 const status = computed(
-  () => task.value && imageTaskStatus(task.value, store.state.image_history),
+  () => task.value && imageTaskStatus(task.value, store.taskImages),
 );
 const format = computed(() =>
   props.image?.mime === "image/svg+xml"

@@ -675,6 +675,34 @@ impl Default for SettingsView {
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImagePageKind {
+    Tasks,
+    Images,
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImagePageRequest {
+    pub kind: ImagePageKind,
+    pub key: String,
+    pub cursor: String,
+}
+/// Rows needed for details and saved counts do not advance either list.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ImagePageInfo {
+    pub key: String,
+    pub next_tasks: Option<String>,
+    pub next_images: Option<String>,
+    pub related_tasks: Vec<TaskView>,
+    pub related_images: Vec<HistoryImage>,
+}
+#[derive(Debug, Default, Serialize)]
+pub struct ImageHistoryPage {
+    pub tasks: Vec<TaskView>,
+    pub image_history: Vec<HistoryImage>,
+    pub image_page: ImagePageInfo,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BootstrapView {
     pub schema_version: u32,
     pub state_revision: u64,
@@ -692,6 +720,8 @@ pub struct BootstrapView {
     pub settings: SettingsView,
     pub tasks: Vec<TaskView>,
     pub image_history: Vec<HistoryImage>,
+    #[serde(default)]
+    pub image_page: ImagePageInfo,
     pub switch_snapshots: Vec<SwitchSnapshot>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

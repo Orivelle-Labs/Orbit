@@ -69,7 +69,8 @@ const dragging = ref(false);
 let stopDrag: (() => void) | undefined;
 const detailImageId = ref<string | null>(null);
 const detailImage = computed(
-  () => store.history.find((image) => image.id === detailImageId.value) ?? null,
+  () =>
+    store.taskImages.find((image) => image.id === detailImageId.value) ?? null,
 );
 const detailTask = computed(() =>
   detailImage.value ? historyTask(detailImage.value) : null,
@@ -310,9 +311,7 @@ const promptLimit = computed(() =>
 );
 const activeTask = computed(() => store.imagePreviewTask);
 const taskStatus = computed(
-  () =>
-    activeTask.value &&
-    imageTaskStatus(activeTask.value, store.state.image_history),
+  () => activeTask.value && imageTaskStatus(activeTask.value, store.taskImages),
 );
 const retryAvailable = computed(
   () => !!activeTask.value && canRetryImageSave(activeTask.value),
@@ -358,7 +357,7 @@ const requestedModelLabel = computed(
     null,
 );
 const resultImages = computed(() =>
-  store.history.filter(
+  store.taskImages.filter(
     (image) =>
       (activeTask.value?.id === store.imagePreviewTaskId ||
         activeTask.value?.state === "partially_completed") &&
@@ -709,12 +708,8 @@ async function edit(image: HistoryImage) {
   }
 }
 function historyTask(image: HistoryImage) {
-  return (
-    store.tasks.find(
-      (task) =>
-        task.id === image.task_id && task.account_id === image.account_id,
-    ) ?? null
-  );
+  const task = store.tasksById.get(image.task_id);
+  return task?.account_id === image.account_id ? task : null;
 }
 function historyRequestId(image: HistoryImage) {
   return historyTask(image)?.request_id ?? image.id;
@@ -784,12 +779,7 @@ function setParameter(key: ImageSelectParameter, value: string) {
   parameters.value = { ...next, [key]: key === "n" ? Number(value) : value };
 }
 function imageDescription(image: HistoryImage) {
-  return (
-    store.tasks.find(
-      (task) =>
-        task.id === image.task_id && task.account_id === image.account_id,
-    )?.prompt ?? t("images.generate")
-  );
+  return historyTask(image)?.prompt ?? t("images.generate");
 }
 function imageFormat(image: HistoryImage) {
   return image.mime === "image/svg+xml"
@@ -818,7 +808,7 @@ function copyLabel(image: HistoryImage) {
       ><TabsTrigger value="history" class="tab-trigger"
         ><OrbitIcon name="history" />{{ t("images.history")
         }}<span v-if="store.history.length" class="tab-count">{{
-          store.history.length
+          store.history.length + (store.nextImages ? "+" : "")
         }}</span></TabsTrigger
       ></TabsList
     >
@@ -1306,6 +1296,23 @@ function copyLabel(image: HistoryImage) {
             @update:model-value="store.openImageTask"
           />
         </div>
+        <button
+          v-if="store.nextTasks"
+          type="button"
+          class="text-button image-page-more"
+          :disabled="
+            store.busy.has('image-page-tasks') || store.state.maintenance_active
+          "
+          @click="store.loadImagePage('tasks')"
+        >
+          {{
+            t(
+              store.busy.has("image-page-tasks")
+                ? "common.loading"
+                : "images.olderTasks",
+            )
+          }}
+        </button>
         <template v-if="activeTask && taskStatus"
           ><div class="task-header">
             <StatusBadge
@@ -1578,8 +1585,26 @@ function copyLabel(image: HistoryImage) {
               </button>
             </div>
           </div>
-        </article></div
-    ></TabsContent>
+        </article>
+      </div>
+      <button
+        v-if="store.nextImages"
+        type="button"
+        class="button secondary image-page-more"
+        :disabled="
+          store.busy.has('image-page-images') || store.state.maintenance_active
+        "
+        @click="store.loadImagePage('images')"
+      >
+        {{
+          t(
+            store.busy.has("image-page-images")
+              ? "common.loading"
+              : "images.olderImages",
+          )
+        }}
+      </button>
+    </TabsContent>
   </TabsRoot>
   <ImageHistoryDetails
     :image="detailImage"

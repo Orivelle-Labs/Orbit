@@ -1,3 +1,4 @@
+mod image_history;
 mod image_inputs;
 use crate::{
     dto::*,
@@ -16,6 +17,7 @@ use std::{
 pub struct Store {
     pub root: PathBuf,
     db: Mutex<Connection>,
+    history: Mutex<image_history::HistoryState>,
     image_files: Mutex<()>,
 }
 pub struct Snapshot {
@@ -157,6 +159,7 @@ impl Store {
         let store = Self {
             root: root.to_path_buf(),
             db: Mutex::new(db),
+            history: Mutex::default(),
             image_files: Mutex::new(()),
         };
         store
@@ -196,6 +199,7 @@ impl Store {
                 false
             };
             if !interrupted && available == task.local_save_available {
+                store.track_task(&task);
                 continue;
             }
             if task.local_save_available && !available {
@@ -237,6 +241,7 @@ impl Store {
         Ok(Self {
             root: root.to_path_buf(),
             db: Mutex::new(db),
+            history: Mutex::default(),
             image_files: Mutex::new(()),
         })
     }
@@ -256,6 +261,7 @@ impl Store {
         tx.execute("INSERT INTO records(kind,id,scope,payload) VALUES(?1,?2,?3,?4) ON CONFLICT(kind,id) DO UPDATE SET scope=excluded.scope,payload=excluded.payload",params![kind,id,scope,payload]).map_err(|_|fail("database_unavailable"))?;
         Self::advance(&tx)?;
         tx.commit().map_err(|_| fail("database_unavailable"))?;
+        self.history_changed(kind);
         Ok(())
     }
     pub(crate) fn insert_inputs(&self, records: &[crate::images::InputRecord]) -> Result<()> {
@@ -293,7 +299,9 @@ impl Store {
         }
         image_inputs::track_task(&tx, snapshot)?;
         Self::advance(&tx)?;
-        tx.commit().map_err(|_| fail("database_unavailable"))
+        tx.commit().map_err(|_| fail("database_unavailable"))?;
+        self.track_task(&snapshot.task);
+        Ok(())
     }
     /// Merge authoritative facts into the current local snapshot in one transaction.
     /// A late GET cannot restore deleted images or rewind a completed local save.
@@ -354,6 +362,7 @@ impl Store {
         }
         Self::advance(&tx)?;
         tx.commit().map_err(|_| fail("database_unavailable"))?;
+        self.history_changed("task");
         Ok(current)
     }
     /// Remove the retired feature's data without touching active switch/recovery journals.
@@ -579,6 +588,7 @@ impl Store {
         .map_err(|_| fail("database_unavailable"))?;
         Self::advance(&tx)?;
         tx.commit().map_err(|_| fail("database_unavailable"))?;
+        self.history_changed(kind);
         Ok(())
     }
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
@@ -631,56 +641,6 @@ impl Store {
         let snapshot = Self::snapshot_in(&tx, kind)?;
         tx.commit().map_err(|_| fail("database_unavailable"))?;
         Ok(snapshot)
-    }
-    /// Read the complete, ordered UI history for the active account and origin
-    /// in the same transaction as its identity and revision. Avoid copying the
-    /// private task snapshots (including prompts and input metadata) into memory.
-    pub(crate) fn bootstrap_snapshot(
-        &self,
-    ) -> Result<(Snapshot, Vec<TaskView>, Vec<HistoryImage>)> {
-        let mut db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
-        let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
-        let snapshot = Self::snapshot_in(&tx, SnapshotKind::Control)?;
-        let actor: Option<(String, String)> = tx.query_row(
-            "SELECT json_extract(payload,'$.view.account_id'),json_extract(payload,'$.view.panel_origin')
-             FROM records WHERE kind='connection' AND id=(SELECT value FROM meta WHERE key='active_connection')
-             AND json_extract(payload,'$.session_status') IN ('authenticated','refreshing')
-             AND (json_extract(payload,'$.session_expires_at') IS NULL OR json_extract(payload,'$.session_expires_at')>?1)",
-            [chrono::Utc::now().timestamp()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional().map_err(|_| fail("database_unavailable"))?;
-        let mut tasks = Vec::new();
-        let mut history = Vec::new();
-        if let Some((account, origin)) = actor {
-            let mut stmt = tx.prepare(
-                "SELECT t.payload FROM records s JOIN records t ON t.kind='task' AND t.id=s.id AND t.scope=s.scope
-                 WHERE s.kind='task-snapshot' AND s.scope=?1 AND json_extract(s.payload,'$.panel_origin')=?2
-                 ORDER BY s.rowid DESC",
-            ).map_err(|_| fail("database_unavailable"))?;
-            let rows = stmt
-                .query_map(params![account, origin], |row| row.get::<_, String>(0))
-                .map_err(|_| fail("database_unavailable"))?;
-            for row in rows {
-                let payload = row.map_err(|_| fail("database_unavailable"))?;
-                tasks.push(
-                    serde_json::from_str(&payload).map_err(|_| fail("local_metadata_invalid"))?,
-                );
-            }
-            let mut stmt = tx.prepare(
-                "SELECT payload FROM records WHERE kind='image' AND scope=?1 ORDER BY rowid DESC"
-            ).map_err(|_| fail("database_unavailable"))?;
-            let rows = stmt
-                .query_map([account], |row| row.get::<_, String>(0))
-                .map_err(|_| fail("database_unavailable"))?;
-            for row in rows {
-                let payload = row.map_err(|_| fail("database_unavailable"))?;
-                history.push(
-                    serde_json::from_str(&payload).map_err(|_| fail("local_metadata_invalid"))?,
-                );
-            }
-        }
-        tx.commit().map_err(|_| fail("database_unavailable"))?;
-        Ok((snapshot, tasks, history))
     }
     fn snapshot_in(tx: &Transaction<'_>, kind: SnapshotKind) -> Result<Snapshot> {
         let mut records = vec![];
@@ -765,6 +725,11 @@ impl Store {
     pub fn preview_scope(&self) -> Result<Option<PreviewScope>> {
         let mut db = self.db.lock().map_err(|_| fail("database_unavailable"))?;
         let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
+        let scope = Self::preview_scope_in(&tx)?;
+        tx.commit().map_err(|_| fail("database_unavailable"))?;
+        Ok(scope)
+    }
+    fn preview_scope_in(tx: &Transaction<'_>) -> Result<Option<PreviewScope>> {
         let raw:Option<String>=tx.query_row("SELECT r.payload FROM records r JOIN meta m ON m.key='active_connection' AND m.value=r.id WHERE r.kind='connection'",[],|r|r.get(0)).optional().map_err(|_|fail("database_unavailable"))?;
         let nonce: Option<String> = tx
             .query_row(
@@ -818,7 +783,6 @@ impl Store {
         {
             return Ok(None);
         }
-        tx.commit().map_err(|_| fail("database_unavailable"))?;
         let token = preview_scope_token(
             &nonce,
             &origin,

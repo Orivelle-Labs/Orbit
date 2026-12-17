@@ -130,20 +130,30 @@ async fn long_history_does_not_change_poll_size_or_block_recovery_account_switch
         service.reconcile_pending_images().await.unwrap();
         let state = service.bootstrap().unwrap();
         assert_eq!(lookups.load(Ordering::SeqCst), 1);
-        assert_eq!(state.tasks.len(), ids.len() + 2);
+        assert_eq!(state.tasks.len(), 48);
         assert_eq!(state.tasks[0].id, pending.task.id);
         assert_eq!(state.tasks[0].charge_state, "charged");
         assert_eq!(state.tasks[1].id, image.task_id);
-        assert!(
-            state
-                .tasks
-                .iter()
-                .skip(2)
-                .map(|t| &t.id)
-                .eq(ids.iter().rev())
-        );
+        let mut all_tasks = state.tasks;
+        let mut next = state.image_page.next_tasks;
+        while let Some(cursor) = next {
+            let page = service
+                .list_image_history(&ImagePageRequest {
+                    kind: ImagePageKind::Tasks,
+                    cursor,
+                    key: state.image_page.key.clone(),
+                })
+                .unwrap();
+            assert!(!page.tasks.is_empty() && page.tasks.len() <= 48);
+            assert!(page.image_history.is_empty());
+            next = page.image_page.next_tasks;
+            all_tasks.extend(page.tasks);
+            assert!(all_tasks.len() <= ids.len() + 2);
+        }
+        assert_eq!(all_tasks.len(), ids.len() + 2);
+        assert!(all_tasks.iter().skip(2).map(|t| &t.id).eq(ids.iter().rev()));
         assert_eq!(
-            state.tasks.last().unwrap().prompt.len(),
+            all_tasks.last().unwrap().prompt.len(),
             images::MAX_PROMPT_BYTES
         );
         assert_eq!(state.image_history.len(), 1);
@@ -168,6 +178,110 @@ async fn long_history_does_not_change_poll_size_or_block_recovery_account_switch
         assert!(state.image_history.is_empty());
         service.reconcile_client_activations().unwrap();
     }
+}
+
+#[test]
+fn image_pages_keep_siblings_and_pending_work_scoped_across_independent_cursors() {
+    let (_dir, service, _vault, record, _) = setup();
+    let old = clipboard_fixture(&service, &record);
+    let mut owner = service.scoped_task(&old.task_id).unwrap();
+    let mut sibling = old.clone();
+    sibling.id = uuid();
+    service
+        .store
+        .put("image", &sibling.id, &sibling.account_id, &sibling)
+        .unwrap();
+    owner.task.image_ids.push(sibling.id.clone());
+    service.persist_task(&owner).unwrap();
+    let mut waiting = task_snapshot(&record);
+    waiting.task.state = "waiting".into();
+    service.persist_task(&waiting).unwrap();
+    for _ in 0..47 {
+        let mut image = old.clone();
+        let mut task = task_snapshot(&record);
+        image.id = uuid();
+        image.task_id = task.task.id.clone();
+        task.task.image_ids.push(image.id.clone());
+        service
+            .store
+            .put("image", &image.id, &image.account_id, &image)
+            .unwrap();
+        service.persist_task(&task).unwrap();
+    }
+    let mut other = record.clone();
+    other.view.panel_origin = "https://other.invalid".into();
+    other.view.id = uuid();
+    let foreign = clipboard_fixture(&service, &other);
+    for _ in 0..50 {
+        let mut failed = task_snapshot(&record);
+        failed.task.state = "failed".into();
+        service.persist_task(&failed).unwrap();
+    }
+    let first = service.bootstrap().unwrap();
+    assert_eq!(first.tasks.len(), 48);
+    assert_eq!(service.store.diagnostic_task_count(&first).unwrap(), 99);
+    assert!(first.tasks.iter().all(|t| t.state == "failed"));
+    assert!(
+        first
+            .image_page
+            .related_tasks
+            .iter()
+            .any(|t| t.id == waiting.task.id)
+    );
+    assert!(
+        first
+            .image_page
+            .related_tasks
+            .iter()
+            .any(|t| t.id == old.task_id)
+    );
+    assert_eq!(first.image_history.len(), 48);
+    assert!(
+        first
+            .image_history
+            .iter()
+            .all(|image| image.id != foreign.id)
+    );
+    assert_eq!(first.image_history.last().unwrap().id, sibling.id);
+    assert_eq!(first.image_page.related_images.len(), 1);
+    assert_eq!(first.image_page.related_images[0].id, old.id);
+    let request = ImagePageRequest {
+        kind: ImagePageKind::Images,
+        cursor: first.image_page.next_images.unwrap(),
+        key: first.image_page.key,
+    };
+    service.store.set_meta("unrelated", "1").unwrap();
+    let second = service.list_image_history(&request).unwrap();
+    assert!(second.tasks.is_empty());
+    assert_eq!(second.image_history.len(), 1);
+    assert_eq!(second.image_history[0].id, old.id);
+    assert_eq!(second.image_page.related_tasks[0].id, old.task_id);
+    assert_eq!(second.image_page.related_images[0].id, sibling.id);
+    assert!(second.image_page.next_images.is_none());
+    service.rename_history_image(&old.id, "renamed").unwrap();
+    assert_eq!(
+        service.list_image_history(&request).unwrap_err().code,
+        "image_history_changed"
+    );
+    let current = service.bootstrap().unwrap();
+    let next = ImagePageRequest {
+        key: current.image_page.key,
+        ..request
+    };
+    service
+        .store
+        .put("connection", &other.view.id, &other.view.account_id, &other)
+        .unwrap();
+    service.select_connection(&other.view.id).unwrap();
+    assert_eq!(
+        service.list_image_history(&next).unwrap_err().code,
+        "image_history_changed"
+    );
+    service.store.set_meta("active_connection", "").unwrap();
+    assert_eq!(
+        service.list_image_history(&next).unwrap_err().code,
+        "session_expired"
+    );
 }
 
 #[tokio::test]

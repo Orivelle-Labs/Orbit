@@ -94,7 +94,10 @@ const node = computed(() => {
 const taskStatus = computed(
   () =>
     attentionTask.value &&
-    imageTaskStatus(attentionTask.value, state.value.image_history),
+    imageTaskStatus(attentionTask.value, [
+      ...state.value.image_history,
+      ...(state.value.image_page?.related_images ?? []),
+    ]),
 );
 const taskTitle = computed(() => taskStatus.value?.label ?? t("menubar.idle"));
 function openTask() {

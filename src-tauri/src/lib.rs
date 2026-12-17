@@ -280,6 +280,7 @@ pub fn run() {
             restore_client_config,
             select_image_inputs,
             release_image_inputs,
+            list_image_history,
             image_storage_usage,
             use_history_as_input,
             rename_history_image,
