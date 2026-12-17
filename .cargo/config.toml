@@ -1,9 +1,9 @@
-# Approved versions are present on rsproxy with checksums matching the official index.
-# This replacement applies to this project only. Cargo.lock fixes package checksums.
+# A named registry lets GitHub Actions override the index without editing the checkout.
+# Local builds use rsproxy. Cargo.lock pins checksums for both sources.
 [source.crates-io]
-replace-with = "rsproxy-sparse"
-[source.rsproxy-sparse]
-registry = "sparse+https://rsproxy.cn/index/"
+replace-with = "orbit"
+[registries.orbit]
+index = "sparse+https://rsproxy.cn/index/"
 [registries.crates-io]
 protocol = "sparse"
 [net]
