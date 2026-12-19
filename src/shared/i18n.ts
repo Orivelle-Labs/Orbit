@@ -394,6 +394,11 @@ const zh = {
   "usage.cacheWrite12h": "12h 缓存写入",
   "usage.output": "输出",
   "usage.reasoning": "推理",
+  "usage.nativeSearch": "网页搜索",
+  "usage.nativeFetch": "网页读取",
+  "usage.nativeImageSearch": "图片搜索",
+  "usage.nativeSearchBilling":
+    "DeepSeek 原生搜索按模型 Token 计费，搜索和读取次数不单独收费。",
   "usage.images": "张图片",
   "usage.legacyHint": "此时段含历史执行口径，请结合调用记录核对。",
   "usage.cursorReset": "记录已变化，已返回第一页。",
@@ -1373,6 +1378,11 @@ const en: Record<keyof typeof zh, string> = {
   "usage.cacheWrite12h": "12h cache writes",
   "usage.output": "Output",
   "usage.reasoning": "Reasoning",
+  "usage.nativeSearch": "Web searches",
+  "usage.nativeFetch": "Page reads",
+  "usage.nativeImageSearch": "Image searches",
+  "usage.nativeSearchBilling":
+    "DeepSeek native search is billed through model tokens. Searches and page reads have no separate fee.",
   "usage.images": "images",
   "usage.legacyHint":
     "This period includes historical execution semantics. Refer to call history for details.",
