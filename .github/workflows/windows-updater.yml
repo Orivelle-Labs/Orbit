@@ -15,6 +15,7 @@ on:
       - "crates/orbit-core/src/update*.rs"
       - "scripts/candidate-evidence.mjs"
       - "scripts/github-release.mjs"
+      - "scripts/native-registries.mjs"
       - "scripts/native-workflow.mjs"
       - "scripts/updater-signer-probe.mjs"
       - "scripts/windows-package-evidence.mjs"

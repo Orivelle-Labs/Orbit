@@ -2517,6 +2517,9 @@ pub fn codex_redacted_diff(before: Option<&[u8]>, after: &[u8]) -> Result<String
                 if previous && path.last() == Some(&"model_catalog_json") {
                     return "<redacted previous catalog path>".into();
                 }
+                if previous && path.contains(&"http_headers") {
+                    return "<redacted previous header>".into();
+                }
                 if previous && path.last() == Some(&"base_url") {
                     let wrapped = format!("value={value}");
                     let suspicious = wrapped
@@ -2562,6 +2565,12 @@ pub fn codex_redacted_diff(before: Option<&[u8]>, after: &[u8]) -> Result<String
         vec!["model_providers", slot, "name"],
         vec!["model_providers", slot, "base_url"],
         vec!["model_providers", slot, "wire_api"],
+        vec![
+            "model_providers",
+            slot,
+            "http_headers",
+            crate::codex_config::SEARCH_HEADER,
+        ],
         vec!["model_providers", slot, "env_key"],
         vec!["model_providers", slot, "experimental_bearer_token"],
         vec!["model_providers", slot, "requires_openai_auth"],

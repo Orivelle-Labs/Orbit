@@ -104,9 +104,11 @@ pub(crate) fn legacy_vault_references(store: &Store) -> Result<HashSet<String>> 
     for record in store.list::<crate::claude_mapping::MappingRecord>("claude-mapping", None)? {
         refs.insert(format!("claude-map/{}", record.context.binding_id));
     }
-    for task in store.list::<TaskSnapshot>("task-snapshot", None)? {
+    // Keep full typed validation, but retain only the distinct references. Both
+    // initial activation and the retry path must tolerate a long image history.
+    store.visit_records("task-snapshot", |task: TaskSnapshot| {
         refs.insert(task.secret_reference);
-    }
+    })?;
     Ok(refs)
 }
 
@@ -967,9 +969,12 @@ impl Service {
         }
         Ok(())
     }
+    pub fn list_image_history(&self, request: &ImagePageRequest) -> Result<ImageHistoryPage> {
+        self.store.image_history_page(request)
+    }
     pub fn bootstrap(&self) -> Result<BootstrapView> {
         // All actor data and its revision are read from the same SQLite transaction.
-        let (snapshot, actor_tasks, actor_history) = self.store.bootstrap_snapshot()?;
+        let (snapshot, mut page) = self.store.bootstrap_snapshot()?;
         let records = snapshot.list::<ConnectionRecord>("connection", None)?;
         let active = snapshot
             .meta
@@ -979,8 +984,6 @@ impl Service {
             .cloned();
         let mut session = SessionView::default();
         let mut nodes = vec![];
-        let mut tasks = vec![];
-        let mut history = vec![];
         let mut switch_snapshots = vec![];
         if let Some(record) = &active {
             session.status = record.session_status.clone();
@@ -1015,54 +1018,8 @@ impl Service {
                 }
                 .into();
             }
-            if matches!(session.status.as_str(), "authenticated" | "refreshing") {
-                tasks = actor_tasks;
-                let task_ids: HashSet<String> =
-                    tasks.iter().map(|t: &TaskView| t.id.clone()).collect();
-                history = actor_history
-                    .into_iter()
-                    .filter(|i| task_ids.contains(&i.task_id))
-                    .map(|mut i| {
-                        let animated = i.mime == "image/gif"
-                            && self
-                                .store
-                                .root
-                                .join("previews")
-                                .join(format!("{}.gif", i.id))
-                                .is_file();
-                        let extension = if animated { "gif" } else { "png" };
-                        if !self
-                            .store
-                            .root
-                            .join("previews")
-                            .join(format!("{}.{extension}", i.id))
-                            .exists()
-                        {
-                            i.preview_url = None;
-                        } else {
-                            i.preview_url =
-                                snapshot
-                                    .meta
-                                    .get("preview_runtime_nonce")
-                                    .and_then(|nonce| {
-                                        images::media_preview_url_with_token(
-                                            &i.id,
-                                            &crate::store::preview_scope_token(
-                                                nonce,
-                                                &record.view.panel_origin,
-                                                &record.view.account_id,
-                                                &record.installation_id,
-                                                &record.view.id,
-                                                record.view.revision,
-                                            ),
-                                            animated,
-                                        )
-                                        .ok()
-                                    });
-                        }
-                        i
-                    })
-                    .collect();
+            if !matches!(session.status.as_str(), "authenticated" | "refreshing") {
+                page = ImageHistoryPage::default();
             }
         } else if self.paths.isolated {
             session.status = "vault_unavailable".into();
@@ -1164,8 +1121,9 @@ impl Service {
             active_connection_id: active.map(|r| r.view.id),
             clients,
             settings: snapshot.get("settings", "local")?.unwrap_or_default(),
-            tasks,
-            image_history: history,
+            tasks: page.tasks,
+            image_history: page.image_history,
+            image_page: page.image_page,
             switch_snapshots,
         })
     }
@@ -3291,7 +3249,7 @@ impl Service {
         model_id: &str,
         mode: CodexPreparation<'_>,
     ) -> Result<PreviewEntry> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let _verification = crate::system::InstallationVerificationScope::enter();
         let _operation = self.begin_mutation()?;
         let observation = self.observe_configuration(client)?;
@@ -3368,7 +3326,7 @@ impl Service {
             paths: target.config_paths.clone(), model_id: Some(model_id.into()), context: Some(context), restore_owner: None, restore_source: None, restore_coordination: None,
             impact: match client {
                 ClientKind::Codex => vec![
-                    "修改用户默认模型、推理默认值、Orivelle provider 与独立模型目录；Codex、CLI 与 IDE 可能共用此配置。".into(),
+                    "修改用户默认模型、推理默认值、Orivelle provider 与独立模型目录；ChatGPT、CLI 与 IDE 可能共用此配置。".into(),
                     "应用后需重启；保存不证明客户端载入或连通，也不约束其他启动参数与 plan mode 等调用路径。".into(),
                     "默认 .codex 目录缺失时仅在确认后创建为用户私有目录；恢复文件后该目录可保留为空目录。".into(),
                 ],
@@ -3785,7 +3743,7 @@ impl Service {
         confirmed: bool,
         restore: bool,
     ) -> Result<ConfigResult> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let _verification = crate::system::InstallationVerificationScope::enter();
         let _operation = self.begin_mutation()?;
         if !confirmed {
@@ -4044,7 +4002,7 @@ impl Service {
         backup_id: &str,
         coordination: Option<ClaudeRestoreCoordination>,
     ) -> Result<ConfigPreview> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let _verification = crate::system::InstallationVerificationScope::enter();
         let _operation = self.begin_mutation()?;
         validate_uuid(backup_id)?;
@@ -5426,7 +5384,7 @@ impl Service {
                 "native/fail-closed"
             },
             bootstrap.connections.len(),
-            bootstrap.tasks.len(),
+            self.store.diagnostic_task_count(&bootstrap)?,
             bootstrap
                 .clients
                 .iter()

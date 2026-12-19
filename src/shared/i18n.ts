@@ -134,7 +134,7 @@ const zh = {
   "packages.lanes": "路并发",
   "packages.perMinute": "次/分钟",
   "packages.hint":
-    "套餐状态以平台授权为准。周期 Token 适用于支持的文本 API；图像次数包仅适用于支持的图像生成和编辑。固定场次与周期 Token 不适用 Codex 订阅及 WebSocket；独享订单按平台冻结的模型与执行范围使用。",
+    "套餐状态以平台授权为准。周期 Token 适用于支持的文本 API；图像次数包仅适用于支持的图像生成和编辑。固定场次与周期 Token 不适用 ChatGPT 订阅及 WebSocket；独享订单按平台冻结的模型与执行范围使用。",
   "access.confirmConnect": "确认接入",
   "access.confirmDisconnect": "确认取消接入",
   "access.confirmConnectHint": "接入后请重启应用。",
@@ -394,6 +394,11 @@ const zh = {
   "usage.cacheWrite12h": "12h 缓存写入",
   "usage.output": "输出",
   "usage.reasoning": "推理",
+  "usage.nativeSearch": "网页搜索",
+  "usage.nativeFetch": "网页读取",
+  "usage.nativeImageSearch": "图片搜索",
+  "usage.nativeSearchBilling":
+    "DeepSeek 原生搜索按模型 Token 计费，搜索和读取次数不单独收费。",
   "usage.images": "张图片",
   "usage.legacyHint": "此时段含历史执行口径，请结合调用记录核对。",
   "usage.cursorReset": "记录已变化，已返回第一页。",
@@ -443,6 +448,7 @@ const zh = {
   "home.updatedAt": "账户数据更新于",
   "login.refreshing": "正在更新会话",
   "login.connected": "账户连接已完成。",
+  "login.unconfirmed": "暂时无法确认登录结果，请检查网络并刷新账户状态。",
   "login.denied": "浏览器授权已拒绝，当前账户保持原状态。",
   "login.expired": "浏览器授权已过期，请重新连接。",
   "login.cancelled": "已取消本次浏览器授权。",
@@ -451,7 +457,7 @@ const zh = {
   "home.balanceUnknown": "额度暂不可确认",
   "home.accountReady": "账户已连接",
   "home.permissionDenied": "当前账户无自动取得接入凭据的权限",
-  "home.codex": "Codex 桌面",
+  "home.codex": "ChatGPT 桌面",
   "home.claude": "Claude Desktop",
   "home.codexHint": "接入全部兼容模型",
   "home.claudeHint": "自定义模型映射",
@@ -475,8 +481,6 @@ const zh = {
   "client.managed": "组织管理配置",
   "client.configurationBlocked": "本地用户配置写入受阻",
   "client.configurationUnverified": "本地用户配置写入资格待确认",
-  "client.organizationAccountHint":
-    "如使用组织管理的账户，请确认该组织允许自定义接入。",
   "access.title": "管理桌面接入",
   "access.waitDetection": "正在检查桌面应用，请稍候。",
   "access.connectAccountFirst": "请先连接 Orivelle 账户。",
@@ -497,15 +501,15 @@ const zh = {
   "access.reviewModelsChanged": "可用模型已变化，请重新核对接入信息。",
   "access.checkAgain": "重新检查",
   "access.checkingClaude": "正在核对 Claude Desktop 配置、节点和模型映射…",
-  "access.checkingCodex": "正在核对 Codex 配置、节点和可用模型…",
+  "access.checkingCodex": "正在核对 ChatGPT 配置、节点和可用模型…",
   "access.codexConfigInvalid":
-    "无法解析 Codex 配置。请检查 config.toml 的格式后重新接入。",
+    "无法解析 ChatGPT 配置。请检查 config.toml 的格式后重新接入。",
   "access.preparingPreview": "正在准备配置预览。",
   "access.preparingDisconnect": "正在核对原配置…",
   "access.disconnecting": "正在取消接入，请稍候…",
   "access.connecting": "正在保存接入配置，请稍候…",
   "access.description":
-    "为 Codex 和 Claude Desktop 接入 Orivelle，也可以切回各自的原配置。",
+    "为 ChatGPT 和 Claude Desktop 接入 Orivelle，也可以切回各自的原配置。",
   "access.connection": "当前账户",
   "access.connectOrbit": "接入 Orbit",
   "access.switchBack": "切回原配置",
@@ -516,7 +520,7 @@ const zh = {
     "接入配置已恢复，Claude 的当前设置已保留。请完整退出目标应用并重新打开。",
   "access.switchHint": "Orbit 已保存接入配置。切回后请完整重启桌面工具。",
   "access.allCodexModels":
-    "接入当前账户和节点可用的全部兼容模型。在 Codex 内切换使用。",
+    "接入当前账户和节点可用的全部兼容模型。在 ChatGPT 内切换使用。",
   "access.claudeMappingHint":
     "选择 Claude 各模型入口实际使用的模型。使用时请保持 Orbit 运行。",
   "access.modelMapping": "模型映射",
@@ -579,7 +583,7 @@ const zh = {
   "access.claudeConfigurationUnavailable":
     "尚未确认当前 Claude Desktop 的配置格式，暂时无法保存或恢复。诊断候选导出不代表配置已生效。",
   "access.codexVerificationTimeout":
-    "Codex 应用身份校验超时，请核对安装状态后重新检查。",
+    "ChatGPT 应用身份校验超时，请核对安装状态后重新检查。",
   "access.claudeVerificationTimeout":
     "Claude 应用身份校验超时，操作已停止。请核对状态后重新预览。",
   "access.claudeNativeMigrationRequired":
@@ -592,15 +596,15 @@ const zh = {
     "Claude 配置的账户、节点、授权或文件状态已变化，本次确认已失效。请重新预览。",
   "access.claudeSourceUnsupported":
     "现有 Claude 配置来源无法安全迁移。自动配置操作已停止，请核对当前配置来源并处理恢复提示。",
-  "access.codexConfigurationTarget": "已安装 Codex 的配置目标",
+  "access.codexConfigurationTarget": "已安装 ChatGPT 的配置目标",
   "access.codexConfigurationCli": "已安装目标的配置 CLI 版本",
   "access.codexDefaultScope":
     "本次仅变更下列默认用户配置文件，可能同时影响使用同一目录的 CLI / IDE。远端、云端及自定义配置目录不在本次范围。",
   "access.codexConfigurationUnavailable":
-    "尚未确认已安装 Codex 的配置合同或默认用户配置路径，本次不能保存或恢复。请重新预览。",
+    "尚未确认已安装 ChatGPT 的配置合同或默认用户配置路径，本次不能保存或恢复。请重新预览。",
   "access.codexConfigurationChanged":
-    "已安装 Codex 的配置目标或本地写入资格已变化，本次确认已失效。请重新预览。",
-  "access.codexCatalog": "Codex 模型目录",
+    "已安装 ChatGPT 的配置目标或本地写入资格已变化，本次确认已失效。请重新预览。",
+  "access.codexCatalog": "ChatGPT 模型目录",
   "access.codexMenuAliases": "模型菜单调用名称（本次目录）",
   "access.codexDefaultAlias": "默认模型调用名称",
   "access.codexDefaultEffort": "默认推理档位",
@@ -622,9 +626,9 @@ const zh = {
   "access.codexEvidenceBoundary":
     "已安装版本的配置合同、模板声明和目录生成不代表客户端已载入或连接通过。保存配置后仍需重启并分别确认。",
   "access.codexBindingUnavailable":
-    "当前可用模型缺少兼容的 Codex 模板声明。请联系管理员检查模型模板后重新预览。",
+    "当前可用模型缺少兼容的 ChatGPT 模板声明。请联系管理员检查模型模板后重新预览。",
   "access.codexModelIdUnsupported":
-    "模型调用 ID 超出 Codex 目录支持的格式或长度。请联系管理员检查模型调用名称。",
+    "模型调用 ID 超出 ChatGPT 目录支持的格式或长度。请联系管理员检查模型调用名称。",
   "app.refreshSucceeded": "刷新成功。",
   "app.refreshFailed": "刷新失败，请稍后重试。",
   "access.codexReasoningUnavailable":
@@ -638,6 +642,8 @@ const zh = {
   "images.description": "选择获准模型，输入提示词，或加入参考图进行编辑。",
   "images.create": "创作",
   "images.history": "本地历史",
+  "images.olderTasks": "加载更早的任务",
+  "images.olderImages": "加载更多图片",
   "images.historyTitle": "图片标题",
   "images.viewDetails": "查看详情",
   "images.details": "图片详情",
@@ -936,6 +942,8 @@ const zh = {
   "common.unavailable": "暂不可用",
   "common.desktopRequired": "请在 Orbit 桌面应用中使用此功能。",
   "common.failed": "操作未完成，请查看连接状态或诊断报告。",
+  "common.resultUnconfirmed":
+    "暂时无法确认请求结果，请检查网络并刷新状态后再操作。",
   "common.secureDnsFailed": "安全域名解析失败，请检查网络后重试。",
   "common.saved": "已保存",
   "common.copied": "图片已复制",
@@ -1091,7 +1099,7 @@ const en: Record<keyof typeof zh, string> = {
   "packages.lanes": "concurrent generations",
   "packages.perMinute": "generations/minute",
   "packages.hint":
-    "The platform authorizes package use. Period tokens apply to supported text APIs; image packages apply to supported image generation and edits. Fixed sessions and period tokens exclude Codex subscriptions and WebSocket. Exclusive orders use their platform-authorized model and execution scope.",
+    "The platform authorizes package use. Period tokens apply to supported text APIs; image packages apply to supported image generation and edits. Fixed sessions and period tokens exclude ChatGPT subscriptions and WebSocket. Exclusive orders use their platform-authorized model and execution scope.",
   "access.confirmConnect": "Confirm connection",
   "access.confirmDisconnect": "Confirm disconnection",
   "access.confirmConnectHint": "Restart the app after connecting.",
@@ -1370,6 +1378,11 @@ const en: Record<keyof typeof zh, string> = {
   "usage.cacheWrite12h": "12h cache writes",
   "usage.output": "Output",
   "usage.reasoning": "Reasoning",
+  "usage.nativeSearch": "Web searches",
+  "usage.nativeFetch": "Page reads",
+  "usage.nativeImageSearch": "Image searches",
+  "usage.nativeSearchBilling":
+    "DeepSeek native search is billed through model tokens. Searches and page reads have no separate fee.",
   "usage.images": "images",
   "usage.legacyHint":
     "This period includes historical execution semantics. Refer to call history for details.",
@@ -1424,6 +1437,8 @@ const en: Record<keyof typeof zh, string> = {
   "home.updatedAt": "Account data updated",
   "login.refreshing": "Refreshing session",
   "login.connected": "Account connected.",
+  "login.unconfirmed":
+    "Sign-in could not be confirmed. Check your network and refresh your account status.",
   "login.denied":
     "Browser authorization was denied. The current account is unchanged.",
   "login.expired": "Browser authorization expired. Connect again.",
@@ -1434,7 +1449,7 @@ const en: Record<keyof typeof zh, string> = {
   "home.accountReady": "Account connected",
   "home.permissionDenied":
     "This account cannot obtain automatic connection credentials",
-  "home.codex": "Codex desktop",
+  "home.codex": "ChatGPT desktop",
   "home.claude": "Claude Desktop",
   "home.codexHint": "Connect all compatible models",
   "home.claudeHint": "Customize model mappings",
@@ -1459,8 +1474,6 @@ const en: Record<keyof typeof zh, string> = {
   "client.managed": "Managed configuration",
   "client.configurationBlocked": "Local user configuration writes blocked",
   "client.configurationUnverified": "Local configuration write check pending",
-  "client.organizationAccountHint":
-    "With an organization-managed account, confirm that your organization allows custom connections.",
   "access.title": "Manage desktop access",
   "access.waitDetection": "Checking installed desktop apps…",
   "access.connectAccountFirst": "Connect your Orivelle account first.",
@@ -1491,15 +1504,15 @@ const en: Record<keyof typeof zh, string> = {
   "access.checkingClaude":
     "Checking Claude Desktop settings, node and model mappings…",
   "access.checkingCodex":
-    "Checking the Codex configuration, node, and available models…",
+    "Checking the ChatGPT configuration, node, and available models…",
   "access.codexConfigInvalid":
-    "Codex configuration could not be read. Check the format of config.toml and try again.",
+    "ChatGPT configuration could not be read. Check the format of config.toml and try again.",
   "access.preparingPreview": "Preparing the configuration preview…",
   "access.preparingDisconnect": "Checking the original configuration…",
   "access.disconnecting": "Disconnecting. Please wait…",
   "access.connecting": "Saving the connection settings. Please wait…",
   "access.description":
-    "Connect Codex and Claude Desktop to Orivelle or switch each tool back to its original configuration.",
+    "Connect ChatGPT and Claude Desktop to Orivelle or switch each tool back to its original configuration.",
   "access.connection": "Current account",
   "access.connectOrbit": "Connect Orbit",
   "access.switchBack": "Switch back to original",
@@ -1512,7 +1525,7 @@ const en: Record<keyof typeof zh, string> = {
   "access.switchHint":
     "Orbit access is configured. Quit and reopen the desktop app after switching back.",
   "access.allCodexModels":
-    "Connect all compatible models available to this account and node. Choose a model in Codex.",
+    "Connect all compatible models available to this account and node. Choose a model in ChatGPT.",
   "access.claudeMappingHint":
     "Choose the actual model for each Claude model entry. Keep Orbit running during use.",
   "access.modelMapping": "Model mapping",
@@ -1577,7 +1590,7 @@ const en: Record<keyof typeof zh, string> = {
   "access.claudeConfigurationUnavailable":
     "The installed Claude Desktop configuration format is unconfirmed. Saving or restoring is unavailable. Exporting a diagnostic candidate does not confirm configuration activation.",
   "access.codexVerificationTimeout":
-    "Codex app identity verification timed out. Check the installation and try again.",
+    "ChatGPT app identity verification timed out. Check the installation and try again.",
   "access.claudeVerificationTimeout":
     "Claude app identity verification timed out. The operation stopped; check its status and preview again.",
   "access.claudeNativeMigrationRequired":
@@ -1590,15 +1603,15 @@ const en: Record<keyof typeof zh, string> = {
     "The Claude configuration account, node, authorization or file state changed. This confirmation is no longer valid. Create a new preview.",
   "access.claudeSourceUnsupported":
     "The current Claude configuration source cannot be migrated safely. Automatic configuration has stopped. Check the current configuration source and follow any recovery prompts.",
-  "access.codexConfigurationTarget": "Installed Codex configuration target",
+  "access.codexConfigurationTarget": "Installed ChatGPT configuration target",
   "access.codexConfigurationCli": "Installed configuration target CLI version",
   "access.codexDefaultScope":
     "Only the default user configuration files below will change. CLI / IDE clients using the same directory may also be affected. Remote, cloud and custom configuration directories are outside this scope.",
   "access.codexConfigurationUnavailable":
-    "The installed Codex configuration contract or default user configuration path is unconfirmed. Saving or restoring is unavailable. Create a new preview.",
+    "The installed ChatGPT configuration contract or default user configuration path is unconfirmed. Saving or restoring is unavailable. Create a new preview.",
   "access.codexConfigurationChanged":
-    "The installed Codex configuration target or local write eligibility changed. This confirmation is no longer valid. Create a new preview.",
-  "access.codexCatalog": "Codex model catalog",
+    "The installed ChatGPT configuration target or local write eligibility changed. This confirmation is no longer valid. Create a new preview.",
+  "access.codexCatalog": "ChatGPT model catalog",
   "access.codexMenuAliases": "Model menu aliases in this catalog",
   "access.codexDefaultAlias": "Default model alias",
   "access.codexDefaultEffort": "Default reasoning effort",
@@ -1621,9 +1634,9 @@ const en: Record<keyof typeof zh, string> = {
   "access.codexEvidenceBoundary":
     "An installed version's configuration contract, template declaration and generated catalog do not confirm client loading or connectivity. Restart after saving and confirm them separately.",
   "access.codexBindingUnavailable":
-    "The available models have no compatible Codex template declarations. Ask an administrator to check the model templates, then preview again.",
+    "The available models have no compatible ChatGPT template declarations. Ask an administrator to check the model templates, then preview again.",
   "access.codexModelIdUnsupported":
-    "The model ID exceeds the format or length supported by the Codex catalog. Ask an administrator to check the model ID.",
+    "The model ID exceeds the format or length supported by the ChatGPT catalog. Ask an administrator to check the model ID.",
   "app.refreshSucceeded": "Data refreshed.",
   "app.refreshFailed": "Could not refresh data. Please try again later.",
   "access.codexReasoningUnavailable":
@@ -1638,6 +1651,8 @@ const en: Record<keyof typeof zh, string> = {
     "Choose an authorized model, describe your idea, or add references to edit.",
   "images.create": "Create",
   "images.history": "Local history",
+  "images.olderTasks": "Load earlier tasks",
+  "images.olderImages": "Load more images",
   "images.historyTitle": "Image title",
   "images.viewDetails": "View details",
   "images.details": "Image details",
@@ -1979,6 +1994,8 @@ const en: Record<keyof typeof zh, string> = {
   "common.seconds": "s",
   "common.unavailable": "Unavailable",
   "common.desktopRequired": "Open Orbit desktop to use this feature.",
+  "common.resultUnconfirmed":
+    "The request result could not be confirmed. Check your network and refresh the status before trying again.",
   "common.secureDnsFailed":
     "Secure DNS resolution failed. Check your connection and try again.",
   "common.failed":

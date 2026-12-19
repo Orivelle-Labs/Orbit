@@ -87,7 +87,7 @@ impl Service {
     }
 
     pub(super) fn sync_codex_models(&self, id: &str) -> Result<Option<(bool, usize)>> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let _verification = crate::system::InstallationVerificationScope::enter();
         let _operation = self.begin_mutation()?;
         let _gate = self

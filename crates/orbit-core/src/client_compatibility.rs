@@ -8,6 +8,7 @@ pub(crate) const CODEX_FEATURES: &[&str] = &[
     "model_providers",
     "model_catalog_json",
     "wire_api",
+    "http_headers",
     "responses",
     "base_url",
     "refresh_interval_ms",

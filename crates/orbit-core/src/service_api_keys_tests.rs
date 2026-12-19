@@ -154,11 +154,23 @@ fn assert_legacy_api_key_binding_projection(client: ClientKind) {
     );
     for retire_backups in [false, true] {
         if retire_backups {
+            // The fixture already ran startup on an empty DB. Simulate its
+            // pre-upgrade state so the second assertion exercises real cleanup.
+            let store = &fixture.service.store;
+            store.put("backup", "retired", "legacy", &true).unwrap();
+            rusqlite::Connection::open(store.root.join("orbit.sqlite3"))
+                .unwrap()
+                .execute(
+                    "DELETE FROM meta WHERE key='migration/retire_configuration_backups/v1'",
+                    [],
+                )
+                .unwrap();
             fixture
                 .service
                 .store
                 .retire_configuration_backups()
                 .unwrap();
+            assert!(store.get::<bool>("backup", "retired").unwrap().is_none());
         }
         fixture.vault.calls.store(0, Ordering::SeqCst);
         let bindings = fixture.service.api_key_bindings(&record).unwrap();

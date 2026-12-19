@@ -40,6 +40,11 @@ const {
   available,
 } = usage;
 const mode = ref<"requests" | "spend">("requests");
+const nativeCounters = {
+  search: "usage.nativeSearch",
+  fetch: "usage.nativeFetch",
+  image_search: "usage.nativeImageSearch",
+} as const;
 const currency = ref("");
 const hovered = ref<number | null>(null);
 const expanded = ref<string | null>(null);
@@ -641,6 +646,9 @@ function duration(value: number | null) {
                 </td>
                 <td class="usage-model">
                   {{ record.provider_model.display_name }}
+                  <small v-if="record.native_web_search">
+                    {{ t("usage.nativeSearch") }}
+                  </small>
                 </td>
                 <td>
                   <StatusBadge
@@ -722,7 +730,21 @@ function duration(value: number | null) {
                         {{ quantity(item.quantity) }}
                       </dd>
                     </div>
+                    <template v-if="record.native_web_search">
+                      <template
+                        v-for="(label, key) in nativeCounters"
+                        :key="key"
+                      >
+                        <div v-if="record.native_web_search[key] != null">
+                          <dt>{{ t(label) }}</dt>
+                          <dd>{{ number(record.native_web_search[key]) }}</dd>
+                        </div>
+                      </template>
+                    </template>
                   </dl>
+                  <p v-if="record.native_web_search" class="field-hint">
+                    {{ t("usage.nativeSearchBilling") }}
+                  </p>
                   <UsagePackageConsumption
                     v-if="record.package_consumption"
                     :consumption="record.package_consumption"

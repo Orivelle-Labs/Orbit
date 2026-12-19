@@ -2,9 +2,17 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 
-// Route the production updater hostname to the controlled TLS peer without
-// depending on OS DNS/hosts or changing the application's trusted DoH resolver.
-export async function createUpdaterProxy(port, listenPort = 0) {
+// Each test process can reach only its own loopback TLS fixture. The installed
+// app uses encrypted DNS, so a hosts entry alone cannot route native traffic.
+export function createUpdaterProxy(port, listenPort = 0) {
+  return createFixtureProxy("github.com:443", port, listenPort);
+}
+
+export function createPanelProxy(port) {
+  return createFixtureProxy("orivelle.powerbyte.io:443", port, 0);
+}
+
+async function createFixtureProxy(authority, port, listenPort) {
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("A loopback TLS peer port is required.");
   if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535)
@@ -21,7 +29,7 @@ export async function createUpdaterProxy(port, listenPort = 0) {
   });
   server.on("connection", track);
   server.on("connect", (request, client, head) => {
-    const allowed = request.url === "github.com:443";
+    const allowed = request.url === authority;
     tunnels.push({ authority: request.url, allowed });
     if (!allowed) {
       client.end(
@@ -30,7 +38,7 @@ export async function createUpdaterProxy(port, listenPort = 0) {
       return;
     }
     // Never resolve or connect to the requested authority. Only this local
-    // fixture is reachable; TLS still verifies the original github.com name.
+    // fixture is reachable; TLS still verifies the original hostname.
     const peer = connect({ host: "127.0.0.1", port });
     track(peer);
     peer.on("error", () => client.destroy());

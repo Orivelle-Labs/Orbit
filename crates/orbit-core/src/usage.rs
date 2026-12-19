@@ -150,6 +150,16 @@ pub struct UsageKey {
     pub name: String,
     pub prefix: String,
 }
+/// Optional server observations included in the model's token charge.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct NativeWebSearch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_search: Option<u32>,
+}
 #[derive(Clone, Deserialize, Serialize)]
 pub struct UsageRecord {
     pub id: String,
@@ -166,6 +176,8 @@ pub struct UsageRecord {
     pub first_byte_duration_ms: Option<u64>,
     pub charge_state: String,
     pub charges: Vec<UsageMoney>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_web_search: Option<NativeWebSearch>,
     #[serde(default, deserialize_with = "decode_package_consumption")]
     pub package_consumption: Option<PackageConsumption>,
     #[serde(default)]

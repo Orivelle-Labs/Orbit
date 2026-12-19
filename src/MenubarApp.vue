@@ -94,7 +94,10 @@ const node = computed(() => {
 const taskStatus = computed(
   () =>
     attentionTask.value &&
-    imageTaskStatus(attentionTask.value, state.value.image_history),
+    imageTaskStatus(attentionTask.value, [
+      ...state.value.image_history,
+      ...(state.value.image_page?.related_images ?? []),
+    ]),
 );
 const taskTitle = computed(() => taskStatus.value?.label ?? t("menubar.idle"));
 function openTask() {
@@ -337,7 +340,7 @@ onUnmounted(() => {
               :src="client.client === 'codex' ? codexIcon : claudeIcon"
               alt=""
             /><span>{{
-              client.client === "codex" ? "Codex" : "Claude Desktop"
+              client.client === "codex" ? "ChatGPT" : "Claude Desktop"
             }}</span></span
           ><span
             class="mb-client-state"

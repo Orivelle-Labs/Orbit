@@ -70,7 +70,7 @@ it("shows three saved final images from a four-image generation without claiming
 });
 
 import { pricedImageModel } from "../image-pricing-fixtures";
-import type { BootstrapView } from "../../src/shared/contracts";
+import type { BootstrapView, HistoryImage } from "../../src/shared/contracts";
 import capturedExclusive from "../contracts/package-status-v3.json";
 import type { ExclusiveAccountView } from "../../src/shared/contracts";
 
@@ -297,6 +297,123 @@ it.each(["key", "account"])(
     page.unmount();
   },
 );
+
+it("loads task and gallery pages independently without double-counting related rows or resetting on unrelated state", async () => {
+  const store = useOrbitStore();
+  const state = bootstrap();
+  const older = {
+    ...task("partially_completed"),
+    id: "older",
+    image_ids: ["one", "two"],
+    parameters: { n: 3 },
+  };
+  const image = (id: string): HistoryImage => ({
+    id,
+    task_id: older.id,
+    account_id: older.account_id,
+    created_at: "2026-12-16T12:00:00Z",
+    requested_model: older.requested_model,
+    observed_model: null,
+    mime: "image/png",
+    width: 16,
+    height: 16,
+    bytes: 100,
+    preview_url: null,
+  });
+  state.tasks = [task("failed")];
+  state.image_history = [image("one")];
+  state.image_page = {
+    key: "version",
+    next_tasks: "30",
+    next_images: "20",
+    related_tasks: [older],
+    related_images: [image("two")],
+  };
+  store.acceptState(state);
+  bridge.call.mockImplementation(async (name, request) => {
+    if (name !== "list_image_history") return [];
+    expect(request.key).toBe("version");
+    const tasks = request.kind === "tasks";
+    expect(request.cursor).toBe(tasks ? "30" : "20");
+    return {
+      tasks: tasks ? [older, { ...task("failed"), id: "last" }] : [],
+      image_history: tasks ? [] : [image("two")],
+      image_page: {
+        key: "version",
+        next_tasks: null,
+        next_images: null,
+        related_tasks: tasks ? [] : [older],
+        related_images: [image("one")],
+      },
+    };
+  });
+  const page = mount(ImagesPage, {
+    global: { stubs: { OrbitSelect: orbitSelectStub } },
+  });
+  await flushPromises();
+  expect(store.imagePreviewTask).toBeNull();
+  expect(store.history.map((row) => row.id)).toEqual(["one"]);
+  await page.get(".image-result .image-page-more").trigger("click");
+  await flushPromises();
+  expect(store.tasks.map((row) => row.id)).toEqual([
+    "synthetic-task",
+    "older",
+    "last",
+  ]);
+  expect(store.nextTasks).toBeNull();
+  expect(store.nextImages).toBe("20");
+  await page.get("#image-task").setValue(older.id);
+  expect(page.get("[data-image-partial-results]").text()).toContain("2/3");
+  expect(page.findAll(".result-card")).toHaveLength(2);
+  await page.findAll('[role="tab"]')[1]!.trigger("mousedown", { button: 0 });
+  await flushPromises();
+  await page.get(".history-content .image-page-more").trigger("click");
+  await flushPromises();
+  expect(page.findAll(".history-card")).toHaveLength(2);
+  expect(store.nextImages).toBeNull();
+  expect(store.taskImages).toHaveLength(2);
+  store.acceptState({ ...state, state_revision: 2 });
+  expect(store.history.map((row) => row.id)).toEqual(["one", "two"]);
+  store.acceptState({
+    ...state,
+    state_revision: 3,
+    image_page: { ...state.image_page, key: "changed" },
+  });
+  expect(store.history.map((row) => row.id)).toEqual(["one"]);
+  expect(store.nextTasks).toBe("30");
+  page.unmount();
+});
+
+it("discards late pages after an account switch and coalesces overlapping loads", async () => {
+  const store = useOrbitStore();
+  const state = bootstrap();
+  state.image_page.key = "initial";
+  state.image_page.next_tasks = "99";
+  store.acceptState(state);
+  let finish!: (value: unknown) => void;
+  bridge.call.mockImplementation((name) =>
+    name === "list_image_history"
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve([]),
+  );
+  const pending = store.loadImagePage("tasks");
+  await store.loadImagePage("tasks");
+  expect(
+    bridge.call.mock.calls.filter(([name]) => name === "list_image_history"),
+  ).toHaveLength(1);
+  store.acceptState(bootstrap("other", 2));
+  store.acceptState({ ...state, state_revision: 3 });
+  finish({
+    tasks: [task("failed")],
+    image_history: [],
+    image_page: { ...state.image_page, next_tasks: null },
+  });
+  await pending;
+  expect(store.tasks).toHaveLength(0);
+  expect(store.nextTasks).toBe("99");
+});
 
 it("keeps failed requests selectable while restoring only work that needs recovery", () => {
   const store = useOrbitStore();

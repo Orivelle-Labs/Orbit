@@ -15,6 +15,10 @@ runs:
         node-version-file: .node-version
         package-manager-cache: false
 
+    - name: Use official registries on GitHub runners
+      shell: bash
+      run: node scripts/native-registries.mjs >> "$GITHUB_ENV"
+
     - name: Apply the release tag version
       if: inputs.release-tag != ''
       shell: bash
@@ -32,9 +36,7 @@ runs:
           node -e 'const fs = require("node:fs"); const path = require("node:path"); fs.appendFileSync(process.env.GITHUB_PATH, path.join(process.env.RUNNER_TEMP, "orbit-npm", "node_modules", ".bin") + "\n");'
         fi
         rust_channel="$(node -p 'require("node:fs").readFileSync("rust-toolchain.toml", "utf8").match(/^channel = "([^"]+)"/m)[1]')"
-        if ! RUSTUP_DIST_SERVER=https://rsproxy.cn rustup toolchain install "$rust_channel" --profile minimal --component rustfmt --no-self-update; then
-          rustup toolchain install "$rust_channel" --profile minimal --component rustfmt --no-self-update
-        fi
+        rustup toolchain install "$rust_channel" --profile minimal --component rustfmt --no-self-update
         node -e 'const fs = require("node:fs"); const path = require("node:path"); const {execFileSync} = require("node:child_process"); const rustc = execFileSync("rustup", ["which", "--toolchain", process.argv[1], "rustc"], {encoding:"utf8"}).trim(); fs.appendFileSync(process.env.GITHUB_ENV, "ORBIT_RUST_BIN=" + path.dirname(rustc) + "\n");' "$rust_channel"
         if [[ "$RUNNER_OS" == macOS ]]; then
           printf 'ORBIT_DEVELOPER_DIR=%s\n' "$(xcode-select -p)" >> "$GITHUB_ENV"
@@ -64,7 +66,7 @@ runs:
         node scripts/native-workflow.mjs preflight
         npm run check
         if [[ "$RUNNER_OS" == Windows ]]; then
-          node --test tests/build/desktop-fake-gateway.test.mjs tests/build/github-release.test.mjs tests/build/updater-signer-probe.test.mjs tests/build/windows-package-evidence.test.mjs
+          node --test tests/build/desktop-fake-gateway.test.mjs tests/build/github-release.test.mjs tests/build/native-registries.test.mjs tests/build/updater-signer-probe.test.mjs tests/build/windows-package-evidence.test.mjs
         else
           node --test tests/build/*.test.mjs
         fi
