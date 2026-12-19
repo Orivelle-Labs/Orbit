@@ -60,8 +60,6 @@ delete appEnvironment.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
 let app;
 let launchError;
 let baseline;
-let startupProof;
-let startupFailure;
 let configuredClients = false;
 const receipt = {
   source: process.env.GITHUB_SHA,
@@ -91,13 +89,6 @@ function launch(binary) {
   app.on("error", (error) => {
     launchError = error;
   });
-  if (binary === executable)
-    startupProof = native("startup", undefined, "startup-responsive.png").catch(
-      (error) => {
-        startupFailure = error;
-        return null;
-      },
-    );
 }
 
 async function native(action, item, screenshot) {
@@ -855,8 +846,14 @@ try {
     .update(compiledImage)
     .digest("hex");
   const candidateTunnels = panelProxy.tunnels.length;
+  // The baseline and the candidate have the same installation path. Observe
+  // only this launch, and require the samples to belong to the candidate PID.
   launch(executable);
-  await connect();
+  const [startup] = await Promise.all([
+    native("startup", undefined, "startup-responsive.png"),
+    connect(),
+  ]);
+  assert.equal(startup.process_id, app.pid);
   const helperImage = await readFile(
     path.join(
       process.env.APPDATA,
@@ -869,8 +866,6 @@ try {
   receipt.helper_sha256 = createHash("sha256")
     .update(helperImage)
     .digest("hex");
-  const startup = await startupProof;
-  if (startupFailure) throw startupFailure;
   assert(
     startup?.main_seen,
     "The native main window must appear during startup.",
