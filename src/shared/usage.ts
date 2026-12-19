@@ -64,6 +64,11 @@ export type UsageRecord = {
   first_byte_duration_ms: number | null;
   charge_state: ChargeState;
   charges: UsageMoney[];
+  native_web_search?: {
+    search?: number;
+    fetch?: number;
+    image_search?: number;
+  };
   package_consumption?: PackageConsumption | null;
   wallet_charge_amount?: string | null;
 };

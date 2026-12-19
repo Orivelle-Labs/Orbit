@@ -3249,7 +3249,7 @@ impl Service {
         model_id: &str,
         mode: CodexPreparation<'_>,
     ) -> Result<PreviewEntry> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let _verification = crate::system::InstallationVerificationScope::enter();
         let _operation = self.begin_mutation()?;
         let observation = self.observe_configuration(client)?;
@@ -3326,7 +3326,7 @@ impl Service {
             paths: target.config_paths.clone(), model_id: Some(model_id.into()), context: Some(context), restore_owner: None, restore_source: None, restore_coordination: None,
             impact: match client {
                 ClientKind::Codex => vec![
-                    "修改用户默认模型、推理默认值、Orivelle provider 与独立模型目录；Codex、CLI 与 IDE 可能共用此配置。".into(),
+                    "修改用户默认模型、推理默认值、Orivelle provider 与独立模型目录；ChatGPT、CLI 与 IDE 可能共用此配置。".into(),
                     "应用后需重启；保存不证明客户端载入或连通，也不约束其他启动参数与 plan mode 等调用路径。".into(),
                     "默认 .codex 目录缺失时仅在确认后创建为用户私有目录；恢复文件后该目录可保留为空目录。".into(),
                 ],
@@ -3743,7 +3743,7 @@ impl Service {
         confirmed: bool,
         restore: bool,
     ) -> Result<ConfigResult> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let _verification = crate::system::InstallationVerificationScope::enter();
         let _operation = self.begin_mutation()?;
         if !confirmed {
@@ -4002,7 +4002,7 @@ impl Service {
         backup_id: &str,
         coordination: Option<ClaudeRestoreCoordination>,
     ) -> Result<ConfigPreview> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let _verification = crate::system::InstallationVerificationScope::enter();
         let _operation = self.begin_mutation()?;
         validate_uuid(backup_id)?;

@@ -12,6 +12,7 @@ use std::{
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value, value};
 
 const PROVIDER: &str = "orivelle_orbit";
+pub(crate) const SEARCH_HEADER: &str = "X-Orivelle-DeepSeek-Web-Search";
 pub(crate) const ROUTING: [&str; 4] = [
     "model",
     "model_provider",
@@ -239,6 +240,20 @@ pub(crate) fn patch(
         p["auth"] = Item::Table(auth);
         providers.insert(&id, Item::Table(p));
     }
+    // Keep the full catalog and the user's search mode. Only a compatible
+    // DeepSeek Flash route consumes this marker, after model resolution.
+    let provider = providers
+        .get_mut(&id)
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| fail("codex_configuration_invalid"))?;
+    if !provider.contains_key("http_headers") {
+        provider.insert("http_headers", value(toml_edit::InlineTable::new()));
+    }
+    let headers = provider
+        .get_mut("http_headers")
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| fail("codex_configuration_invalid"))?;
+    set_field(headers, SEARCH_HEADER, Some(&value("native-v1")));
     render(&doc, original)
 }
 
@@ -500,6 +515,31 @@ mod tests {
             Some((&catalog, Some("high"))),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn search_marker_upgrades_only_the_orbit_provider_and_respects_the_user_mode() {
+        let original = b"web_search='cached'\n[model_providers.other.http_headers]\nKeep='other'\n";
+        let applied = connect(Some(original));
+        let mut old = document(Some(&applied)).unwrap();
+        old["model_providers"][PROVIDER]["http_headers"] = value(toml_edit::InlineTable::new());
+        old["model_providers"][PROVIDER]["http_headers"]["Keep"] = value("mine");
+        let old = old.to_string();
+        let upgraded = connect(Some(old.as_bytes()));
+        let doc = document(Some(&upgraded)).unwrap();
+        let headers = &doc["model_providers"][PROVIDER]["http_headers"];
+        assert_eq!(headers[SEARCH_HEADER].as_str(), Some("native-v1"));
+        assert_eq!(headers["Keep"].as_str(), Some("mine"));
+        assert_eq!(doc["web_search"].as_str(), Some("cached"));
+        assert!(doc.get("features").is_none());
+        assert!(
+            doc["model_providers"]["other"]["http_headers"]
+                .get(SEARCH_HEADER)
+                .is_none()
+        );
+        assert_eq!(connect(Some(&upgraded)), upgraded);
+        let diff = crate::config::codex_redacted_diff(Some(old.as_bytes()), &upgraded).unwrap();
+        assert!(diff.contains(SEARCH_HEADER) && !diff.contains("mine"));
     }
 
     #[test]

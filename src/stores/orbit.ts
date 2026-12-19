@@ -82,7 +82,7 @@ function undetectedClient(client: ClientKind): ClientView {
   return {
     client,
     installed: false,
-    display_name: client === "codex" ? "Codex" : "Claude Desktop",
+    display_name: client === "codex" ? "ChatGPT" : "Claude Desktop",
     version: null,
     bundle_id: null,
     app_path: null,
@@ -543,12 +543,20 @@ export const useOrbitStore = defineStore("orbit", () => {
     const policyMessage =
       code === "panel_origin_not_allowed"
         ? t("login.officialOnly")
-        : configPolicyMessage(code);
+        : code === "result_unconfirmed"
+          ? t("common.resultUnconfirmed")
+          : configPolicyMessage(code);
     const message =
       policyMessage ??
       `${error instanceof OrbitError ? error.message : t("common.failed")} (${code})`;
     notify(message, "error");
     return message;
+  }
+  function reportLoginError(error: unknown) {
+    const failure = publicFailure(error);
+    if (failure.code === "result_unconfirmed")
+      notify(t("login.unconfirmed"), "error");
+    else report(failure);
   }
   function acceptError(event: ScopedErrorEvent) {
     const global =
@@ -584,7 +592,7 @@ export const useOrbitStore = defineStore("orbit", () => {
       notify(t("login.connected"));
     } else if (event.state === "denied") notify(t("login.denied"), "error");
     else if (event.state === "expired") notify(t("login.expired"), "error");
-    else if (event.state === "failed") report(publicFailure(event.error));
+    else if (event.state === "failed") reportLoginError(event.error);
     else notify(t("login.cancelled"));
   }
   function acceptState(
@@ -599,6 +607,7 @@ export const useOrbitStore = defineStore("orbit", () => {
     )
       return false;
     const before = scope.value;
+    const previousConnection = activeConnection.value;
     const couldRead = canRefresh();
     const beforeDraftScope = imageDraftScope.value;
     const wasInitialized = initialized.value;
@@ -647,16 +656,21 @@ export const useOrbitStore = defineStore("orbit", () => {
       modelsStatus.value = "idle";
       modelsLoading.value = false;
       modelDeadline = { wall: Infinity, monotonic: Infinity };
-      // A remote refresh reads the selected node after the account reply.
-      if (
-        !activeConnection.value?.node_id ||
-        (!refreshingRemote && canRefresh())
-      )
-        void loadModels({
-          // State events are background reads. A missing node still needs the
-          // existing selection hint; network errors belong to model consumers.
-          silent: !!activeConnection.value?.node_id || refreshFeedback,
-        });
+      // A key rotation changes the model scope but does not require a node.
+      // Prompt only on entering a connection or losing a previously selected node.
+      const connection = activeConnection.value;
+      if (!connection?.node_id) {
+        if (
+          connection &&
+          next.session.status === "authenticated" &&
+          !refreshFeedback &&
+          (previousConnection?.node_id ||
+            beforeDraftScope !== imageDraftScope.value)
+        )
+          notify(t("access.chooseNodeFirst"), "warning");
+      } else if (!refreshingRemote && canRefresh()) {
+        void loadModels({ silent: true });
+      }
     }
     if (
       !connectionTasks.value.some(
@@ -1462,7 +1476,14 @@ export const useOrbitStore = defineStore("orbit", () => {
         !canLogin.value
       )
         return undefined;
-      const result = await perform("login", "start_login", {});
+      const result = await perform(
+        "login",
+        "start_login",
+        {},
+        {
+          onError: reportLoginError,
+        },
+      );
       if (result) {
         const terminal = attempt.terminalEvents.get(result.request_id);
         if (!terminal?.handled) {

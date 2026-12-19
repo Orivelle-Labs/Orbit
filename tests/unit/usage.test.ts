@@ -420,6 +420,30 @@ it("preserves legacy unspecified writes and shows separate TTL observations with
   expect(missing.some((row) => row.key === "cacheWrite")).toBe(true);
 });
 
+it("shows native search counters alongside a single server-rated model charge", async () => {
+  const page = usagePage();
+  page.data[0]!.native_web_search = { search: 2, fetch: 1 };
+  page.data[0]!.charges = [
+    { currency: "USD", amount: "0.00022500", pending_count: 0 },
+  ];
+  bridge.call.mockImplementation((command, query) =>
+    command === "read_usage_summary"
+      ? usageSummary(query)
+      : command === "list_usage_records"
+        ? page
+        : [],
+  );
+  show();
+  await flushPromises();
+  await wrapper!.get(".usage-table .icon-button").trigger("click");
+  const details = wrapper!.get(".usage-detail-row").text();
+  expect(details).toContain("网页搜索2");
+  expect(details).toContain("网页读取1");
+  expect(details).not.toContain("图片搜索");
+  expect(details).toContain("搜索和读取次数不单独收费");
+  expect(wrapper!.get(".usage-charge").text()).toBe("USD 0.000225");
+});
+
 it("consumes the frozen package name in actual usage record details without exposing order or period ids", async () => {
   const page = usagePage();
   page.data[0]!.charges = [

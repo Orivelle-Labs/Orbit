@@ -19,6 +19,11 @@ use std::{
 mod windows_installation_verification;
 #[cfg(windows)]
 pub(crate) use windows_installation_verification::InstallationVerificationScope;
+#[cfg(target_os = "macos")]
+#[path = "macos_installation_verification.rs"]
+mod macos_installation_verification;
+#[cfg(target_os = "macos")]
+pub(crate) use macos_installation_verification::InstallationVerificationScope;
 
 #[cfg(test)]
 type ClientProbe<T> = std::sync::Arc<dyn Fn(&ClientView) -> T + Send + Sync>;
@@ -1220,7 +1225,7 @@ impl SystemPaths {
         #[cfg(windows)]
         windows_clients::verify(target, Some(&receipt.cli_version))?;
         #[cfg(target_os = "macos")]
-        {
+        InstallationVerificationScope::verify(&receipt.app_path, &receipt.revision, || {
             let app = Path::new(&receipt.app_path);
             let requirement = "=identifier \"com.openai.codex\" and anchor apple generic and certificate leaf[subject.OU] = \"2DC432GLL2\"";
             let mut command = Command::new("/usr/bin/codesign");
@@ -1230,8 +1235,8 @@ impl SystemPaths {
             macos_signature_verification(command, ClientKind::Codex)?;
             let mut command = Command::new("/usr/bin/codesign");
             command.args(["--verify", "--strict", "-R", "=identifier \"codex\" and anchor apple generic and certificate leaf[subject.OU] = \"2DC432GLL2\""]).arg(app.join(CONFIGURATION_CLI));
-            macos_signature_verification(command, ClientKind::Codex)?;
-        }
+            macos_signature_verification(command, ClientKind::Codex)
+        })?;
         let (after, materials) = self.configuration_draft(target)?;
         if receipt != after || before != materials {
             return Err(fail("codex_configuration_target_changed"));
@@ -1455,7 +1460,7 @@ fn base_view(client: ClientKind, paths: &SystemPaths) -> ClientView {
         client,
         installed: false,
         display_name: match client {
-            ClientKind::Codex => "Codex",
+            ClientKind::Codex => "ChatGPT",
             ClientKind::Claude => "Claude",
         }
         .into(),
@@ -1494,7 +1499,7 @@ fn base_view(client: ClientKind, paths: &SystemPaths) -> ClientView {
         manual_steps: if client == ClientKind::Claude {
             vec![CLAUDE_CONFIGURATION_IMPACT.into()]
         } else {
-            vec!["Codex、CLI 与 IDE 可能共用用户 config.toml，保存后需重启目标应用。".into()]
+            vec!["ChatGPT、CLI 与 IDE 可能共用用户 config.toml，保存后需重启目标应用。".into()]
         },
     }
 }

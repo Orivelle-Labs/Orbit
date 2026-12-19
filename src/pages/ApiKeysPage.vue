@@ -51,7 +51,7 @@ type Action = "rotate" | "reset" | "revoke" | "delete";
 const api = useApiKeysStore();
 const store = useOrbitStore();
 const router = useRouter();
-const clientLabels = { codex: "Codex", claude: "Claude Desktop" };
+const clientLabels = { codex: "ChatGPT", claude: "Claude Desktop" };
 const sessionReady = computed(
   () =>
     store.state.session.status === "authenticated" &&
@@ -1000,7 +1000,7 @@ onUnmounted(() => {
           <OrbitIcon name="check" :size="14" />{{ t("keys.defaultKey") }}
         </p>
         <p v-if="detail.id === bound.codex?.api_key_id">
-          <OrbitIcon name="window" :size="14" />Codex
+          <OrbitIcon name="window" :size="14" />ChatGPT
         </p>
         <p v-if="detail.id === bound.claude?.api_key_id">
           <OrbitIcon name="window" :size="14" />Claude Desktop
