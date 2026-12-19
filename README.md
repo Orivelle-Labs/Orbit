@@ -4,7 +4,7 @@
 
 <h1 align="center">Orivelle Orbit</h1>
 
-<p align="center">Orbit 是 Orivelle 的桌面应用。用同一个账户连接 Codex 和 Claude Desktop，在图片工作台生成、编辑和保存图片，并查看账户预算、平台用量和实际消费。</p>
+<p align="center">Orbit 是 Orivelle 的桌面应用。用同一个账户连接 ChatGPT 和 Claude Desktop，在图片工作台生成、编辑和保存图片，并查看账户预算、平台用量和实际消费。</p>
 
 <p align="center">
   <picture>
@@ -20,7 +20,7 @@
 
 ### 连接常用工具
 
-为 Codex 和 Claude Desktop 配置 Orivelle 接入，选择节点、API Key 与兼容模型。按工具独立保存切换快照，支持恢复原有配置；模型目录随平台更新。
+为 ChatGPT 和 Claude Desktop 配置 Orivelle 接入，选择节点、API Key 与兼容模型。按工具独立保存切换快照，支持恢复原有配置；模型目录随平台更新。
 
 ### 从想法到图片
 

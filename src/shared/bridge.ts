@@ -34,6 +34,7 @@ export function publicFailure(error: unknown): OrbitError {
       ? value.code
       : "operation_failed";
   const keyErrors: Partial<Record<string, MessageKey>> = {
+    result_unconfirmed: "common.resultUnconfirmed",
     api_key_changed: "keys.errorChanged",
     api_key_operation_conflict: "keys.errorChanged",
     api_key_authorization_required: "keys.errorAuthorization",

@@ -12,6 +12,8 @@ vi.mock("../../src/shared/bridge", async (importOriginal) => ({
   ...bridge,
 }));
 import { useOrbitStore } from "../../src/stores/orbit";
+import { publicFailure } from "../../src/shared/bridge";
+import { imageFailureMessage } from "../../src/shared/image-parameters";
 import { bootstrap, imageModel, task } from "../fixtures";
 import type {
   AuthorizationEvent,
@@ -37,6 +39,44 @@ beforeEach(() => {
   bridge.call.mockResolvedValue([]);
 });
 describe("account and revision isolation", () => {
+  it.each(["start", "callback"])(
+    "keeps unconfirmed %s login errors separate from image cancellation",
+    async (phase) => {
+      const store = useOrbitStore();
+      const state = expiredAccount();
+      store.acceptState(state);
+      const error = {
+        code: "result_unconfirmed",
+        message: "PRIVATE_NETWORK_DETAIL",
+        retryable: false,
+      };
+      bridge.call.mockImplementation(async (command) => {
+        if (command === "bootstrap") return state;
+        if (command !== "start_login") throw new Error(command);
+        if (phase === "start") throw publicFailure(error);
+        return { request_id: "login", expires_at: "2099-01-01T00:00:00Z" };
+      });
+      await store.login();
+      if (phase === "callback")
+        store.acceptAuthorization({
+          request_id: "login",
+          state: "failed",
+          error,
+        });
+      expect(store.loginPending).toBe(false);
+      expect(store.notice?.tone).toBe("error");
+      expect(store.notice?.text).toContain("登录");
+      expect(store.notice?.text).not.toMatch(
+        /结算|本地等待|result_unconfirmed|PRIVATE/,
+      );
+      expect(publicFailure(error).message).not.toMatch(/结算|本地等待|PRIVATE/);
+      expect(imageFailureMessage(error.code)).toContain("结算");
+      expect(
+        bridge.call.mock.calls.filter(([name]) => name === "start_login"),
+      ).toHaveLength(1);
+      store.dispose();
+    },
+  );
   // Cover each terminal action and both acknowledgement paths. A
   // connected event also changes account scope, so exercise it both ways.
   it.each([
@@ -586,6 +626,26 @@ describe("model loading requires node selection", () => {
       expect(bridge.call).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("does not repeat the node warning when only the key changes, including a late state event", async () => {
+    const store = useOrbitStore();
+    store.acceptState(unselectedNodeState());
+    store.clearNotice();
+    const changed = unselectedNodeState(2);
+    changed.connections[0]!.revision++;
+    changed.connections[0]!.credential_revision = "new-key";
+    store.acceptState(changed);
+    expect(store.notice).toBeNull();
+    expect(bridge.call).not.toHaveBeenCalled();
+    store.notify("默认密钥已切换");
+    const late = structuredClone(changed);
+    late.state_revision++;
+    late.connections[0]!.revision++;
+    store.acceptState(late);
+    expect(store.notice?.text).toBe("默认密钥已切换");
+    expect(await store.loadModels()).toBe(false);
+    expect(store.notice?.text).toBe("请先选择可用节点。");
+  });
 
   it("clears old models and prompts when an account refresh removes the selected node", async () => {
     const store = useOrbitStore();

@@ -149,7 +149,7 @@ test("access uses the API Key page default, shows a compact confirmation and aut
     .getByRole("link", { name: "API Key", exact: true })
     .click();
   await expect(page.locator(".key-current-title")).toContainText("图片创作");
-  const binding = page.locator(".key-binding").filter({ hasText: "Codex" });
+  const binding = page.locator(".key-binding").filter({ hasText: "ChatGPT" });
   await expect(binding.locator(".key-bound-name")).toHaveText("图片创作");
   await expect(binding).toContainText("已绑定");
   await page
@@ -219,7 +219,7 @@ for (const client of ["codex", "claude"] as const) {
       await page.goto("/#/api-keys");
       await page
         .locator(".key-binding")
-        .filter({ hasText: client === "claude" ? "Claude Desktop" : "Codex" })
+        .filter({ hasText: client === "claude" ? "Claude Desktop" : "ChatGPT" })
         .getByRole("button", { name: "更新接入", exact: true })
         .click();
       const dialog = page.getByRole("dialog");

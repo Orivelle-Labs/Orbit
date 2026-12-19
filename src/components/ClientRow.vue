@@ -27,13 +27,6 @@ const configurationAccess = computed(() => {
     ? null
     : "client.configurationUnverified";
 });
-const organizationAccountHint = computed(
-  () =>
-    props.detected &&
-    props.client.installed &&
-    props.client.managed === "unknown" &&
-    configurationAccess.value === null,
-);
 const loaded = computed(
   () =>
     props.client.loaded_state === "confirmed" &&
@@ -76,9 +69,6 @@ const verified = computed(
       </p>
       <p v-if="configurationAccess" class="muted">
         {{ t(configurationAccess) }}
-      </p>
-      <p v-if="organizationAccountHint" class="muted">
-        {{ t("client.organizationAccountHint") }}
       </p>
       <div
         v-if="!compact && client.configuration_state === 'saved'"

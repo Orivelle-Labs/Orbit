@@ -13,6 +13,7 @@ vi.mock("../../src/shared/bridge", async (importOriginal) => ({
 }));
 
 import ConfigReviewDialog from "../../src/components/ConfigReviewDialog.vue";
+import ClientRow from "../../src/components/ClientRow.vue";
 import AccessPage from "../../src/pages/AccessPage.vue";
 import { OrbitError } from "../../src/shared/bridge";
 import type { ClientView, ConfigPreview } from "../../src/shared/contracts";
@@ -92,6 +93,24 @@ function show(value: ConfigPreview) {
   });
   return wrapper;
 }
+
+it("labels ChatGPT without a speculative organization warning and still shows a real policy block", async () => {
+  const store = useOrbitStore();
+  const client = { ...store.state.clients[0]!, managed: "unknown" as const };
+  wrapper = mount(ClientRow, {
+    props: {
+      client,
+      connection: store.activeConnection,
+      detected: true,
+      compact: true,
+    },
+    global: { stubs: { RouterLink: true } },
+  });
+  expect(wrapper.get("h2").text()).toContain("ChatGPT");
+  expect(wrapper.text()).not.toMatch(/Codex|如使用组织管理/);
+  await wrapper.setProps({ client: { ...client, managed: "yes" } });
+  expect(wrapper.text()).toContain("本地用户配置写入受阻");
+});
 
 function codexRestorePreview(): ConfigPreview {
   const value = preview("codex");
@@ -322,7 +341,7 @@ describe("configuration confirmation follows current policy", () => {
         await nextTick();
         expect(button.element.disabled).toBe(true);
         expect(view.get("[role=alert]").text()).toContain(
-          kind === "codex" ? "Codex" : "Claude",
+          kind === "codex" ? "ChatGPT" : "Claude",
         );
         client.version = value.target_version;
         await nextTick();
@@ -365,7 +384,7 @@ describe("configuration confirmation follows current policy", () => {
       .get<HTMLButtonElement>(".button.primary");
     await connect.trigger("click");
     const pending = wrapper.get('[role="dialog"]');
-    expect(pending.get('[role="status"]').text()).toContain("正在核对 Codex");
+    expect(pending.get('[role="status"]').text()).toContain("正在核对 ChatGPT");
     expect(pending.get<HTMLButtonElement>(".primary").element.disabled).toBe(
       true,
     );

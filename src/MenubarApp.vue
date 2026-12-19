@@ -340,7 +340,7 @@ onUnmounted(() => {
               :src="client.client === 'codex' ? codexIcon : claudeIcon"
               alt=""
             /><span>{{
-              client.client === "codex" ? "Codex" : "Claude Desktop"
+              client.client === "codex" ? "ChatGPT" : "Claude Desktop"
             }}</span></span
           ><span
             class="mb-client-state"
