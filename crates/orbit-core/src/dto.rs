@@ -21,7 +21,7 @@ pub struct Money {
     pub currency: Option<String>,
     pub status: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Charge {
     pub amount: Option<String>,
     pub currency: Option<String>,

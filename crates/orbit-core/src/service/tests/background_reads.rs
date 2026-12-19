@@ -309,3 +309,54 @@ async fn idle_image_lookups_are_bounded_rotate_and_ignore_an_overlapping_tick() 
         assert_eq!(calls.load(Ordering::SeqCst), expected);
     }
 }
+
+#[tokio::test]
+async fn unchanged_pending_charges_keep_the_history_cursor_until_settlement() {
+    let (_dir, service, _vault, record, _) = setup();
+    let pending = task_snapshot(&record);
+    service.persist_task(&pending).unwrap();
+    for _ in 0..48 {
+        let mut done = task_snapshot(&record);
+        done.task.request_id = None;
+        done.task.result_state = "confirmed".into();
+        done.task.charge_state = "charged".into();
+        service.persist_task(&done).unwrap();
+    }
+    let calls = Arc::new(AtomicU64::new(0));
+    let observed = calls.clone();
+    service.http.scripted(Arc::new(move |request| {
+        assert!(request.url.contains("/usage/records/"));
+        let mut reply = golden()["usage_lookup_reply"].clone();
+        if observed.fetch_add(1, Ordering::SeqCst) < 2 {
+            reply["data"]["record"]["charge_state"] = json!("pending");
+            reply["data"]["record"]["charges"] = json!([]);
+        }
+        Box::pin(async move {
+            Ok(crate::network::RemoteResponse {
+                status: 200,
+                request_id: None,
+                bytes: serde_json::to_vec(&reply).unwrap(),
+            })
+        })
+    }));
+    service.reconcile_pending_images().await.unwrap();
+    let first = service.bootstrap().unwrap();
+    let request = ImagePageRequest {
+        kind: ImagePageKind::Tasks,
+        key: first.image_page.key,
+        cursor: first.image_page.next_tasks.unwrap(),
+    };
+    service.reconcile_pending_images().await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let page = service.list_image_history(&request).unwrap();
+    assert_eq!(page.tasks[0].id, pending.task.id);
+    assert_eq!(page.tasks[0].charge_state, "pending");
+    service.reconcile_pending_images().await.unwrap();
+    assert_eq!(
+        service.list_image_history(&request).unwrap_err().code,
+        "image_history_changed"
+    );
+    let settled = service.scoped_task(&pending.task.id).unwrap();
+    assert_eq!(settled.task.charge_state, "charged");
+    assert_eq!(settled.task.charges.len(), 1);
+}

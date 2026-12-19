@@ -14,6 +14,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { startPanelFixture } from "./panel-fixture.mjs";
+import { createPanelProxy } from "./updater-proxy.mjs";
 import { exerciseClientConfiguration } from "./client-configuration.mjs";
 import { verifyWindowsGuiExecutable } from "../../scripts/windows-package-evidence.mjs";
 
@@ -37,18 +38,28 @@ const profile = await mkdtemp(
 );
 const endpoint = "http://127.0.0.1:9222";
 const fixture = await startPanelFixture();
+const panelProxy = await createPanelProxy(443);
 const exec = promisify(execFile);
 const powershell = (file, args, options = {}) =>
   exec(file, args, { windowsHide: true, ...options });
 const appEnvironment = { ...process.env };
+// Only the browser uses the OS hosts entry. Route the installed native app
+// explicitly, including the published baseline, without changing system settings.
+for (const name of Object.keys(appEnvironment)) {
+  if (/^(http|https|all|no)_proxy$/i.test(name)) delete appEnvironment[name];
+}
+Object.assign(appEnvironment, {
+  HTTP_PROXY: panelProxy.url,
+  HTTPS_PROXY: panelProxy.url,
+  ALL_PROXY: panelProxy.url,
+  NO_PROXY: "127.0.0.1,localhost",
+});
 delete appEnvironment.ORBIT_FIXTURE_PFX;
 delete appEnvironment.ORBIT_FIXTURE_PASSPHRASE;
 delete appEnvironment.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
 let app;
 let launchError;
 let baseline;
-let startupProof;
-let startupFailure;
 let configuredClients = false;
 const receipt = {
   source: process.env.GITHUB_SHA,
@@ -62,6 +73,10 @@ const receipt = {
     "Installed NSIS candidate, native OS behavior and controlled HTTPS peer; version transition only when a baseline is supplied",
   checks: [],
 };
+const legacyControls = receipt.baseline_tag === "v1.0.1";
+const baselinePrompt = `Orbit ${receipt.baseline_tag} compatibility history`;
+// Newer versions hide on close by default. Exit normally before upgrading.
+const baselineClose = legacyControls ? "platform_default" : "quit";
 
 function launch(binary) {
   launchError = undefined;
@@ -74,13 +89,6 @@ function launch(binary) {
   app.on("error", (error) => {
     launchError = error;
   });
-  if (binary === executable)
-    startupProof = native("startup", undefined, "startup-responsive.png").catch(
-      (error) => {
-        startupFailure = error;
-        return null;
-      },
-    );
 }
 
 async function native(action, item, screenshot) {
@@ -222,6 +230,8 @@ async function fileDialog(button, filePath) {
 }
 
 async function authorizeAccount(page) {
+  const route = "POST /api/v1/orbit/authorization-requests";
+  const before = fixture.requests.get(route) ?? 0;
   await page
     .getByRole("button", { name: "连接账户", exact: true })
     .last()
@@ -234,6 +244,12 @@ async function authorizeAccount(page) {
     .getByText("请在系统浏览器完成登录和授权。", { exact: true })
     .waitFor();
 
+  assert.equal(
+    fixture.requests.get(route),
+    before + 1,
+    "The local Panel fixture must receive the native authorization request before approval.",
+  );
+  assert(panelProxy.tunnels.some((tunnel) => tunnel.allowed));
   const external = await chromium.launch({
     channel:
       process.env.ORBIT_WINDOWS_TEST_SCOPE === "disposable-vm"
@@ -245,9 +261,29 @@ async function authorizeAccount(page) {
     const approval = await external.newPage();
     await approval.goto(fixture.authorizationUrl);
     await approval.getByRole("link", { name: "Approve test account" }).click();
-    await approval
-      .getByText("Orbit authorization completed.", { exact: false })
-      .waitFor();
+    await expect
+      .poll(
+        () => {
+          const { protocol, hostname, pathname } = new URL(approval.url());
+          return [protocol, hostname, pathname];
+        },
+        { timeout: 30_000 },
+      )
+      .toEqual(["http:", "127.0.0.1", "/orivelle-orbit/callback"]);
+    // v1.0.10 introduced a distinct outcome for success, denial and failure.
+    if (/^v1\.0\.[0-9]$/.test(receipt.baseline_tag)) {
+      await approval
+        .getByText("Orbit authorization completed.", { exact: false })
+        .waitFor();
+    } else {
+      await expect(approval.locator("html")).toHaveAttribute(
+        "data-outcome",
+        "connected",
+      );
+      await expect(approval.getByRole("heading", { level: 1 })).toHaveText(
+        "账户已连接",
+      );
+    }
   } finally {
     await external.close();
   }
@@ -307,7 +343,7 @@ async function exerciseImages(page, navigation) {
   await navigation.getByRole("link", { name: "接入", exact: true }).click();
   if (baseline) {
     // Selecting even the same node creates a new connection revision. Keep the
-    // upgraded connection so its v1.0.1 task remains the current result.
+    // upgraded connection so the original task stays in scope.
     await expect(page.locator("#access-node")).toContainText(fixture.nodeLabel);
   } else {
     await choose(page, "access-node", fixture.nodeLabel);
@@ -335,7 +371,8 @@ async function exerciseImages(page, navigation) {
   await choose(page, "image-model", fixture.modelLabel);
   const advanced = page.getByRole("button", { name: "高级选项", exact: true });
   await expect(advanced).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator(".parameter-details")).toHaveText("高级选项");
+  await expect(advanced.locator(".image-parameter-summary")).toHaveText("默认");
+  await expect(page.locator("#image-parameters")).toHaveCount(0);
   await advanced.click();
   await expect(page.locator("#image-background")).not.toBeChecked();
   await expect(page.locator("#image-background")).toHaveAttribute(
@@ -361,23 +398,42 @@ async function exerciseImages(page, navigation) {
     await expect(page.locator("#image-background")).not.toBeChecked();
     await expect(page.locator("#image-quality")).toHaveCount(0);
     await expect(page.locator("#image-size")).toHaveCount(0);
-    await expect(page.locator(".task-facts")).not.toContainText(
+    // A completed task belongs in History after a cold start.
+    await expect(page.locator(".image-result")).not.toContainText(
       /请求参数|上游返回参数|1024x1024/,
     );
-    const legacy = (await invoke(page, "bootstrap")).tasks.find(
-      (item) => item.prompt === "Orbit v1.0.1 compatibility history",
+    const saved = (await invoke(page, "bootstrap")).tasks.find(
+      (item) => item.id === baseline.tasks[0].id,
     );
-    assert.equal(legacy.parameters.size, "1024x1024");
-    await page.screenshot({
-      path: path.join(evidence, "legacy-history.png"),
-    });
-    await page.locator("#image-background").uncheck();
-    receipt.checks.push(
-      "v1.0.1 history stays readable while removed parameter details and reuse are absent",
-    );
+    assert.equal(saved.prompt, baselinePrompt);
+    assert.deepEqual(saved.parameters, baseline.tasks[0].parameters);
+    if (legacyControls) assert.equal(saved.parameters.size, "1024x1024");
   }
   await advanced.click();
-  await expect(page.locator(".parameter-details")).toHaveText("高级选项");
+  await expect(advanced).toHaveAttribute("aria-expanded", "false");
+  await expect(advanced.locator(".image-parameter-summary")).toHaveText("默认");
+  await expect(page.locator("#image-parameters")).toHaveCount(0);
+  if (baseline) {
+    await page.getByRole("tab", { name: "本地历史" }).click();
+    await page.locator(".history-details-button").click();
+    const details = page.getByRole("dialog", { name: "图片详情", exact: true });
+    await expect(details.locator(".image-details-prompt")).toHaveText(
+      baselinePrompt,
+    );
+    const facts = details.locator(".image-details-facts").last();
+    await expect(facts).toContainText("透明");
+    if (legacyControls) await expect(facts).toContainText("1024 × 1024");
+    await page.screenshot({
+      path: path.join(evidence, "legacy-history.png"),
+      animations: "disabled",
+    });
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
+    await page.getByRole("tab", { name: "创作", exact: true }).click();
+    receipt.checks.push(
+      `${receipt.baseline_tag} history preserves the prompt and original parameters without reusing them in the composer`,
+    );
+  }
   await page.locator("#image-prompt").fill("Orbit Windows fixture generation");
   const pending = fixture.holdNextImage();
   await page.getByRole("button", { name: "生成图片", exact: true }).click();
@@ -718,6 +774,7 @@ async function panelMenu(item, screenshot) {
 
 try {
   if (process.env.ORBIT_BASELINE_EXECUTABLE) {
+    assert.match(receipt.baseline_tag, /^v\d+\.\d+\.\d+$/);
     launch(process.env.ORBIT_BASELINE_EXECUTABLE);
     await connect();
     await authorizeAccount(page);
@@ -728,29 +785,45 @@ try {
       .getByRole("link", { name: "图片工作台", exact: true })
       .click();
     await choose(page, "image-model", fixture.modelLabel);
-    await page.getByRole("button", { name: "高级模式", exact: true }).click();
-    await choose(page, "image-quality", "高");
-    await choose(page, "image-size", "1024x1024");
-    await choose(page, "image-background", "透明");
-    await page
-      .locator("#image-prompt")
-      .fill("Orbit v1.0.1 compatibility history");
+    if (legacyControls) {
+      await page.getByRole("button", { name: "高级模式", exact: true }).click();
+      await choose(page, "image-quality", "高");
+      await choose(page, "image-size", "1024x1024");
+      await choose(page, "image-background", "透明");
+    } else {
+      await page.getByRole("button", { name: "高级选项", exact: true }).click();
+      await expect(page.locator("#image-quality")).toHaveCount(0);
+      await expect(page.locator("#image-size")).toHaveCount(0);
+      await page.locator("#image-background").check();
+    }
+    await page.locator("#image-prompt").fill(baselinePrompt);
     await page.getByRole("button", { name: "生成图片", exact: true }).click();
     await waitForImages(page, 1);
     await invoke(page, "update_settings", {
-      patch: { theme: "dark", close_behavior: "platform_default" },
+      patch: { theme: "dark", close_behavior: baselineClose },
     });
     baseline = await invoke(page, "bootstrap");
-    assert.equal(baseline.tasks[0].parameters.quality, "high");
-    assert.equal(baseline.tasks[0].parameters.size, "1024x1024");
-    await page.screenshot({ path: path.join(evidence, "v1.0.1-baseline.png") });
+    assert.equal(baseline.settings.close_behavior, baselineClose);
+    assert.equal(baseline.tasks[0].prompt, baselinePrompt);
+    if (legacyControls) {
+      assert.equal(baseline.tasks[0].parameters.quality, "high");
+      assert.equal(baseline.tasks[0].parameters.size, "1024x1024");
+      assert.equal(baseline.tasks[0].parameters.background, "transparent");
+    } else {
+      assert.deepEqual(baseline.tasks[0].parameters, {
+        background: "transparent",
+      });
+    }
+    await page.screenshot({
+      path: path.join(evidence, `${receipt.baseline_tag}-baseline.png`),
+    });
     await native("close");
     await exited();
     await browser.close().catch(() => {});
     browser = undefined;
     page = undefined;
     receipt.checks.push(
-      "published v1.0.1 executable created native credential, legacy settings and image history",
+      `published ${receipt.baseline_tag} executable created native credential, settings and image history`,
     );
     const { stdout } = await powershell(
       "pwsh.exe",
@@ -764,7 +837,7 @@ try {
     );
     console.log(stdout.trim());
     receipt.checks.push(
-      "candidate NSIS upgraded the v1.0.1 installation and installed bytes match the compiled program with the Tauri NSIS marker",
+      `candidate NSIS upgraded the ${receipt.baseline_tag} installation and installed bytes match the compiled program with the Tauri NSIS marker`,
     );
   }
   const compiledImage = await readFile(executable);
@@ -772,8 +845,15 @@ try {
   receipt.executable_sha256 = createHash("sha256")
     .update(compiledImage)
     .digest("hex");
+  const candidateTunnels = panelProxy.tunnels.length;
+  // The baseline and the candidate have the same installation path. Observe
+  // only this launch, and require the samples to belong to the candidate PID.
   launch(executable);
-  await connect();
+  const [startup] = await Promise.all([
+    native("startup", undefined, "startup-responsive.png"),
+    connect(),
+  ]);
+  assert.equal(startup.process_id, app.pid);
   const helperImage = await readFile(
     path.join(
       process.env.APPDATA,
@@ -786,8 +866,6 @@ try {
   receipt.helper_sha256 = createHash("sha256")
     .update(helperImage)
     .digest("hex");
-  const startup = await startupProof;
-  if (startupFailure) throw startupFailure;
   assert(
     startup?.main_seen,
     "The native main window must appear during startup.",
@@ -830,9 +908,18 @@ try {
       baseline.image_history.map((image) => image.id),
     );
     assert.equal(initial.settings.theme, "dark");
-    assert.equal(initial.settings.close_behavior, "platform_default");
+    assert.equal(initial.settings.close_behavior, baselineClose);
+    if (baselineClose === "quit") {
+      await invoke(page, "update_settings", {
+        patch: { close_behavior: "platform_default" },
+      });
+      assert.equal(
+        (await invoke(page, "bootstrap")).settings.close_behavior,
+        "platform_default",
+      );
+    }
     receipt.checks.push(
-      "candidate reopened v1.0.1 credential, account, connection, settings and image history",
+      `candidate reopened ${receipt.baseline_tag} credential, account, connection, settings and image history`,
     );
   } else if (process.env.ORBIT_WINDOWS_TEST_SCOPE !== "disposable-vm") {
     assert.deepEqual(initial.connections, []);
@@ -921,6 +1008,13 @@ try {
     /Platform: windows \/ x86_64/,
   );
   assert.deepEqual(fixture.failures, []);
+  assert(
+    panelProxy.tunnels.slice(candidateTunnels).some((tunnel) => tunnel.allowed),
+    "The installed candidate must reach the local Panel fixture.",
+  );
+  receipt.checks.push(
+    "Native Panel requests reached the loopback fixture with HTTPS verification enabled",
+  );
   await page.screenshot({ path: path.join(evidence, "diagnostics.png") });
   console.log(
     "Orbit WebView2, native settings, diagnostics and Windows platform gates verified.",
@@ -967,5 +1061,6 @@ try {
 } finally {
   await browser?.close().catch(() => {});
   if (app?.pid && app.exitCode === null && app.signalCode === null) app.kill();
+  await panelProxy.close();
   fixture.close();
 }
