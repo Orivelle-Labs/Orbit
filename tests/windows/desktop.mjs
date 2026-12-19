@@ -14,6 +14,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { startPanelFixture } from "./panel-fixture.mjs";
+import { createPanelProxy } from "./updater-proxy.mjs";
 import { exerciseClientConfiguration } from "./client-configuration.mjs";
 import { verifyWindowsGuiExecutable } from "../../scripts/windows-package-evidence.mjs";
 
@@ -37,10 +38,22 @@ const profile = await mkdtemp(
 );
 const endpoint = "http://127.0.0.1:9222";
 const fixture = await startPanelFixture();
+const panelProxy = await createPanelProxy(443);
 const exec = promisify(execFile);
 const powershell = (file, args, options = {}) =>
   exec(file, args, { windowsHide: true, ...options });
 const appEnvironment = { ...process.env };
+// Only the browser uses the OS hosts entry. Route the installed native app
+// explicitly, including the published baseline, without changing system settings.
+for (const name of Object.keys(appEnvironment)) {
+  if (/^(http|https|all|no)_proxy$/i.test(name)) delete appEnvironment[name];
+}
+Object.assign(appEnvironment, {
+  HTTP_PROXY: panelProxy.url,
+  HTTPS_PROXY: panelProxy.url,
+  ALL_PROXY: panelProxy.url,
+  NO_PROXY: "127.0.0.1,localhost",
+});
 delete appEnvironment.ORBIT_FIXTURE_PFX;
 delete appEnvironment.ORBIT_FIXTURE_PASSPHRASE;
 delete appEnvironment.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
@@ -226,6 +239,8 @@ async function fileDialog(button, filePath) {
 }
 
 async function authorizeAccount(page) {
+  const route = "POST /api/v1/orbit/authorization-requests";
+  const before = fixture.requests.get(route) ?? 0;
   await page
     .getByRole("button", { name: "连接账户", exact: true })
     .last()
@@ -238,6 +253,12 @@ async function authorizeAccount(page) {
     .getByText("请在系统浏览器完成登录和授权。", { exact: true })
     .waitFor();
 
+  assert.equal(
+    fixture.requests.get(route),
+    before + 1,
+    "The local Panel fixture must receive the native authorization request before approval.",
+  );
+  assert(panelProxy.tunnels.some((tunnel) => tunnel.allowed));
   const external = await chromium.launch({
     channel:
       process.env.ORBIT_WINDOWS_TEST_SCOPE === "disposable-vm"
@@ -813,6 +834,7 @@ try {
   receipt.executable_sha256 = createHash("sha256")
     .update(compiledImage)
     .digest("hex");
+  const candidateTunnels = panelProxy.tunnels.length;
   launch(executable);
   await connect();
   const helperImage = await readFile(
@@ -971,6 +993,13 @@ try {
     /Platform: windows \/ x86_64/,
   );
   assert.deepEqual(fixture.failures, []);
+  assert(
+    panelProxy.tunnels.slice(candidateTunnels).some((tunnel) => tunnel.allowed),
+    "The installed candidate must reach the local Panel fixture.",
+  );
+  receipt.checks.push(
+    "Native Panel requests reached the loopback fixture with HTTPS verification enabled",
+  );
   await page.screenshot({ path: path.join(evidence, "diagnostics.png") });
   console.log(
     "Orbit WebView2, native settings, diagnostics and Windows platform gates verified.",
@@ -1017,5 +1046,6 @@ try {
 } finally {
   await browser?.close().catch(() => {});
   if (app?.pid && app.exitCode === null && app.signalCode === null) app.kill();
+  await panelProxy.close();
   fixture.close();
 }
