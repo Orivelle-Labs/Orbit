@@ -345,6 +345,15 @@ impl Store {
         if a != b {
             return Err(fail("account_scope_mismatch"));
         }
+        // Polling can return the same unsettled receipt many times. Preserve
+        // the current history cursors until a server observation changes.
+        if current.task.result_state == facts.result_state
+            && current.task.outcome == facts.outcome
+            && current.task.charge_state == facts.charge_state
+            && current.task.charges == facts.charges
+        {
+            return Ok(current);
+        }
         current.task.result_state = facts.result_state.clone();
         current.task.outcome = facts.outcome.clone();
         current.task.charge_state = facts.charge_state.clone();
