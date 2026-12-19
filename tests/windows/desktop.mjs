@@ -62,6 +62,10 @@ const receipt = {
     "Installed NSIS candidate, native OS behavior and controlled HTTPS peer; version transition only when a baseline is supplied",
   checks: [],
 };
+const legacyControls = receipt.baseline_tag === "v1.0.1";
+const baselinePrompt = `Orbit ${receipt.baseline_tag} compatibility history`;
+// Newer versions hide on close by default. Exit normally before upgrading.
+const baselineClose = legacyControls ? "platform_default" : "quit";
 
 function launch(binary) {
   launchError = undefined;
@@ -307,7 +311,7 @@ async function exerciseImages(page, navigation) {
   await navigation.getByRole("link", { name: "接入", exact: true }).click();
   if (baseline) {
     // Selecting even the same node creates a new connection revision. Keep the
-    // upgraded connection so its v1.0.1 task remains the current result.
+    // upgraded connection so the original task stays in scope.
     await expect(page.locator("#access-node")).toContainText(fixture.nodeLabel);
   } else {
     await choose(page, "access-node", fixture.nodeLabel);
@@ -335,7 +339,8 @@ async function exerciseImages(page, navigation) {
   await choose(page, "image-model", fixture.modelLabel);
   const advanced = page.getByRole("button", { name: "高级选项", exact: true });
   await expect(advanced).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator(".parameter-details")).toHaveText("高级选项");
+  await expect(advanced.locator(".image-parameter-summary")).toHaveText("默认");
+  await expect(page.locator("#image-parameters")).toHaveCount(0);
   await advanced.click();
   await expect(page.locator("#image-background")).not.toBeChecked();
   await expect(page.locator("#image-background")).toHaveAttribute(
@@ -361,23 +366,42 @@ async function exerciseImages(page, navigation) {
     await expect(page.locator("#image-background")).not.toBeChecked();
     await expect(page.locator("#image-quality")).toHaveCount(0);
     await expect(page.locator("#image-size")).toHaveCount(0);
-    await expect(page.locator(".task-facts")).not.toContainText(
+    // A completed task belongs in History after a cold start.
+    await expect(page.locator(".image-result")).not.toContainText(
       /请求参数|上游返回参数|1024x1024/,
     );
-    const legacy = (await invoke(page, "bootstrap")).tasks.find(
-      (item) => item.prompt === "Orbit v1.0.1 compatibility history",
+    const saved = (await invoke(page, "bootstrap")).tasks.find(
+      (item) => item.id === baseline.tasks[0].id,
     );
-    assert.equal(legacy.parameters.size, "1024x1024");
-    await page.screenshot({
-      path: path.join(evidence, "legacy-history.png"),
-    });
-    await page.locator("#image-background").uncheck();
-    receipt.checks.push(
-      "v1.0.1 history stays readable while removed parameter details and reuse are absent",
-    );
+    assert.equal(saved.prompt, baselinePrompt);
+    assert.deepEqual(saved.parameters, baseline.tasks[0].parameters);
+    if (legacyControls) assert.equal(saved.parameters.size, "1024x1024");
   }
   await advanced.click();
-  await expect(page.locator(".parameter-details")).toHaveText("高级选项");
+  await expect(advanced).toHaveAttribute("aria-expanded", "false");
+  await expect(advanced.locator(".image-parameter-summary")).toHaveText("默认");
+  await expect(page.locator("#image-parameters")).toHaveCount(0);
+  if (baseline) {
+    await page.getByRole("tab", { name: "本地历史" }).click();
+    await page.locator(".history-details-button").click();
+    const details = page.getByRole("dialog", { name: "图片详情", exact: true });
+    await expect(details.locator(".image-details-prompt")).toHaveText(
+      baselinePrompt,
+    );
+    const facts = details.locator(".image-details-facts").last();
+    await expect(facts).toContainText("透明");
+    if (legacyControls) await expect(facts).toContainText("1024 × 1024");
+    await page.screenshot({
+      path: path.join(evidence, "legacy-history.png"),
+      animations: "disabled",
+    });
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
+    await page.getByRole("tab", { name: "创作", exact: true }).click();
+    receipt.checks.push(
+      `${receipt.baseline_tag} history preserves the prompt and original parameters without reusing them in the composer`,
+    );
+  }
   await page.locator("#image-prompt").fill("Orbit Windows fixture generation");
   const pending = fixture.holdNextImage();
   await page.getByRole("button", { name: "生成图片", exact: true }).click();
@@ -718,6 +742,7 @@ async function panelMenu(item, screenshot) {
 
 try {
   if (process.env.ORBIT_BASELINE_EXECUTABLE) {
+    assert.match(receipt.baseline_tag, /^v\d+\.\d+\.\d+$/);
     launch(process.env.ORBIT_BASELINE_EXECUTABLE);
     await connect();
     await authorizeAccount(page);
@@ -728,29 +753,45 @@ try {
       .getByRole("link", { name: "图片工作台", exact: true })
       .click();
     await choose(page, "image-model", fixture.modelLabel);
-    await page.getByRole("button", { name: "高级模式", exact: true }).click();
-    await choose(page, "image-quality", "高");
-    await choose(page, "image-size", "1024x1024");
-    await choose(page, "image-background", "透明");
-    await page
-      .locator("#image-prompt")
-      .fill("Orbit v1.0.1 compatibility history");
+    if (legacyControls) {
+      await page.getByRole("button", { name: "高级模式", exact: true }).click();
+      await choose(page, "image-quality", "高");
+      await choose(page, "image-size", "1024x1024");
+      await choose(page, "image-background", "透明");
+    } else {
+      await page.getByRole("button", { name: "高级选项", exact: true }).click();
+      await expect(page.locator("#image-quality")).toHaveCount(0);
+      await expect(page.locator("#image-size")).toHaveCount(0);
+      await page.locator("#image-background").check();
+    }
+    await page.locator("#image-prompt").fill(baselinePrompt);
     await page.getByRole("button", { name: "生成图片", exact: true }).click();
     await waitForImages(page, 1);
     await invoke(page, "update_settings", {
-      patch: { theme: "dark", close_behavior: "platform_default" },
+      patch: { theme: "dark", close_behavior: baselineClose },
     });
     baseline = await invoke(page, "bootstrap");
-    assert.equal(baseline.tasks[0].parameters.quality, "high");
-    assert.equal(baseline.tasks[0].parameters.size, "1024x1024");
-    await page.screenshot({ path: path.join(evidence, "v1.0.1-baseline.png") });
+    assert.equal(baseline.settings.close_behavior, baselineClose);
+    assert.equal(baseline.tasks[0].prompt, baselinePrompt);
+    if (legacyControls) {
+      assert.equal(baseline.tasks[0].parameters.quality, "high");
+      assert.equal(baseline.tasks[0].parameters.size, "1024x1024");
+      assert.equal(baseline.tasks[0].parameters.background, "transparent");
+    } else {
+      assert.deepEqual(baseline.tasks[0].parameters, {
+        background: "transparent",
+      });
+    }
+    await page.screenshot({
+      path: path.join(evidence, `${receipt.baseline_tag}-baseline.png`),
+    });
     await native("close");
     await exited();
     await browser.close().catch(() => {});
     browser = undefined;
     page = undefined;
     receipt.checks.push(
-      "published v1.0.1 executable created native credential, legacy settings and image history",
+      `published ${receipt.baseline_tag} executable created native credential, settings and image history`,
     );
     const { stdout } = await powershell(
       "pwsh.exe",
@@ -764,7 +805,7 @@ try {
     );
     console.log(stdout.trim());
     receipt.checks.push(
-      "candidate NSIS upgraded the v1.0.1 installation and installed bytes match the compiled program with the Tauri NSIS marker",
+      `candidate NSIS upgraded the ${receipt.baseline_tag} installation and installed bytes match the compiled program with the Tauri NSIS marker`,
     );
   }
   const compiledImage = await readFile(executable);
@@ -830,9 +871,18 @@ try {
       baseline.image_history.map((image) => image.id),
     );
     assert.equal(initial.settings.theme, "dark");
-    assert.equal(initial.settings.close_behavior, "platform_default");
+    assert.equal(initial.settings.close_behavior, baselineClose);
+    if (baselineClose === "quit") {
+      await invoke(page, "update_settings", {
+        patch: { close_behavior: "platform_default" },
+      });
+      assert.equal(
+        (await invoke(page, "bootstrap")).settings.close_behavior,
+        "platform_default",
+      );
+    }
     receipt.checks.push(
-      "candidate reopened v1.0.1 credential, account, connection, settings and image history",
+      `candidate reopened ${receipt.baseline_tag} credential, account, connection, settings and image history`,
     );
   } else if (process.env.ORBIT_WINDOWS_TEST_SCOPE !== "disposable-vm") {
     assert.deepEqual(initial.connections, []);
