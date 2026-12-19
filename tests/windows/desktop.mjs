@@ -270,9 +270,29 @@ async function authorizeAccount(page) {
     const approval = await external.newPage();
     await approval.goto(fixture.authorizationUrl);
     await approval.getByRole("link", { name: "Approve test account" }).click();
-    await approval
-      .getByText("Orbit authorization completed.", { exact: false })
-      .waitFor();
+    await expect
+      .poll(
+        () => {
+          const { protocol, hostname, pathname } = new URL(approval.url());
+          return [protocol, hostname, pathname];
+        },
+        { timeout: 30_000 },
+      )
+      .toEqual(["http:", "127.0.0.1", "/orivelle-orbit/callback"]);
+    // v1.0.10 introduced a distinct outcome for success, denial and failure.
+    if (/^v1\.0\.[0-9]$/.test(receipt.baseline_tag)) {
+      await approval
+        .getByText("Orbit authorization completed.", { exact: false })
+        .waitFor();
+    } else {
+      await expect(approval.locator("html")).toHaveAttribute(
+        "data-outcome",
+        "connected",
+      );
+      await expect(approval.getByRole("heading", { level: 1 })).toHaveText(
+        "账户已连接",
+      );
+    }
   } finally {
     await external.close();
   }
