@@ -1,4 +1,4 @@
-//! Windows startup readiness. Native I/O and package probes never hold the UI loop.
+//! Desktop startup readiness. Native I/O and package probes never hold the UI loop.
 use orbit_core::error::{Result, fail};
 
 pub(crate) struct Startup(tokio::sync::watch::Sender<Option<Result<()>>>);

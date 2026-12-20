@@ -32,6 +32,7 @@ import type {
   ImageParameters,
   ScopedErrorEvent,
   SettingsView,
+  StartupNotice,
   TaskView,
   UpdateView,
   UpdateProgress,
@@ -136,6 +137,7 @@ export function emptyState(): BootstrapView {
 export const useOrbitStore = defineStore("orbit", () => {
   const state = ref<BootstrapView>(emptyState());
   const initialized = ref(false);
+  const startupNotice = ref<StartupNotice | null>(null);
   const detecting = ref(false);
   const native = ref(nativeAvailable());
   const models = ref<ModelView[]>([]);
@@ -1303,7 +1305,15 @@ export const useOrbitStore = defineStore("orbit", () => {
       const result = await callWithAccountFreshness(command, request);
       return result;
     } catch (error) {
-      if (options.onError) options.onError(error);
+      if (
+        command === "bootstrap" &&
+        error instanceof OrbitError &&
+        error.code === "startup_upgrade_blocked"
+      ) {
+        startupNotice.value = await call("startup_upgrade", "inspect").catch(
+          () => ({ reason: "invalid" as const, version: null }),
+        );
+      } else if (options.onError) options.onError(error);
       else if (!options.silent) report(error);
       return undefined;
     } finally {
@@ -1731,6 +1741,7 @@ export const useOrbitStore = defineStore("orbit", () => {
   return {
     state,
     initialized,
+    startupNotice,
     detecting,
     native,
     models,

@@ -704,6 +704,9 @@ export type DiagnosticsPreview = {
   contains_images: false;
   uploaded: false;
 };
+export type StartupNotice =
+  | { reason: "required"; version: string }
+  | { reason: "newer" | "invalid" | "unavailable"; version: null };
 export type UpdateView = {
   status:
     | "disabled"
@@ -742,6 +745,10 @@ export interface IpcCommands {
   menubar_control: { args: MenubarRequest; result: null };
   read_usage_summary: { args: UsageQuery; result: UsageSummary };
   list_usage_records: { args: UsageQuery; result: UsagePage };
+  startup_upgrade: {
+    args: "inspect" | "download" | "retry" | "exit";
+    result: StartupNotice;
+  };
   bootstrap: { args: Record<string, never>; result: BootstrapView };
   start_login: { args: Record<string, never>; result: LoginStart };
   cancel_login: { args: { request_id: string }; result: BootstrapView };

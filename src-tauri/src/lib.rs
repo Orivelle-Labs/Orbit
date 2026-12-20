@@ -5,7 +5,6 @@ mod menubar;
 mod menubar_geometry;
 #[cfg(all(target_os = "macos", feature = "native-acceptance"))]
 mod native_acceptance;
-#[cfg(any(windows, test))]
 mod startup;
 use menubar::menubar_control;
 #[cfg(not(any(
@@ -19,6 +18,7 @@ use orbit_core::{
     service::Service,
     store::Store,
     system::SystemPaths,
+    updates::migration,
     vault::{DeniedVault, Vault},
 };
 use std::{path::PathBuf, sync::Arc};
@@ -27,12 +27,18 @@ use tauri::{Emitter, Manager};
 const BUNDLED_HELPER: &[u8] = include_bytes!(env!("ORBIT_BUNDLED_HELPER_FILE"));
 
 fn prepare_native(
+    app: tauri::AppHandle,
     root: PathBuf,
     home: Option<PathBuf>,
     authorized: bool,
 ) -> orbit_core::error::Result<Native> {
     let instance = orbit_core::runtime_lock::RuntimeLock::acquire(&root)
         .inspect_err(|error| eprintln!("Orbit runtime lock setup: {}", error.code))?;
+    if authorized && let Err(blocked) = tauri::async_runtime::block_on(migration::preflight(&root))
+    {
+        app.manage(blocked);
+        return Err(fail("startup_upgrade_blocked"));
+    }
     let executable = std::env::current_exe().map_err(|_| fail("update_recovery_invalid"))?;
     let bundle = executable
         .ancestors()
@@ -51,8 +57,12 @@ fn prepare_native(
         }
     }
     let store = Arc::new(
-        Store::open(&root)
-            .inspect_err(|error| eprintln!("Orbit data store setup: {}", error.code))?,
+        if authorized {
+            Store::open_for_startup(&root)
+        } else {
+            Store::open(&root)
+        }
+        .inspect_err(|error| eprintln!("Orbit data store setup: {}", error.code))?,
     );
     let paths = if authorized {
         SystemPaths::native(
@@ -67,7 +77,7 @@ fn prepare_native(
     orbit_core::updates::windows::cleanup(&root);
     let vault: Arc<dyn Vault> = Arc::new(DeniedVault);
     #[cfg(feature = "system-integration")]
-    let (paths, vault) = if authorized {
+    let (paths, vault, ready) = if authorized {
         let mut paths = paths;
         let hash = env!("ORBIT_BUNDLED_HELPER_SHA256");
         let activation = orbit_core::vault::DeviceVault::activate(&store, BUNDLED_HELPER, hash)?;
@@ -80,11 +90,15 @@ fn prepare_native(
             )?;
         }
         paths.helper_expected_sha256 = activation.helper_hash;
-        (paths, activation.vault)
+        (paths, activation.vault, activation.ready)
     } else {
-        (paths, vault)
+        (paths, vault, false)
     };
     let service = Service::new(store, vault, paths)?;
+    #[cfg(feature = "system-integration")]
+    if authorized {
+        migration::finish(&service.store, ready, env!("ORBIT_BUNDLED_HELPER_SHA256"))?;
+    }
     Ok(Native {
         service,
         downloads: Default::default(),
@@ -217,35 +231,28 @@ pub fn run() {
             } else {
                 None
             };
-            #[cfg(windows)]
-            {
-                app.manage(startup::Startup::default());
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    let result = tauri::async_runtime::spawn_blocking(move || {
-                        prepare_native(root, home, authorized)
-                    })
-                    .await
-                    .map_err(|_| fail("state_unavailable"))
-                    .and_then(|result| result);
-                    let result = match result {
-                        Ok(native) => {
-                            let service = native.service.clone();
-                            handle.manage(native);
-                            observe_native(&handle, service)
-                        }
-                        Err(error) => Err(error),
-                    };
-                    handle.state::<startup::Startup>().finish(result);
-                });
-            }
-            #[cfg(not(windows))]
-            {
-                let native = prepare_native(root, home, authorized)?;
-                let service = native.service.clone();
-                app.manage(native);
-                observe_native(app.handle(), service)?;
-            }
+            // Both platforms may need a bounded network check before native
+            // startup. Keep the UI responsive and the Service inaccessible.
+            app.manage(startup::Startup::default());
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let worker = handle.clone();
+                let result = tauri::async_runtime::spawn_blocking(move || {
+                    prepare_native(worker, root, home, authorized)
+                })
+                .await
+                .map_err(|_| fail("state_unavailable"))
+                .and_then(|result| result);
+                let result = match result {
+                    Ok(native) => {
+                        let service = native.service.clone();
+                        handle.manage(native);
+                        observe_native(&handle, service)
+                    }
+                    Err(error) => Err(error),
+                };
+                handle.state::<startup::Startup>().finish(result);
+            });
             desktop::launch_main(app)?;
             if let Err(error) = desktop::setup(app) {
                 eprintln!("Orbit tray setup failed: {error}");
@@ -255,6 +262,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             menubar_control,
             bootstrap,
+            startup_upgrade,
             refresh_account,
             start_login,
             cancel_login,

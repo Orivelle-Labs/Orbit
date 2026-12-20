@@ -17,6 +17,11 @@ use std::{
 };
 use url::Url;
 
+pub mod migration;
+mod releases;
+#[cfg(test)]
+mod staged_tests;
+
 #[cfg(windows)]
 #[path = "update_windows.rs"]
 pub mod windows;
@@ -281,12 +286,38 @@ pub async fn check(http: &Http, store: &Store) -> Result<UpdateView> {
     let Some(trust) = compiled_trust() else {
         return Ok(disabled());
     };
+    if !migration::completed(store, CURRENT_VERSION)? {
+        return Ok(UpdateView {
+            status: "blocked".into(),
+            current_version: CURRENT_VERSION.into(),
+            version: None,
+            reason: Some("migration_pending".into()),
+        });
+    }
     let channel = UpdateChannel::new(http, trust.endpoint)?;
+    let Some(step) = channel.step(http, version_parts(CURRENT_VERSION)?).await? else {
+        return Ok(UpdateView {
+            status: "up_to_date".into(),
+            current_version: CURRENT_VERSION.into(),
+            version: None,
+            reason: None,
+        });
+    };
+    check_step(http, store, &channel, &step, trust.public_key).await
+}
+
+async fn check_step(
+    http: &Http,
+    store: &Store,
+    channel: &UpdateChannel,
+    step: &releases::Step,
+    public_key: &str,
+) -> Result<UpdateView> {
     let response = channel
         .get(
             http,
-            &channel.manifest,
-            None,
+            &step.manifest,
+            Some(&step.version),
             "application/json",
             ResponseLimits {
                 bytes: 64 * 1024,
@@ -295,14 +326,6 @@ pub async fn check(http: &Http, store: &Store) -> Result<UpdateView> {
             None,
         )
         .await?;
-    if response.status == 204 {
-        return Ok(UpdateView {
-            status: "up_to_date".into(),
-            current_version: CURRENT_VERSION.into(),
-            version: None,
-            reason: None,
-        });
-    }
     if response.status != 200 {
         return Err(fail("update_channel_unavailable"));
     }
@@ -311,13 +334,8 @@ pub async fn check(http: &Http, store: &Store) -> Result<UpdateView> {
     let version = manifest["version"]
         .as_str()
         .ok_or_else(|| fail("invalid_update_manifest"))?;
-    if version_parts(version)? <= version_parts(CURRENT_VERSION)? {
-        return Ok(UpdateView {
-            status: "up_to_date".into(),
-            current_version: CURRENT_VERSION.into(),
-            version: None,
-            reason: None,
-        });
+    if version != step.version || version_parts(version)? <= version_parts(CURRENT_VERSION)? {
+        return Err(fail("update_target_mismatch"));
     }
     let target = target()?;
     let platform = &manifest["platforms"][target];
@@ -340,7 +358,27 @@ pub async fn check(http: &Http, store: &Store) -> Result<UpdateView> {
         hash: None,
         verified: false,
     };
-    cache_candidate(store, candidate, trust.public_key)
+    let mut view = cache_candidate(store, candidate, public_key)?;
+    view.reason = step.intermediate.then(|| "intermediate".into());
+    Ok(view)
+}
+
+// Re-resolve before each transfer and installation. A cached, signed artifact
+// may be authentic but no longer the permitted next step.
+async fn authorize_step(
+    channel: &UpdateChannel,
+    http: &Http,
+    store: &Store,
+    version: &str,
+) -> Result<releases::Step> {
+    if !migration::completed(store, CURRENT_VERSION)? {
+        return Err(fail("update_migration_pending"));
+    }
+    channel
+        .step(http, version_parts(CURRENT_VERSION)?)
+        .await?
+        .filter(|step| step.version == version)
+        .ok_or_else(|| fail("update_path_changed"))
 }
 
 fn cache_candidate(store: &Store, candidate: Candidate, public_key: &str) -> Result<UpdateView> {
@@ -422,6 +460,7 @@ pub async fn download(
         return Err(fail("update_target_mismatch"));
     }
     let channel = UpdateChannel::new(http, trust.endpoint)?;
+    let step = authorize_step(&channel, http, store, version).await?;
     let url = channel.artifact_url(http, &candidate.url, version)?;
     let downloaded = |downloaded_bytes, total_bytes| {
         progress(UpdateProgress {
@@ -470,16 +509,23 @@ pub async fn download(
         status: "verified".into(),
         current_version: CURRENT_VERSION.into(),
         version: Some(version.into()),
-        reason: None,
+        reason: step.intermediate.then(|| "intermediate".into()),
     })
 }
-pub fn verified_local_candidate(store: &Store, version: &str) -> Result<VerifiedArtifact> {
+pub async fn verified_local_candidate(
+    http: &Http,
+    store: &Store,
+    version: &str,
+) -> Result<VerifiedArtifact> {
     let Some(trust) = compiled_trust() else {
         return Err(fail("update_disabled"));
     };
     let candidate = store
         .get::<Candidate>("update-candidate", version)?
         .ok_or_else(|| fail("update_not_available"))?;
+    let channel = UpdateChannel::new(http, trust.endpoint)?;
+    authorize_step(&channel, http, store, version).await?;
+    channel.artifact_url(http, &candidate.url, version)?;
     read_verified_candidate(store, candidate, trust.public_key, version, target()?)
 }
 fn read_verified_candidate(

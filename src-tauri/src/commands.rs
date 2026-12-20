@@ -12,9 +12,7 @@ use orbit_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
-#[cfg(windows)]
-use tauri::Manager;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -287,16 +285,50 @@ pub struct Copied {
 pub struct Deleted {
     deleted: u32,
 }
-#[cfg(not(windows))]
-#[tauri::command]
-pub async fn bootstrap(native: State<'_, Native>, request: Empty) -> Result<BootstrapView> {
-    let _ = request;
-    let service = native.service.clone();
-    tauri::async_runtime::spawn_blocking(move || service.bootstrap())
-        .await
-        .map_err(|_| fail("state_unavailable"))?
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupAction {
+    Inspect,
+    Download,
+    Retry,
+    Exit,
 }
-#[cfg(windows)]
+
+#[derive(Serialize)]
+pub struct StartupNotice {
+    reason: &'static str,
+    version: Option<String>,
+}
+
+// Only the main window can invoke this, and only while startup is blocked.
+// The webview never supplies the release URL, version or executable path.
+#[tauri::command]
+pub async fn startup_upgrade(
+    app: AppHandle,
+    blocked: State<'_, updates::migration::Blocked>,
+    request: StartupAction,
+) -> Result<StartupNotice> {
+    use updates::migration::Blocked;
+    let (reason, version) = match blocked.inner() {
+        Blocked::Required { version, .. } => ("required", Some(version.clone())),
+        Blocked::Newer => ("newer", None),
+        Blocked::Invalid => ("invalid", None),
+        Blocked::Unavailable => ("unavailable", None),
+    };
+    match (request, blocked.inner()) {
+        (StartupAction::Inspect, _) => {}
+        (StartupAction::Download, Blocked::Required { url, .. }) => {
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|_| fail("browser_open_failed"))?;
+        }
+        (StartupAction::Retry, Blocked::Unavailable) => app.restart(),
+        (StartupAction::Exit, _) => app.exit(0),
+        _ => return Err(fail("invalid_request")),
+    }
+    Ok(StartupNotice { reason, version })
+}
+
 #[tauri::command]
 pub async fn bootstrap(
     app: AppHandle,
@@ -813,7 +845,12 @@ pub async fn install_update(
     let _installation =
         orbit_core::update_installation::begin(&native.service, std::time::Duration::from_secs(15))
             .await?;
-    let artifact = updates::verified_local_candidate(&native.service.store, &request.version)?;
+    let artifact = updates::verified_local_candidate(
+        &native.service.http,
+        &native.service.store,
+        &request.version,
+    )
+    .await?;
     install_verified_candidate(&app, &native.service, artifact).await
 }
 async fn install_verified_candidate(

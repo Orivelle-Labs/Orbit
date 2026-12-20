@@ -145,6 +145,9 @@ pub struct PreparedUpdate {
     journal: Journal,
 }
 trait Installer {
+    fn verify_replacement(&self, current: &Path, version: &str) -> Result<()> {
+        updates::validate_macos_bundle(current, version)
+    }
     fn swap(&self, current: &Path, staged: &Path) -> Result<()>;
 }
 struct NativeInstaller;
@@ -418,6 +421,10 @@ fn load(root: &Path) -> Result<Option<Journal>> {
     }
     Ok(Some(journal))
 }
+pub(crate) fn rollback_pending(root: &Path) -> Result<bool> {
+    Ok(load(root)?.is_some_and(|j| matches!(j.phase, Phase::Validating | Phase::RollingBack)))
+}
+
 /// Helpers and ordinary Store::open reject even a malformed pending marker.
 pub fn ensure_ready(root: &Path) -> Result<()> {
     if load(root)?.is_some_and(|j| !j.phase.terminal() || j.retiring) {
@@ -861,7 +868,7 @@ impl PreparedUpdate {
     }
 }
 
-fn validate_working(layout: &Layout) -> Result<PathBuf> {
+fn validate_working(layout: &Layout, target: Option<&str>) -> Result<PathBuf> {
     let work = layout.file("validation");
     private_directory(&work)?;
     let source = layout.file("before.sqlite3");
@@ -874,6 +881,11 @@ fn validate_working(layout: &Layout) -> Result<PathBuf> {
     // Full metadata enumeration is bounded and deserialized without executing any
     // account, network, vault, helper deployment or configuration recovery code.
     crate::service::Service::validate_upgrade_store(&store)?;
+    // Publish the pending marker together with the validated database, so
+    // even a crash before ordinary Store startup can retry this target offline.
+    if let Some(target) = target {
+        updates::migration::begin(&store, target)?;
+    }
     let output = layout.file("validated.sqlite3");
     store.consistent_backup(&output)?;
     drop(store);
@@ -1178,7 +1190,7 @@ pub fn boot_for_activation(
         running_version,
         &NativeInstaller,
         &NoFaults,
-        &validate_working,
+        &|layout| validate_working(layout, native.then_some(running_version)),
         native,
     )
 }
@@ -1228,14 +1240,32 @@ fn boot_transaction(
         } else {
             &journal.old_tree
         };
-        if tree_digest(&layout.current)? != *expected {
-            return Err(fail("update_recovery_conflict"));
-        }
         let expected_version = if upgraded {
             &journal.to_version
         } else {
             &journal.from_version
         };
+        let actual = tree_digest(&layout.current)?;
+        if actual != *expected {
+            // A manually installed, newer signed bundle may replace the app
+            // after a completed transaction. The data gate has already run.
+            // Never accept changed bytes for the same version, or discard
+            // working material while rollback/activation is still possible.
+            if !native
+                || journal.awaiting_activation()
+                || version(running_version)? <= version(expected_version)?
+            {
+                return Err(fail("update_recovery_conflict"));
+            }
+            installer.verify_replacement(&layout.current, running_version)?;
+            let _helper = if journal.retiring {
+                None
+            } else {
+                Some(updates::exclusive_helper_lock(root)?)
+            };
+            retire_checked(root, &layout.current, fault, Some(&actual))?;
+            return Ok(BootDisposition::Ready);
+        }
         if running_version != expected_version {
             return Ok(BootDisposition::RestartRequired);
         }
@@ -1469,6 +1499,14 @@ fn known_operation_material(records: &BTreeMap<String, Value>) -> bool {
     })
 }
 fn retire_completed(root: &Path, current: &Path, fault: &dyn Faults) -> Result<()> {
+    retire_checked(root, current, fault, None)
+}
+fn retire_checked(
+    root: &Path,
+    current: &Path,
+    fault: &dyn Faults,
+    replacement: Option<&str>,
+) -> Result<()> {
     let Some(mut journal) = load(root)? else {
         return Ok(());
     };
@@ -1481,7 +1519,7 @@ fn retire_completed(root: &Path, current: &Path, fault: &dyn Faults) -> Result<(
     } else {
         &journal.old_tree
     };
-    if tree_digest(current)? != *expected
+    if tree_digest(current)? != replacement.unwrap_or(expected)
         || sha256(layout.current.to_string_lossy().as_bytes()) != journal.registration.app_hash
     {
         return Err(fail("update_recovery_conflict"));
@@ -1568,6 +1606,16 @@ mod tests {
         }
     }
     impl Installer for FakeInstaller {
+        fn verify_replacement(&self, current: &Path, version: &str) -> Result<()> {
+            if version == "0.3.0"
+                && fs::read(current.join("Contents/MacOS/fixture")).unwrap()
+                    == b"signed replacement"
+            {
+                Ok(())
+            } else {
+                Err(fail("update_codesign_invalid"))
+            }
+        }
         fn swap(&self, current: &Path, staged: &Path) -> Result<()> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let temporary = current.parent().unwrap().join("fake-swap-only.app");
@@ -1660,14 +1708,9 @@ mod tests {
         swap: &FakeInstaller,
         fault: &dyn Faults,
     ) -> Result<BootDisposition> {
-        boot_with(
-            &f.root,
-            Some(&f.app),
-            running,
-            swap,
-            fault,
-            &validate_working,
-        )
+        boot_with(&f.root, Some(&f.app), running, swap, fault, &|layout| {
+            validate_working(layout, None)
+        })
     }
     fn assert_sanitized(f: &Fixture) {
         let store = Store::open(&f.root).unwrap();
@@ -1748,13 +1791,22 @@ mod tests {
                 "0.2.0",
                 &swap,
                 &NoFaults,
-                &validate_working,
+                &|layout| validate_working(layout, Some("0.2.0")),
                 true,
             )
         };
         assert_eq!(launch().unwrap(), BootDisposition::Ready);
         assert!(load(&f.root).unwrap().unwrap().awaiting_activation());
         let store = Store::open(&f.root).unwrap();
+        assert_eq!(
+            store.meta("migration_status").unwrap().as_deref(),
+            Some("pending")
+        );
+        assert_eq!(
+            store.meta("migration_target_version").unwrap().as_deref(),
+            Some("0.2.0")
+        );
+        assert!(store.meta("last_completed_version").unwrap().is_none());
         let helper = Store::open_readonly(&f.root).unwrap();
         assert!(
             helper
@@ -1791,6 +1843,44 @@ mod tests {
         assert_eq!(load(&f.root).unwrap().unwrap().phase, Phase::Committed);
         assert_eq!(launch().unwrap(), BootDisposition::Ready);
     }
+    #[test]
+    fn manual_upgrade_after_a_completed_update_requires_a_verified_newer_bundle() {
+        let (f, store) = fixture();
+        let update = prepared(&f, &store);
+        drop(store);
+        let installer = FakeInstaller::new();
+        update.swap_with(&installer, &NoFaults).unwrap();
+        assert_eq!(
+            run(&f, "0.2.0", &installer, &NoFaults).unwrap(),
+            BootDisposition::Ready
+        );
+        let file = f.app.join("Contents/MacOS/fixture");
+        let before = content_hash(&f.root.join(FAMILY[0])).unwrap();
+        let launch = |running| {
+            boot_transaction(
+                &f.root,
+                Some(&f.app),
+                running,
+                &installer,
+                &NoFaults,
+                &|layout| validate_working(layout, None),
+                true,
+            )
+        };
+        fs::write(&file, "untrusted").unwrap();
+        assert_eq!(launch("0.3.0").unwrap_err().code, "update_codesign_invalid");
+        assert!(load(&f.root).unwrap().is_some());
+        fs::write(&file, "signed replacement").unwrap();
+        assert_eq!(
+            launch("0.2.0").unwrap_err().code,
+            "update_recovery_conflict"
+        );
+        assert_eq!(launch("0.3.0").unwrap(), BootDisposition::Ready);
+        assert!(load(&f.root).unwrap().is_none());
+        assert_eq!(content_hash(&f.root.join(FAMILY[0])).unwrap(), before);
+        assert_eq!(fs::read(file).unwrap(), b"signed replacement");
+    }
+
     #[test]
     fn prepared_before_swap_aborts_and_after_swap_boot_observes_without_blind_reswap() {
         for swapped in [false, true] {
