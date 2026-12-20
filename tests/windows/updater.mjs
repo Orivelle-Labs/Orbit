@@ -14,7 +14,7 @@ import { createServer } from "node:https";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { chromium, expect } from "@playwright/test";
-import { releaseNames, updateEndpoint } from "../../scripts/github-release.mjs";
+import { releaseNames } from "../../scripts/github-release.mjs";
 import { createUpdaterProxy } from "./updater-proxy.mjs";
 
 assert.equal(process.platform, "win32");
@@ -39,7 +39,10 @@ const invalidSignature = (
 const wrongVersionSignature = (
   await readFile(path.join(directory, "wrong-version-setup.exe.sig"), "utf8")
 ).trim();
-const manifestUrl = new URL(updateEndpoint(build.repository));
+const releasesPath = `/repos/${build.repository}/releases?per_page=100&page=1`;
+const manifestUrl = new URL(
+  `https://github.com/${build.repository}/releases/download/v0.3.0/latest.json`,
+);
 const artifactUrl = `https://github.com/${build.repository}/releases/download/v0.3.0/${releaseNames("0.3.0").windows}`;
 let mode = "valid";
 const requests = [];
@@ -58,7 +61,24 @@ const server = createServer(
   },
   (request, response) => {
     requests.push({ path: request.url, mode });
-    if (request.url === manifestUrl.pathname) {
+    if (
+      request.headers.host === "api.github.com" &&
+      request.url === releasesPath
+    ) {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify(
+          ["v0.4.0", "v0.2.0", "v0.3.0"].map((tag_name) => ({
+            tag_name,
+            draft: false,
+            prerelease: tag_name === "v0.4.0",
+          })),
+        ),
+      );
+    } else if (
+      request.headers.host === "github.com" &&
+      request.url === manifestUrl.pathname
+    ) {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(
         JSON.stringify({
@@ -422,14 +442,14 @@ try {
   await expect(page.locator(".settings-current-version strong")).toHaveText(
     "0.3.0",
   );
-  const manifestsBeforeRestartCheck = requests.filter(
-    (request) => request.path === manifestUrl.pathname,
+  const queriesBeforeRestartCheck = requests.filter(
+    (request) => request.path === releasesPath,
   ).length;
   const restartedUpdate = await invoke("check_update");
   receipt.restarted_update = restartedUpdate;
   assert.equal(
-    requests.filter((request) => request.path === manifestUrl.pathname).length,
-    manifestsBeforeRestartCheck + 1,
+    requests.filter((request) => request.path === releasesPath).length,
+    queriesBeforeRestartCheck + 1,
     "The restarted updater must still use the controlled HTTPS peer.",
   );
   assert.equal(restartedUpdate.current_version, "0.3.0");
@@ -449,6 +469,19 @@ try {
     readOnly: true,
   });
   try {
+    const receipt = Object.fromEntries(
+      updatedDatabase
+        .prepare(
+          "SELECT key, value FROM meta WHERE key IN ('last_completed_version','migration_status','data_version')",
+        )
+        .all()
+        .map((row) => [row.key, row.value]),
+    );
+    assert.deepEqual(receipt, {
+      last_completed_version: "0.3.0",
+      data_version: "0.3",
+      migration_status: "completed",
+    });
     for (const id of previewIds) {
       const saved = updatedDatabase
         .prepare("SELECT payload FROM records WHERE kind='journal' AND id=?")

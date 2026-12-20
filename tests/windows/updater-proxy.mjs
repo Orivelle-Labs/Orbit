@@ -5,14 +5,18 @@ import { connect } from "node:net";
 // Each test process can reach only its own loopback TLS fixture. The installed
 // app uses encrypted DNS, so a hosts entry alone cannot route native traffic.
 export function createUpdaterProxy(port, listenPort = 0) {
-  return createFixtureProxy("github.com:443", port, listenPort);
+  return createFixtureProxy(
+    ["github.com:443", "api.github.com:443"],
+    port,
+    listenPort,
+  );
 }
 
 export function createPanelProxy(port) {
-  return createFixtureProxy("orivelle.powerbyte.io:443", port, 0);
+  return createFixtureProxy(["orivelle.powerbyte.io:443"], port, 0);
 }
 
-async function createFixtureProxy(authority, port, listenPort) {
+async function createFixtureProxy(authorities, port, listenPort) {
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error("A loopback TLS peer port is required.");
   if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535)
@@ -29,7 +33,7 @@ async function createFixtureProxy(authority, port, listenPort) {
   });
   server.on("connection", track);
   server.on("connect", (request, client, head) => {
-    const allowed = request.url === authority;
+    const allowed = authorities.includes(request.url);
     tunnels.push({ authority: request.url, allowed });
     if (!allowed) {
       client.end(

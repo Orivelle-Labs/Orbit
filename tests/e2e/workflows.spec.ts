@@ -561,6 +561,54 @@ test("deleting one local image never deletes other results of the same task", as
   expect(await calls(page, "create_image_task")).toBe(0);
 });
 
+test("a skipped update exposes only the required version and safe native actions", async ({
+  page,
+}) => {
+  await fixture(page, {
+    startupNotice: { reason: "required", version: "1.1.15" },
+  });
+  await page.goto("/#/settings");
+  await expect(
+    page.getByRole("heading", { name: "需要先更新历史版本" }),
+  ).toBeVisible();
+  await expect(page.getByText(/请先安装 Orbit 1\.1\.15/)).toBeVisible();
+  await expect(page.getByText("本次启动未修改您的本地数据。")).toBeVisible();
+  await expect(page.locator(".app-shell")).toHaveCount(0);
+  expect(await calls(page, "image_storage_usage")).toBe(0);
+  expect(await calls(page, "check_update")).toBe(0);
+  for (const [label, action] of [
+    ["下载所需版本", "download"],
+    ["退出应用", "exit"],
+  ]) {
+    await page.getByRole("button", { name: label }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __ORBIT_TEST__: FixtureControl })
+              .__ORBIT_TEST__.lastRequests.startup_upgrade,
+        ),
+      )
+      .toBe(action);
+  }
+});
+
+test("offline upgrade preflight offers retry without inventing a version", async ({
+  page,
+}) => {
+  await fixture(page, {
+    startupNotice: { reason: "unavailable", version: null },
+  });
+  await page.goto("/#/settings");
+  await expect(page.getByText(/无法从 GitHub 确认所需版本/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "下载所需版本" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "重新检查" }).click();
+  await expect.poll(() => calls(page, "startup_upgrade")).toBe(2);
+  expect(await calls(page, "download_update")).toBe(0);
+});
+
 test("update download shows progress, cancels, retries and asks before restarting", async ({
   page,
 }) => {
@@ -571,6 +619,7 @@ test("update download shows progress, cancels, retries and asks before restartin
   expect(await calls(page, "check_update")).toBe(0);
   await page.getByRole("button", { name: "检查更新", exact: true }).click();
   await expect(page.locator(".toast")).toHaveText("发现新版本 · 0.2.0");
+  await expect(page.getByText(/需要分阶段升级/)).toBeVisible();
   const download = page.getByRole("button", {
     name: "下载并更新",
     exact: true,

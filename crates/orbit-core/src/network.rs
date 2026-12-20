@@ -560,6 +560,26 @@ impl Http {
     ) -> Result<RemoteResponse> {
         const MAX_REDIRECTS: usize = 3;
         self.validate_url(url.as_str())?;
+        #[cfg(test)]
+        {
+            let fixture = self.fixture.lock().unwrap().clone();
+            if let Some(handler) = fixture {
+                if self.local_acceptance_origin.is_some() {
+                    return Err(fail("local_tls_scripted_transport_forbidden"));
+                }
+                let response = handler(FixtureRequest {
+                    method: Method::GET,
+                    url: url.to_string(),
+                    body: vec![],
+                    headers: vec![("Accept".into(), accept.into())],
+                })
+                .await?;
+                if response.bytes.len() as u64 > limit {
+                    return Err(fail("response_too_large"));
+                }
+                return Ok(response);
+            }
+        }
         let deadline = tokio::time::Instant::now() + timeout;
         for redirects in 0..=MAX_REDIRECTS {
             let remaining = deadline

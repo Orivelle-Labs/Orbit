@@ -411,6 +411,26 @@ const zh = {
   "nav.settings": "设置",
   "nav.label": "主要导航",
   "app.subtitle": "连接你的 AI 工作流",
+  "upgrade.checking": "正在检查本地数据的升级状态…",
+  "upgrade.title": "需要先更新历史版本",
+  "upgrade.blocked": "暂时无法启动 Orbit",
+  "upgrade.required":
+    "请先安装 Orbit {version}，成功启动一次后，再按照应用内提示继续更新。",
+  "upgrade.unavailable":
+    "无法从 GitHub 确认所需版本。请检查网络连接，稍后重试。",
+  "upgrade.newer": "本地数据来自更高版本。请安装此前使用的版本或更新的正式版。",
+  "upgrade.invalid":
+    "无法确认本地数据的升级状态。请保留数据目录并联系支持人员。",
+  "upgrade.unchanged": "本次启动未修改您的本地数据。",
+  "upgrade.download": "下载所需版本",
+  "upgrade.retry": "重新检查",
+  "upgrade.exit": "退出应用",
+  "upgrade.failed": "操作未完成，请重试。",
+  "settings.migrationPending":
+    "数据或凭据迁移尚未完成。请重启 Orbit 并完成授权后再更新。",
+  "settings.intermediateUpdate":
+    "需要分阶段升级。安装此版本并成功启动后，请继续检查更新。",
+  "settings.updatePathChanged": "无法确认下一版本，请重新检查更新。",
   "app.refreshHint": "更新账户余额、节点、模型目录和本地状态",
   "app.minimize": "最小化",
   "app.maximize": "最大化",
@@ -1396,6 +1416,28 @@ const en: Record<keyof typeof zh, string> = {
   "nav.settings": "Settings",
   "nav.label": "Main navigation",
   "app.subtitle": "Connect your AI workflow",
+  "upgrade.checking": "Checking the upgrade status of your local data…",
+  "upgrade.title": "An earlier update is required",
+  "upgrade.blocked": "Orbit could not start",
+  "upgrade.required":
+    "Install Orbit {version} and launch it successfully once. Then follow the in-app prompts to continue updating.",
+  "upgrade.unavailable":
+    "Orbit could not confirm the required version on GitHub. Check your connection and try again later.",
+  "upgrade.newer":
+    "Your data was saved by a newer version. Install that version or a later stable release.",
+  "upgrade.invalid":
+    "Orbit could not verify the upgrade status. Keep your data folder intact and contact support.",
+  "upgrade.unchanged": "This launch did not change your local data.",
+  "upgrade.download": "Download required version",
+  "upgrade.retry": "Check again",
+  "upgrade.exit": "Quit Orbit",
+  "upgrade.failed": "Could not complete the action. Try again.",
+  "settings.migrationPending":
+    "Data or credential migration is pending. Restart Orbit and grant access before you update.",
+  "settings.intermediateUpdate":
+    "This update is part of a sequence. After installing and launching it, check for updates again.",
+  "settings.updatePathChanged":
+    "Orbit could not confirm the next version. Check for updates again.",
   "app.refreshHint":
     "Update the account, nodes, model catalog, and local status",
   "app.minimize": "Minimize",

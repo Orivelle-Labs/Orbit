@@ -61,7 +61,12 @@ const updateMessage = computed(() => {
     return `${t("settings.updateVerified")} · ${update.value.version}`;
   if (update.value?.status === "downloading")
     return t("settings.downloadingUpdate");
-  if (update.value?.status === "blocked") return t("settings.updateBlocked");
+  if (update.value?.status === "blocked")
+    return t(
+      update.value.reason === "migration_pending"
+        ? "settings.migrationPending"
+        : "settings.updateBlocked",
+    );
   if (update.value?.status === "failed") return t("settings.updateFailed");
   return t("settings.notChecked");
 });
@@ -285,6 +290,12 @@ async function downloadUpdate() {
         aria-live="polite"
       >
         {{ updateMessage }}
+      </p>
+      <p
+        v-if="update?.reason === 'intermediate' && !store.updateCheckFailed"
+        class="field-hint"
+      >
+        {{ t("settings.intermediateUpdate") }}
       </p>
       <div v-if="store.updateOperation === 'download'" class="update-progress">
         <div class="update-progress-details">

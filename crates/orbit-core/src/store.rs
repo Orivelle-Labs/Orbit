@@ -115,13 +115,18 @@ fn windows_private_acl(path: &Path, directory: bool) -> Result<()> {
 impl Store {
     pub fn open(root: &Path) -> Result<Self> {
         crate::update_recovery::ensure_ready(root)?;
-        Self::open_inner(root, true)
+        Self::open_inner(root, true, None)
+    }
+    /// Native GUI only, after the read-only upgrade preflight.
+    pub fn open_for_startup(root: &Path) -> Result<Self> {
+        crate::update_recovery::ensure_ready(root)?;
+        Self::open_inner(root, true, Some(crate::updates::CURRENT_VERSION))
     }
     pub(crate) fn open_for_update_validation(root: &Path) -> Result<Self> {
         crate::update_recovery::ensure_ready(root)?;
-        Self::open_inner(root, false)
+        Self::open_inner(root, false, None)
     }
-    fn open_inner(root: &Path, recover_tasks: bool) -> Result<Self> {
+    fn open_inner(root: &Path, recover_tasks: bool, startup: Option<&str>) -> Result<Self> {
         private_directory(root)?;
         for name in [
             "images",
@@ -146,6 +151,11 @@ impl Store {
         if version == 0 {
             let tx = db.transaction().map_err(|_| fail("database_unavailable"))?;
             tx.execute_batch("CREATE TABLE records(kind TEXT NOT NULL,id TEXT NOT NULL,scope TEXT NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload)),PRIMARY KEY(kind,id)) STRICT; CREATE INDEX records_scope ON records(kind,scope); CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT; PRAGMA user_version=1;").map_err(|_| fail("database_migration_failed"))?;
+            if let Some(target) = startup {
+                // A first launch interrupted before activation is retryable,
+                // never indistinguishable from a legacy database.
+                tx.execute("INSERT INTO meta(key,value) VALUES('migration_status','pending'),('migration_target_version',?1)",[target]).map_err(|_| fail("database_migration_failed"))?;
+            }
             tx.commit().map_err(|_| fail("database_migration_failed"))?;
         }
         image_inputs::initialize(&db)?;
@@ -171,6 +181,9 @@ impl Store {
                 [],
             )
             .map_err(|_| fail("database_unavailable"))?;
+        if let Some(target) = startup {
+            crate::updates::migration::begin(&store, target)?;
+        }
         // Never replay a network task after a crash or process exit.
         for id in if recover_tasks {
             store.pending_task_ids(true)?

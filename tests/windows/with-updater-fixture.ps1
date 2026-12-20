@@ -28,7 +28,7 @@ try {
     New-ItemProperty -Path $policy -Name $app -PropertyType String -Value '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222' | Out-Null
     $policyAdded = $true
     $root = New-SelfSignedCertificate -Type Custom -Subject 'CN=Orbit updater acceptance root' -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -KeyUsage CertSign,CRLSign -TextExtension '2.5.29.19={critical}{text}ca=1&pathlength=0' -NotAfter (Get-Date).AddHours(2) -CertStoreLocation Cert:\LocalMachine\My
-    $server = New-SelfSignedCertificate -Type SSLServerAuthentication -DnsName github.com -Signer $root -KeyExportPolicy Exportable -NotAfter (Get-Date).AddHours(1) -CertStoreLocation Cert:\LocalMachine\My
+    $server = New-SelfSignedCertificate -Type SSLServerAuthentication -DnsName github.com,api.github.com -Signer $root -KeyExportPolicy Exportable -NotAfter (Get-Date).AddHours(1) -CertStoreLocation Cert:\LocalMachine\My
     $certificate = Join-Path $directory 'root.cer'
     Export-Certificate -Cert $root -FilePath $certificate | Out-Null
     Import-Certificate -FilePath $certificate -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
