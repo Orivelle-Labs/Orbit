@@ -49,3 +49,5 @@
 [使用指南](docs/user-guide/usage.md) · [项目文档](docs/README.md) · [许可证](LICENSE) · [版权声明](NOTICE)
 
 Orbit 采用 Apache-2.0 许可证。
+
+Copyright 2026 Powerbyte
