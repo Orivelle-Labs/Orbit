@@ -13,6 +13,7 @@ on:
       - "rust-toolchain.toml"
       - "package*.json"
       - "crates/orbit-core/src/update*.rs"
+      - "crates/orbit-core/src/updates/*.rs"
       - "scripts/candidate-evidence.mjs"
       - "scripts/github-release.mjs"
       - "scripts/native-registries.mjs"
