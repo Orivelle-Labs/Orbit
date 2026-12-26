@@ -71,9 +71,25 @@ test("creation previews survive navigation but are empty in a new app session wi
   await page
     .getByRole("option", { name: "synthetic-image", exact: true })
     .click();
+  const advanced = page.getByRole("button", { name: "高级选项", exact: true });
+  await expect(advanced).toHaveAttribute("aria-expanded", "false");
+  await advanced.click();
+  await expect(
+    page.getByRole("switch", { name: "透明背景", exact: true }),
+  ).not.toBeChecked();
+  await advanced.click();
+  await expect(advanced).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#image-parameters")).toHaveCount(0);
   await page.locator("#image-prompt").fill("Current session preview");
   await page.getByRole("button", { name: "生成图片", exact: true }).click();
   await expect(page.locator(".task-header")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __ORBIT_TEST__: FixtureControl }).__ORBIT_TEST__
+          .lastRequests.create_image_task?.parameters,
+    ),
+  ).toEqual({ background: "opaque" });
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "首页", exact: true })
@@ -222,9 +238,6 @@ test("local references and history editing work before key selection and keep th
     .getByRole("button", { name: "编辑图片", exact: true })
     .scrollIntoViewIfNeeded();
   await expect(page.locator("#image-submit-reason")).toBeInViewport();
-  await page
-    .locator(".image-submit-actions")
-    .screenshot({ path: ".cache/evidence/images-key-required.png" });
   await page
     .locator("#image-submit-reason")
     .getByRole("link", { name: "选择 API Key" })

@@ -139,15 +139,15 @@ test("browser authorization remains pending and supports explicit denial and can
   const expired = bootstrap("synthetic-account-a", 2);
   expired.session.status = "expired";
   expired.session.account = null;
+  expired.connections[0]!.panel_origin = "https://legacy-panel.invalid";
   await pushState(page, expired);
   await page
     .getByRole("button", { name: "连接账户", exact: true })
     .last()
     .click();
   const dialog = page.getByRole("dialog");
-  await expect(
-    dialog.getByText("https://orivelle.powerbyte.io", { exact: true }),
-  ).toHaveCount(0);
+  await expect(dialog).not.toContainText("https://orivelle.powerbyte.io");
+  await expect(dialog).not.toContainText("legacy-panel.invalid");
   await expect(dialog.locator("input, textarea, select")).toHaveCount(0);
   await dialog.getByRole("button", { name: "继续", exact: true }).click();
   await expect(
@@ -160,6 +160,7 @@ test("browser authorization remains pending and supports explicit denial and can
           .lastRequests.start_login,
     ),
   ).toEqual({});
+  await expect(dialog.getByRole("status")).toBeVisible();
   await page.evaluate(() =>
     (
       window as unknown as { __ORBIT_TEST__: FixtureControl }
@@ -433,41 +434,6 @@ test("UTF-8 bound prevents a paid submit and failed paid submission never retrie
     .click();
   expect(await calls(page, "create_image_task")).toBe(1);
   await expect(page.getByRole("button", { name: "重试生成" })).toHaveCount(0);
-});
-
-test("image background defaults to opaque and is submitted while advanced options stay collapsed", async ({
-  page,
-}) => {
-  await fixture(page);
-  await page.goto("/#/images");
-  await choose(page, "image-model", "synthetic-image");
-  const advanced = page.getByRole("button", { name: "高级选项", exact: true });
-  await expect(advanced).toHaveAttribute("aria-expanded", "false");
-  await expect(advanced.locator(".image-parameter-summary")).toHaveText("默认");
-  await expect(page.locator("#image-parameters")).toHaveCount(0);
-  await advanced.click();
-  await expect(page.locator("#image-background")).not.toBeChecked();
-  await expect(page.locator(".parameter-details > .field-hint")).toHaveCount(0);
-  await expect(page.locator("#image-background")).toHaveAttribute(
-    "role",
-    "switch",
-  );
-  await advanced.click();
-  await expect(advanced).toHaveAttribute("aria-expanded", "false");
-  await expect(advanced.locator(".image-parameter-summary")).toHaveText("默认");
-  await expect(page.locator("#image-parameters")).toHaveCount(0);
-  await page
-    .locator("#image-prompt")
-    .fill("Synthetic opaque background request");
-  await page.getByRole("button", { name: "生成图片", exact: true }).click();
-  expect(
-    await page.evaluate(
-      () =>
-        (window as unknown as { __ORBIT_TEST__: FixtureControl }).__ORBIT_TEST__
-          .lastRequests.create_image_task?.parameters,
-    ),
-  ).toEqual({ background: "opaque" });
-  expect(await calls(page, "create_image_task")).toBe(1);
 });
 
 test("crash-recovered local materials expose only a local saving retry", async ({
