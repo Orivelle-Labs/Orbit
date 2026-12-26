@@ -8,6 +8,7 @@ import type {
   ImageInput,
   ImageInputsEvent,
   ModelView,
+  StartupNotice,
   UpdateProgress,
   UpdateView,
 } from "../../src/shared/contracts";
@@ -43,6 +44,7 @@ export async function fixture(
     claudeImport?: boolean;
     restoreMode?: "blocked" | "recoverable";
     updateAvailable?: boolean;
+    startupNotice?: StartupNotice;
     usageRecords?: ReturnType<typeof usagePage>;
     apiKeys?: ApiKeyPage;
   } = {},
@@ -62,6 +64,7 @@ export async function fixture(
       claudeImport,
       restoreMode,
       updateAvailable,
+      startupNotice,
       codexCatalog,
       codexConfigurationTarget,
       codexRuntime,
@@ -119,7 +122,7 @@ export async function fixture(
               status: "verified",
               current_version: "0.1.0",
               version: download.version,
-              reason: null,
+              reason: "intermediate",
             });
           download = null;
         },
@@ -194,7 +197,11 @@ export async function fixture(
           control.counts[command] = (control.counts[command] ?? 0) + 1;
           const request = (args.request ?? {}) as Record<string, unknown>;
           control.lastRequests[command] = structuredClone(request);
-          if (command === "bootstrap") return structuredClone(current);
+          if (command === "bootstrap") {
+            if (startupNotice) throw { code: "startup_upgrade_blocked" };
+            return structuredClone(current);
+          }
+          if (command === "startup_upgrade") return startupNotice;
           if (command === "list_api_keys") {
             const items = keyPage.items.filter(
               (key) =>
@@ -284,7 +291,7 @@ export async function fixture(
                 : "disabled",
               current_version: "0.1.0",
               version: updateAvailable ? "0.2.0" : null,
-              reason: null,
+              reason: updateAvailable ? "intermediate" : null,
             };
           }
           if (command === "download_update") {
@@ -684,6 +691,7 @@ export async function fixture(
       claudeImport: options.claudeImport ?? false,
       restoreMode: options.restoreMode ?? "blocked",
       updateAvailable: options.updateAvailable ?? false,
+      startupNotice: options.startupNotice,
       codexCatalog: syntheticCodexCatalog(),
       codexConfigurationTarget: syntheticCodexConfigurationTarget(),
       codexRuntime: { state: "unverified", cli_version: null, revision: null },

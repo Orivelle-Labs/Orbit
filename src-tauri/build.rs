@@ -3,6 +3,7 @@ fn main() {
     const COMMANDS: &[&str] = &[
         "menubar_control",
         "bootstrap",
+        "startup_upgrade",
         "refresh_account",
         "start_login",
         "cancel_login",

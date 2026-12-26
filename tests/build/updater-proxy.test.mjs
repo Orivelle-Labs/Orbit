@@ -96,6 +96,8 @@ test("the desktop and updater fixtures cannot forward to each other's origins", 
   for (const [target, authority] of [
     [updater.proxy, panel],
     [proxy, "github.com:443"],
+    [proxy, "api.github.com:443"],
+    [updater.proxy, "api.github.com.evil.test:443"],
     [proxy, "orivelle.powerbyte.io:80"],
     [proxy, "orivelle.powerbyte.io.test:443"],
   ]) {
@@ -122,6 +124,13 @@ test("the desktop and updater fixtures cannot forward to each other's origins", 
     { path: "/healthz", host: "origin.orbit.test", sni: "origin.orbit.test" },
   ]);
   assert.deepEqual(updater.requests, []);
+});
+
+test("the updater API tunnel is restricted to the loopback peer", async (t) => {
+  const { proxy } = await peer(t);
+  const reply = await tunnel(proxy, "api.github.com:443");
+  assert.equal(reply.status, 200);
+  reply.socket.destroy();
 });
 
 test("updater proxy rejects other hosts, ports and ordinary HTTP requests", async (t) => {

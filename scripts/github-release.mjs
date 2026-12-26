@@ -156,12 +156,7 @@ export function updaterPublicKey(value) {
   return bytes;
 }
 
-export async function verifyUpdaterSignature(
-  filename,
-  signature,
-  version,
-  publicKey,
-) {
+function signedVersion(signature, version, publicKey) {
   const key = updaterPublicKey(publicKey);
   const lines = decodeBase64(signature).toString("utf8").trimEnd().split("\n");
   const prefix = "trusted comment: ";
@@ -186,12 +181,6 @@ export async function verifyUpdaterSignature(
       "The updater signature must match the configured key and release version.",
     );
   }
-  const file = await lstat(filename);
-  if (!file.isFile() || file.size === 0 || file.size > 512 * 1024 * 1024) {
-    throw new Error("Invalid updater package size.");
-  }
-  const hash = createHash("blake2b512");
-  for await (const chunk of createReadStream(filename)) hash.update(chunk);
   const verifyKey = createPublicKey({
     key: Buffer.concat([
       Buffer.from("302a300506032b6570032100", "hex"),
@@ -202,7 +191,6 @@ export async function verifyUpdaterSignature(
   });
   const payload = packet.subarray(10);
   if (
-    !verify(null, hash.digest(), verifyKey, payload) ||
     !verify(
       null,
       Buffer.concat([payload, Buffer.from(comment)]),
@@ -214,13 +202,88 @@ export async function verifyUpdaterSignature(
       "The updater package or trusted version signature is invalid.",
     );
   }
+  return { verifyKey, payload };
 }
 
-export async function assembleRelease(directory, tag, repository, publicKey) {
+export async function verifyUpdaterSignature(
+  filename,
+  signature,
+  version,
+  publicKey,
+) {
+  const { verifyKey, payload } = signedVersion(signature, version, publicKey);
+  const file = await lstat(filename);
+  if (!file.isFile() || file.size === 0 || file.size > 512 * 1024 * 1024) {
+    throw new Error("Invalid updater package size.");
+  }
+  const hash = createHash("blake2b512");
+  for await (const chunk of createReadStream(filename)) hash.update(chunk);
+  if (!verify(null, hash.digest(), verifyKey, payload)) {
+    throw new Error(
+      "The updater package or trusted version signature is invalid.",
+    );
+  }
+}
+
+// Older clients only understand the global latest.json. Keep serving the
+// existing bridge asset byte for byte, including its original signatures.
+// No path list or new signing material is produced.
+export function validateBridge(bytes, repository, publicKey) {
+  if (!bytes.length || bytes.length > 64 * 1024)
+    throw new Error("Invalid legacy bridge size.");
+  const manifest = JSON.parse(bytes.toString("utf8"));
+  const version = releaseVersion("v" + manifest.version);
+  if (!version.startsWith("1.1.") || olderVersion("v" + version, "v1.1.2"))
+    throw new Error(
+      "An Orbit 1.1 bridge with migration checkpoints is required.",
+    );
+  const files = releaseNames(version);
+  for (const [platform, file] of [
+    ["darwin-aarch64", files.update],
+    ["windows-x86_64", files.windows],
+  ]) {
+    const asset = manifest.platforms?.[platform];
+    if (
+      asset?.url !==
+      repositoryUrl(repository) + "/releases/download/v" + version + "/" + file
+    )
+      throw new Error("Unexpected legacy bridge URL.");
+    signedVersion(asset.signature, version, publicKey);
+  }
+}
+
+async function previousBridge(repository) {
+  const response = await fetch(updateEndpoint(repository), {
+    signal: AbortSignal.timeout(30000),
+  });
+  if (
+    !response.ok ||
+    Number(response.headers.get("content-length")) > 64 * 1024
+  )
+    throw new Error("Could not retrieve the existing legacy bridge.");
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.length;
+    if (length > 64 * 1024) throw new Error("Invalid legacy bridge size.");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+export async function assembleRelease(
+  directory,
+  tag,
+  repository,
+  publicKey,
+  readBridge = previousBridge,
+) {
   const version = releaseVersion(tag);
   const files = releaseNames(version);
   const required = Object.values(files);
+  const staged = !olderVersion(tag, "v1.2.0");
   const permitted = new Set([...required, "latest.json"]);
+  if (staged) permitted.add("release.json");
   const entries = await readdir(directory);
   if (
     entries.some((entry) => !permitted.has(entry)) ||
@@ -270,13 +333,18 @@ export async function assembleRelease(directory, tag, repository, publicKey) {
       },
     },
   };
+  if (staged) {
+    const bridge = await readBridge(repository);
+    validateBridge(bridge, repository, publicKey);
+    await writeFile(path.join(directory, "latest.json"), bridge);
+  }
   await writeFile(
-    path.join(directory, "latest.json"),
+    path.join(directory, staged ? "release.json" : "latest.json"),
     JSON.stringify(manifest, null, 2) + "\n",
   );
 
   const assets = await Promise.all(
-    [...required, "latest.json"].sort().map(async (name) => ({
+    [...permitted].sort().map(async (name) => ({
       name,
       ...(await digest(path.join(directory, name))),
     })),

@@ -223,10 +223,6 @@ pub(crate) fn setup(app: &mut App) -> tauri::Result<()> {
     }
     #[cfg(all(target_os = "macos", feature = "native-acceptance"))]
     crate::native_acceptance::install_menu(app)?;
-    #[cfg(not(windows))]
-    if let Ok(state) = app.state::<Native>().service.bootstrap() {
-        update_tray(app.handle(), &state);
-    }
     // The application manager retains the tray for the process lifetime.
     let _ = tray;
     Ok(())

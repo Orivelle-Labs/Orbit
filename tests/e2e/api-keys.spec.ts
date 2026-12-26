@@ -45,10 +45,6 @@ test("API Key list creates and selects a key while preserving client bindings", 
         ).__ORBIT_TEST__.lastRequests.mutate_api_key?.changes.spending_limit,
     ),
   ).toBe("9007199254740993.12345678");
-  await page.screenshot({
-    path: ".cache/api-keys-demo/api-keys-light.png",
-    fullPage: true,
-  });
 });
 
 test("Panel-cleaned list has no legacy keys, expired keys cannot be selected and reveal stays temporary", async ({
@@ -111,7 +107,7 @@ test("readonly accounts cannot mutate or choose; usage detail carries the actor-
   expect(await calls(page, "mutate_api_key")).toBe(0);
 });
 
-test("access uses the API Key page default, shows a compact confirmation and automatically dismisses its notice", async ({
+test("access confirms the selected API Key, binds it to ChatGPT and disconnects", async ({
   page,
 }) => {
   await fixture(page);
@@ -130,9 +126,10 @@ test("access uses the API Key page default, shows a compact confirmation and aut
     .click();
   const dialog = page.getByRole("dialog", { name: "确认接入", exact: true });
   await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".preview-context")).toContainText(
+    "Synthetic node",
+  );
   await expect(dialog.locator(".preview-context")).toContainText("图片创作");
-  await expect(dialog.locator(".preview-context > div")).toHaveCount(2);
-  await expect(dialog.locator("dt")).toHaveText(["节点", "API Key"]);
   await expect(
     dialog.locator("h3, h4, pre, .path-list, .impact-list"),
   ).toHaveCount(0);
@@ -140,10 +137,8 @@ test("access uses the API Key page default, shows a compact confirmation and aut
     dialog.getByRole("button", { name: "确认接入", exact: true }),
   ).toBeEnabled();
   await dialog.getByRole("button", { name: "确认接入", exact: true }).click();
-  await expect(page.locator(".toast")).toHaveText(
-    "接入配置已保存，应用启动或重启后会自动更新连接状态。",
-  );
-  await expect(page.locator(".toast")).toHaveCount(0, { timeout: 6000 });
+  await expect(dialog).toHaveCount(0);
+  expect(await calls(page, "apply_client_config")).toBe(1);
   await page
     .getByRole("navigation")
     .getByRole("link", { name: "API Key", exact: true })

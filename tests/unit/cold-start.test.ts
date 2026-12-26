@@ -48,6 +48,7 @@ it("waits for the local startup snapshot before starting account authorization",
   startup.resolve({ ...emptyState(), state_revision: 1 });
   await Promise.all([initializing, login]);
   expect(bridge.call).toHaveBeenCalledWith("start_login", {});
+  expect(store.loginPending).toBe(true);
   expect(store.notice).toBeNull();
 });
 

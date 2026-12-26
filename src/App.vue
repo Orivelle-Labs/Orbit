@@ -8,12 +8,15 @@ import { useAppearance } from "./composables/useAppearance";
 import OrbitIcon from "./components/OrbitIcon.vue";
 import OrbitDialog from "./components/OrbitDialog.vue";
 import WindowControls from "./components/WindowControls.vue";
+import StartupUpgrade from "./components/StartupUpgrade.vue";
 import OrbitLaunch from "./components/OrbitLaunch.vue";
 import { animateMotion, reducedMotion, vRefresh } from "./shared/motion";
 import { subscribeOpenSettings, subscribeOpenPage } from "./shared/bridge";
 const store = useOrbitStore();
 const router = useRouter();
 const route = useRoute();
+const opening = ref(store.native);
+const waitingForStartup = computed(() => opening.value && !store.initialized);
 const launching = ref(
   store.native && !reducedMotion() && ["", "#/"].includes(window.location.hash),
 );
@@ -83,6 +86,8 @@ function keyboard(event: KeyboardEvent) {
     event.altKey ||
     event.shiftKey ||
     event.repeat ||
+    waitingForStartup.value ||
+    store.startupNotice ||
     store.loginOpen ||
     document.querySelector('[role="dialog"]')
   )
@@ -127,7 +132,10 @@ onMounted(() => {
       })
       .catch(() => store.notify(t("app.windowControlFailed"), "error"));
   }
-  void store.initialize();
+  void store.initialize().finally(() => {
+    opening.value = false;
+    if (store.startupNotice) launching.value = false;
+  });
 });
 onUnmounted(() => {
   observer?.disconnect();
@@ -150,11 +158,14 @@ onUnmounted(() => {
     }}</span>
     <div class="topbar-drag" data-tauri-drag-region></div>
     <button
+      v-if="!store.startupNotice"
       v-refresh="store.busy.has('refresh')"
       type="button"
       class="button ghost topbar-refresh"
       :title="t('app.refreshHint')"
-      :disabled="!store.native || store.busy.has('refresh')"
+      :disabled="
+        !store.native || waitingForStartup || store.busy.has('refresh')
+      "
       :aria-busy="store.busy.has('refresh')"
       @click="store.refreshData()"
     >
@@ -162,8 +173,9 @@ onUnmounted(() => {
     </button>
     <WindowControls v-if="windowChrome === 'windows'" />
   </header>
-  <div class="app-shell" :class="{ launching }">
-    <aside class="sidebar">
+  <StartupUpgrade v-if="store.startupNotice" :notice="store.startupNotice" />
+  <div v-else class="app-shell" :class="{ launching }">
+    <aside class="sidebar" :inert="waitingForStartup">
       <RouterLink to="/" class="brand" aria-label="Orivelle Orbit">
         <span class="brand-mark" aria-hidden="true" />
         <span class="brand-name">Orivelle <strong>Orbit</strong></span>
@@ -217,7 +229,10 @@ onUnmounted(() => {
         <p v-if="store.state.maintenance_active" class="info-box" role="status">
           {{ t("common.updateMaintenance") }}
         </p>
-        <RouterView />
+        <p v-if="waitingForStartup" class="muted" role="status">
+          {{ t("upgrade.checking") }}
+        </p>
+        <RouterView v-else />
       </main>
     </div>
     <Transition name="toast">
